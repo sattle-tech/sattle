@@ -73,7 +73,7 @@ test.describe('screens open on what the app already has', () => {
     await expect(page.getByText('Cab', { exact: true })).toBeVisible({ timeout: 15_000 });
   });
 
-  test('opening a group, leaving it and opening it again asks the server for nothing but /sync and the history ahead', async ({ person }) => {
+  test('opening a group, leaving it and opening it again asks the server for nothing but /sync and what it reads ahead, once each', async ({ person }) => {
     const yash = await person('Yash', {
       seed: (api) => api.seedGroup({ name: 'Trip', people: ['Bob'], spends: [{ description: 'Villa', amount: 30_000, paidBy: 'Yash' }] }).then(() => {}),
     });
@@ -93,10 +93,22 @@ test.describe('screens open on what the app already has', () => {
       await back(page);
       await expect(page.getByText('Trip', { exact: true })).toBeVisible();
     }
-    // The history is read ahead, once a minute at most, so See all opens at once too.
-    const history = asked.filter((path) => /^\/groups\/[^/]+\/history$/.test(path));
-    expect(history.length).toBeLessThanOrEqual(1);
-    expect(asked.filter((path) => path !== '/sync' && path !== '/health' && !history.includes(path))).toEqual([]);
+    // What the screens behind a tap show that the sync doesn't carry is read ahead, so they open at
+    // once too: the group's history (See all), its link (Add people, Remind, Manage) and its backup
+    // (Manage), and from the list how the user is paid (the Account tab). Each once, however often
+    // the screens are opened in that time, and nothing else is asked at all.
+    const ahead = [
+      /^\/groups\/[^/]+\/history$/,
+      /^\/groups\/[^/]+\/link$/,
+      /^\/groups\/[^/]+\/ledger$/,
+      /^\/me\/wallet$/,
+      /^\/me\/receive-address$/,
+      /^\/me\/upi$/,
+    ];
+    for (const path of ahead) {
+      expect(asked.filter((p) => path.test(p)).length, `asked for ${path} more than once`).toBeLessThanOrEqual(1);
+    }
+    expect(asked.filter((p) => p !== '/sync' && p !== '/health' && !ahead.some((path) => path.test(p)))).toEqual([]);
   });
 });
 
