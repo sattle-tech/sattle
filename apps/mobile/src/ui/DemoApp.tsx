@@ -35,7 +35,7 @@ import { GuestPayScreen } from './GuestPayScreen';
 import { HistoryEntrySheet, HistoryScreen } from './HistoryScreen';
 import { JoinScreen } from './JoinScreen';
 import { NewGroupScreen } from './NewGroupScreen';
-import { AboveBottomBar, Loading, Screen, Sheet, Toast, useToast } from './primitives';
+import { AboveBottomBar, Loading, Screen, Sheet, Toast, useKeyboardUp, useToast } from './primitives';
 import { RestoreScreen } from './RestoreScreen';
 import { SettleUpSheet } from './SettleUpSheet';
 import { OfflineBanner } from './OfflineBanner';
@@ -435,10 +435,7 @@ function Navigator({
           <UpdateBanner />
         </View>
       ) : (
-        <>
-          <OfflineBanner inset={insets.bottom} />
-          <UpdateBanner inset={insets.bottom} />
-        </>
+        <BannersBelow inset={insets.bottom} />
       )}
       <Notices />
       {tab && <TabBar tabs={TABS} current={tab} onSelect={(key) => setRoute(TAB_ROUTES[key])} />}
@@ -480,6 +477,23 @@ function tabOf(route: Route): TabKey | null {
     default:
       return null;
   }
+}
+
+/**
+ * The banners under a screen with no tab bar, below its column. Not while the keyboard is up: they'd
+ * be under it, and the room a screen leaves for the keyboard (KeyboardBar) counts from the bottom
+ * of the window, so a banner under the column would add its own height to that room, as a blank
+ * strip between what's being typed and the keyboard. Its own component, so only it is drawn again
+ * as the keyboard comes and goes.
+ */
+function BannersBelow({ inset }: { inset: number }) {
+  if (useKeyboardUp()) return null;
+  return (
+    <>
+      <OfflineBanner inset={inset} />
+      <UpdateBanner inset={inset} />
+    </>
+  );
 }
 
 /**
