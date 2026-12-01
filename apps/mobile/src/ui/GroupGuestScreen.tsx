@@ -32,7 +32,7 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 
 import {
   SattleError,
@@ -51,7 +51,7 @@ import { useActionKeys, useClient, useRead } from '../react/SattleProvider';
 import { useBackFromUpi } from '../react/useBackFromUpi';
 import { useBack } from './backNavigation';
 import { GuestPayScreen } from './GuestPayScreen';
-import { UpiPanel } from './UpiPanel';
+import { copyToPayLine, UpiPanel } from './UpiPanel';
 import { Amount, Avatar, Button, Card, Divider, ErrorState, Loading, Screen, SectionLabel } from './primitives';
 import { makeStyles, radius, space, type, useColors } from './theme';
 
@@ -449,8 +449,10 @@ function DebtCard({
                 onOpened={onLeftForUpi}
               />
               <Text style={s.caption}>
-                Pay {formatAmount(debt.amount, currency)}, then tap below. {debt.to} confirms it arrived, and then it’s
-                settled.
+                {Platform.OS === 'web'
+                  ? copyToPayLine(formatAmount(debt.amount, currency))
+                  : `Pay ${formatAmount(debt.amount, currency)}, then tap below.`}{' '}
+                {debt.to} confirms it arrived, and then it’s settled.
               </Text>
               <Button label="I’ve paid" variant="primary" busy={upi.saying} onPress={onPaidByUpi} />
             </>

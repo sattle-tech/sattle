@@ -98,14 +98,14 @@ test.describe('the rails, once the payee has a UPI ID', () => {
 
 
 test.describe('the UPI panel', () => {
-  test('shows who to pay, a QR code, the ID to copy, and a way to open an app', async ({ api, device }) => {
+  test('shows who to pay, a QR code, and the ID to copy and paste: a browser opens no app', async ({ api, device }) => {
     const { a, groupName } = await owingByUpi(api, device);
     await intoGroup(a, groupName, 'Settle up');
     await openUpi(a);
 
     const modal = a.page.locator('[aria-modal="true"]');
     await expect(modal.getByText('₹300', { exact: true })).toBeVisible();
-    await expect(modal.getByText('Pay in any UPI app, then tap I’ve paid.')).toBeVisible();
+    await expect(modal.getByText('Copy the ID, open your UPI app, paste it and pay ₹300. Then come back and tap I’ve paid.')).toBeVisible();
     expect(await modal.locator('svg').count()).toBeGreaterThan(0);
     await expect(modal.getByText('Scan with any UPI app.')).toBeVisible();
     await expect(modal.getByText('Priya’s UPI ID')).toBeVisible();
@@ -113,7 +113,7 @@ test.describe('the UPI panel', () => {
     await modal.getByRole('button', { name: 'Copy UPI ID' }).click();
     await expect(modal.getByText('Copied.', { exact: true })).toBeVisible();
     expect(await clipboard(a.page)).toBe('priya@okaxis');
-    await expect(button(modal, 'Open a UPI app on this phone')).toBeVisible();
+    await expect(button(modal, 'Open a UPI app on this phone')).toHaveCount(0);
     const paid = button(modal, 'I’ve paid');
     await expect(ancestor(paid, 1)).toHaveCSS('background-color', ACCENT);
 
@@ -123,21 +123,21 @@ test.describe('the UPI panel', () => {
     await expect(a.page.getByText('Pay Priya by UPI')).toBeHidden();
   });
 
-  test('the link in the QR code names the payee, the amount and the group', async ({ api, device }) => {
+  test('copying the ID opens no link: a browser never hands the payment to a UPI app', async ({ api, device }) => {
     const { a, groupName } = await owingByUpi(api, device);
     await intoGroup(a, groupName, 'Settle up');
     await openUpi(a);
-    // The same text the QR code holds is what "Open a UPI app" navigates to. No app here can take
-    // the link, so the browser drops the navigation; DevTools still sees it asked for.
+    // Most UPI apps refuse a pay link to a person, and a browser can't tell which would get it, so
+    // nothing here asks for one. DevTools would see a upi: navigation even where no app takes it.
     const cdp = await a.page.context().newCDPSession(a.page);
     await cdp.send('Page.enable');
     const asked: string[] = [];
     cdp.on('Page.frameRequestedNavigation', (e) => asked.push(e.url));
-    await button(a.page, 'Open a UPI app on this phone').click();
-    await expect.poll(() => asked.length, { timeout: 5_000 }).toBeGreaterThan(0);
-    expect(asked[0]).toBe('upi://pay?pa=priya@okaxis&pn=Priya&am=300.00&cu=INR&tn=Sattle%20Goa%20trip');
+    await a.page.getByRole('button', { name: 'Copy UPI ID' }).click();
+    await expect(a.page.getByText('Copied.', { exact: true })).toBeVisible();
+    await a.page.waitForTimeout(1_000);
+    expect(asked.filter((url) => url.startsWith('upi:'))).toEqual([]);
     await cdp.detach();
-    // The page stayed where it was.
     await expect(a.page.getByText('Pay Priya by UPI')).toBeVisible();
     await expect(a.page.getByText('priya@okaxis')).toBeVisible();
   });
@@ -201,7 +201,7 @@ test.describe('I’ve paid', () => {
     const { a, group, groupName } = await owingByUpi(api, device);
     await intoGroup(a, groupName, 'Settle up');
     await openUpi(a);
-    await button(a.page, 'Open a UPI app on this phone').click();
+    await a.page.getByRole('button', { name: 'Copy UPI ID' }).click();
     await expect(a.page.getByText('Pay Priya by UPI')).toBeVisible();
     // The browser went behind the UPI app, then came back: what the page sees of that is its visibility.
     await seen(a.page, 'hidden');
@@ -218,7 +218,7 @@ test.describe('I’ve paid', () => {
     await expect(a.page.getByText('Pay Priya by UPI')).toBeVisible();
 
     // Leaving again asks again, and yes settles it.
-    await tap(a.page, 'Open a UPI app on this phone');
+    await tap(a.page, 'Copy UPI ID');
     await seen(a.page, 'hidden');
     await seen(a.page, 'visible');
     await expect(a.page.getByText('Did the payment go through?')).toBeVisible();
@@ -233,7 +233,7 @@ test.describe('I’ve paid', () => {
     const { a, groupName } = await owingByUpi(api, device);
     await intoGroup(a, groupName, 'Settle up');
     await openUpi(a);
-    await button(a.page, 'Open a UPI app on this phone').click();
+    await a.page.getByRole('button', { name: 'Copy UPI ID' }).click();
     await expect(a.page.getByText('Pay Priya by UPI')).toBeVisible();
     await seen(a.page, 'hidden');
     await seen(a.page, 'visible');
@@ -267,7 +267,7 @@ test.describe('I’ve paid', () => {
     const { a, group, groupName } = await owingByUpi(api, device);
     await intoGroup(a, groupName, 'Settle up');
     await openUpi(a);
-    await button(a.page, 'Open a UPI app on this phone').click();
+    await a.page.getByRole('button', { name: 'Copy UPI ID' }).click();
     await expect(a.page.getByText('Pay Priya by UPI')).toBeVisible();
     await seen(a.page, 'hidden');
     await seen(a.page, 'visible');

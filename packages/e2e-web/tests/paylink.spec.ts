@@ -207,8 +207,12 @@ test.describe('A pay link paid by UPI', () => {
     await expect(guest.page.getByText('Yash’s UPI ID')).toBeVisible();
     await expect(guest.page.getByText('yash@okaxis', { exact: true })).toBeVisible();
     await expect(guest.page.getByText('Scan with any UPI app.')).toBeVisible();
-    await expect(button(guest.page, 'Open a UPI app on this phone')).toBeVisible();
-    await expect(guest.page.getByText('Pay ₹300, then tap I’ve paid.')).toBeVisible();
+    // No link to open in a browser: the ID is copied and pasted into the payer's UPI app.
+    await expect(button(guest.page, 'Open a UPI app on this phone')).toHaveCount(0);
+    await expect(guest.page.getByRole('button', { name: 'Copy UPI ID' })).toBeVisible();
+    await expect(
+      guest.page.getByText('Copy the ID, open your UPI app, paste it and pay ₹300. Then come back and tap I’ve paid.')
+    ).toBeVisible();
     await expect(button(guest.page, 'Pay with Lightning instead')).toBeVisible();
     await button(guest.page, 'I’ve paid').click();
     await expect(guest.page.getByText('Waiting for Yash')).toBeVisible();
