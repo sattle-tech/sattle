@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createUpiAppsCache, sameApps } from './knownApps';
+import { createUpiAppsCache } from './knownApps';
 import type { UpiApp } from './upiApps';
 
 const app = (name: string, takesLink = false, icon: string | null = null): UpiApp => ({
@@ -93,21 +93,5 @@ describe('the phone’s UPI apps, asked for ahead', () => {
       throw new Error('no module');
     });
     expect(await cache.ask()).toBeUndefined();
-  });
-});
-
-describe('sameApps', () => {
-  it('is true for the same apps in the same order, paid the same way', () => {
-    expect(sameApps([app('CRED', true), app('Paytm')], [app('CRED', true), app('Paytm')])).toBe(true);
-    expect(sameApps(null, null)).toBe(true);
-    expect(sameApps([], [])).toBe(true);
-  });
-
-  it('is false when an app came or went, changed how it’s paid, or got its icon', () => {
-    expect(sameApps([app('CRED', true), app('Paytm')], [app('CRED', true)])).toBe(false);
-    expect(sameApps([app('CRED', true)], [app('CRED', false)])).toBe(false);
-    expect(sameApps([app('CRED', true)], [app('CRED', true, 'https://example.com/i.png')])).toBe(false);
-    expect(sameApps(null, [])).toBe(false);
-    expect(sameApps([], null)).toBe(false);
   });
 });

@@ -7,7 +7,9 @@
  * goes on to the next screen: what shows there, with the server silent, is
  * what was read ahead. The other half of each is that reading ahead only
  * gives a head start. The screen still asks as it opens, and what the server
- * says then is what stays: a link turned off, a UPI ID changed.
+ * says then is what stays, such as a link turned off. Pay by UPI is the
+ * exception: it opens on who to pay as read in the last minute, and asks
+ * nothing again.
  */
 
 import type { Page, Request, Route } from '@playwright/test';
@@ -330,29 +332,28 @@ test.describe('paying by UPI, in a browser', () => {
     return made;
   }
 
-  test('the sheet reads who to pay as it opens, and Pay by UPI tapped straight away asks nothing more', async ({ api, device }) => {
+  test('the group’s screen reads who to pay ahead, and Pay by UPI opens on it with the server silent', async ({ api, device }) => {
     const { a, groupName } = await owing(api, device);
-    await intoGroup(a, groupName, 'Settle up');
-    const asked = watchGets(a.page);
-
     const ahead = answered(a.page, UPI_PAYEE);
-    await button(debtCard(a.page, 'You pay Priya'), 'Pay').click();
+    await intoGroup(a, groupName, 'Settle up');
     await ahead;
+
+    const release = await hold(a.page);
+    await button(debtCard(a.page, 'You pay Priya'), 'Pay').click();
     await button(a.page, 'Pay by UPI').click();
     await expect(a.page.getByText('Pay Priya by UPI')).toBeVisible();
     await expect(a.page.getByText('priya@okaxis', { exact: true })).toBeVisible();
-    expect(count(asked, UPI_PAYEE)).toBe(1);
+    release();
   });
 
   test('tapped before the read ahead is answered, it waits on that read and doesn’t ask twice', async ({ api, device }) => {
     const { a, groupName } = await owing(api, device);
-    await intoGroup(a, groupName, 'Settle up');
     const asked = watchGets(a.page);
-
     const release = await hold(a.page, (url) => UPI_PAYEE.test(url.pathname));
-    await button(debtCard(a.page, 'You pay Priya'), 'Pay').click();
-    await expect(button(a.page, 'Pay by UPI')).toBeVisible();
+    await intoGroup(a, groupName, 'Settle up');
     await expect.poll(() => count(asked, UPI_PAYEE)).toBe(1);
+
+    await button(debtCard(a.page, 'You pay Priya'), 'Pay').click();
     await button(a.page, 'Pay by UPI').click();
     // Nothing to open on yet: it waits, as it did before anything was read ahead.
     await expect(a.page.getByText('Pay Priya by UPI')).toHaveCount(0);
@@ -360,39 +361,5 @@ test.describe('paying by UPI, in a browser', () => {
     await expect(a.page.getByText('Pay Priya by UPI')).toBeVisible();
     await expect(a.page.getByText('priya@okaxis', { exact: true })).toBeVisible();
     expect(count(asked, UPI_PAYEE)).toBe(1);
-  });
-
-  test('a UPI ID changed after it was read ahead is never the one shown: a browser asks again', async ({ api, device }) => {
-    const { a, b, groupName } = await owing(api, device);
-    await intoGroup(a, groupName, 'Settle up');
-    const asked = watchGets(a.page);
-
-    const ahead = answered(a.page, UPI_PAYEE);
-    await button(debtCard(a.page, 'You pay Priya'), 'Pay').click();
-    await ahead;
-    // Priya corrects her UPI ID while Yash is reading the sheet.
-    await b.api.setUpiId('priya.new@okaxis');
-    await a.page.waitForTimeout(2_200);
-
-    await button(a.page, 'Pay by UPI').click();
-    await expect(a.page.getByText('Pay Priya by UPI')).toBeVisible();
-    await expect(a.page.getByText('priya.new@okaxis', { exact: true })).toBeVisible();
-    await expect(a.page.getByText('priya@okaxis', { exact: true })).toHaveCount(0);
-    expect(count(asked, UPI_PAYEE)).toBe(2);
-  });
-
-  test('a UPI ID taken away after it was read ahead: Pay by UPI says so, and opens nothing', async ({ api, device }) => {
-    const { a, b, groupName } = await owing(api, device);
-    await intoGroup(a, groupName, 'Settle up');
-
-    const ahead = answered(a.page, UPI_PAYEE);
-    await button(debtCard(a.page, 'You pay Priya'), 'Pay').click();
-    await ahead;
-    await b.api.del('/me/upi');
-    await a.page.waitForTimeout(2_200);
-
-    await button(a.page, 'Pay by UPI').click();
-    await expect(a.page.getByText('Priya hasn’t added a UPI ID.')).toBeVisible();
-    await expect(a.page.getByText('Pay Priya by UPI')).toHaveCount(0);
   });
 });

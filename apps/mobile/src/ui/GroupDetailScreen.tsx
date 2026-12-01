@@ -86,7 +86,6 @@ import {
 import { groupViewFrom, upsert, withGroup, withMember, without, type GroupView } from '../data/views';
 import { useActionKeys, useClient, usePaymentMode } from '../react/SattleProvider';
 import { groupLinkToShare, groupLinkUrl } from '../react/useSettleFlow';
-import { upiLauncher } from '../upi/launchUpi';
 import { warmUpiApps } from '../upi/warmUpiApps';
 import {
   Avatar,
@@ -233,9 +232,7 @@ export function GroupDetailScreen({
   // debts the user has a Pay button on, and the phone's UPI apps. Add people and Remind: the
   // group's link, which is also its QR code.
   const payees = useMemo(() => {
-    // Only where Pay by UPI can open on what's read here: where the app opens the UPI app itself
-    // (upi/ahead.ts). A browser waits for the server at that step whatever was read before.
-    if (!data || !ways.upi || !upiLauncher) return [];
+    if (!data || !ways.upi) return [];
     return data.debts
       .filter(
         (d) =>
