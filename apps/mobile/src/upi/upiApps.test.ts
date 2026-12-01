@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import appJson from '../../app.json';
-import { findIphoneApps, iconLookupUrl, iphonePayLink, IPHONE_UPI_APPS, parseIcons, pickAppLine, takesLinks } from './upiApps';
+import { findIphoneApps, iconLookupUrl, iphonePayLink, IPHONE_UPI_APPS, parseIcons, takesLinks } from './upiApps';
 
 const LINK = 'upi://pay?pa=priya%40okaxis&pn=Priya&am=450.00&cu=INR&tn=Sattle%20Goa';
 const app = (name: string) => IPHONE_UPI_APPS.find((a) => a.name === name)!;
@@ -30,40 +30,6 @@ describe('takesLinks', () => {
     for (const packageName of others) {
       expect([packageName, takesLinks({ packageName })]).toEqual([packageName, false]);
     }
-  });
-});
-
-describe('pickAppLine', () => {
-  const taking = (name: string) => ({ name, takesLink: true });
-  const byHand = (name: string) => ({ name, takesLink: false });
-
-  it('says nothing more when every app takes the link', () => {
-    expect(pickAppLine([taking('CRED'), taking('Paytm')])).toBe('Pick your UPI app.');
-  });
-
-  it('names the apps paid in by hand while they are few', () => {
-    expect(pickAppLine([taking('CRED'), byHand('Google Pay')])).toBe(
-      'Pick your UPI app. Google Pay opens with the UPI ID copied, to paste in.'
-    );
-    expect(pickAppLine([byHand('Amazon'), byHand('Google Pay'), byHand('PhonePe')])).toBe(
-      'Pick your UPI app. Amazon, Google Pay and PhonePe open with the UPI ID copied, to paste in.'
-    );
-  });
-
-  it('names the apps that take the link instead, on a phone with many paid in by hand', () => {
-    const many = ['Amazon', 'BHIM', 'Google Pay', 'PhonePe'].map(byHand);
-    expect(pickAppLine([...many, taking('Paytm')])).toBe(
-      'Pick your UPI app. Paytm opens with the amount filled in. The others open with the UPI ID copied, to paste in.'
-    );
-    expect(pickAppLine([...many, taking('CRED'), taking('Paytm')])).toBe(
-      'Pick your UPI app. CRED and Paytm open with the amount filled in. The others open with the UPI ID copied, to paste in.'
-    );
-  });
-
-  it('names none when many are paid in by hand and none takes the link', () => {
-    expect(pickAppLine(['Amazon', 'BHIM', 'Google Pay', 'PhonePe'].map(byHand))).toBe(
-      'Pick your UPI app. It opens with the UPI ID copied, to paste in.'
-    );
   });
 });
 

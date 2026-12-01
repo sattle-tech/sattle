@@ -52,27 +52,6 @@ export function takesLinks(app: Pick<UpiApp, 'packageName'>): boolean {
   return TAKE_LINKS.has(app.packageName);
 }
 
-/** The most apps the line over the list names as paid in by hand. With more, it says what they do without naming them. */
-const NAMED_AT_MOST = 3;
-
-const named = (names: string[]) =>
-  names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
-
-/**
- * The line over the apps: what picking one does. The apps paid in by hand are named while they
- * are few. An Android phone can have a dozen, since every app not known to take the link is one,
- * so past NAMED_AT_MOST the line names the apps that take it instead, if any.
- */
-export function pickAppLine(apps: readonly Pick<UpiApp, 'name' | 'takesLink'>[]): string {
-  const byHand = apps.filter((app) => !app.takesLink).map((app) => app.name);
-  const filledIn = apps.filter((app) => app.takesLink).map((app) => app.name);
-  const open = (names: string[]) => `${named(names)} ${names.length === 1 ? 'opens' : 'open'}`;
-  if (!byHand.length) return 'Pick your UPI app.';
-  if (byHand.length <= NAMED_AT_MOST) return `Pick your UPI app. ${open(byHand)} with the UPI ID copied, to paste in.`;
-  if (!filledIn.length) return 'Pick your UPI app. It opens with the UPI ID copied, to paste in.';
-  return `Pick your UPI app. ${open(filledIn)} with the amount filled in. The others open with the UPI ID copied, to paste in.`;
-}
-
 /**
  * A UPI app an iPhone can look for. iOS lists no apps. All Sattle can do is ask whether a URL
  * scheme opens something, and only for the schemes app.json names under

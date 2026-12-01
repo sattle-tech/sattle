@@ -37,7 +37,6 @@ import { ActivityIndicator, Platform, StyleSheet, Text, TextInput, View } from '
 import { formatAmount, isBitcoin, type Debt, type Member, type PayWays } from '@sattle/core';
 import { useScreenView } from '../analytics/useScreenView';
 import { useSettleFlow } from '../react/useSettleFlow';
-import { pickAppLine } from '../upi/upiApps';
 import { InvoicePanel } from './InvoicePanel';
 import { Button, Card, Dialog, ErrorState, QuoteBreakdown, SatLine } from './primitives';
 import { share } from './share';
@@ -155,7 +154,9 @@ export function SettleUpSheet({
             : said === 'unknown'
               ? 'Did it go through? If so, tap I’ve paid.'
               : flow.upi.apps?.length
-                ? pickAppLine(flow.upi.apps)
+                ? // The same whichever apps they are. One that needs the UPI ID pasted in says so
+                  // in its own popup once it's picked (upi_copied).
+                  'Pick your UPI app.'
                 : // No list at all: the one button that opens whatever takes the link. On an iPhone
                   // that may be an app that refuses it, so it promises nothing. An empty list is a
                   // phone with no UPI app, which the panel says.
