@@ -25,6 +25,12 @@
  * Someone new isn't asked which currencies they use, as the first screen
  * asks: they start on the one the group is kept in, alone, and can change
  * that under Account (currencyPrefs onlyIn).
+ *
+ * The list is read ahead by whatever led here (the group's page, the link
+ * arriving), so the screen opens on it and not on a loading state, and asks
+ * again behind it (reads.ts). Once they've joined, the group they're about to
+ * be shown is read before the screen hands over, for no longer than
+ * JOINED_WAIT_MS: the group then opens whole.
  */
 
 import React, { useEffect, useRef, useState } from 'react';
@@ -35,11 +41,26 @@ import { clearToken, writeToken } from '../account/tokenStore';
 import { analytics } from '../analytics/analytics';
 import { useScreenView } from '../analytics/useScreenView';
 import { createAccount } from '../client/ApiClient';
+import type { AppData } from '../data/AppData';
+import { JOIN_HEAD_MS, readNow, reads, recent, warm } from '../data/reads';
+import { useAppData } from '../data/useAppData';
 import { onlyIn } from '../prefs/currencyPrefs';
 import { chooseCurrencies } from '../prefs/useCurrencyPrefs';
-import { API_URL, buildClient, useActionKeys, useAsync, useClient } from '../react/SattleProvider';
+import { API_URL, buildClient, useActionKeys, useAsync, useClient, useRead } from '../react/SattleProvider';
 import { Avatar, Button, Card, Divider, ErrorState, Loading, Screen, SectionLabel } from './primitives';
 import { makeStyles, radius, space, type, useColors } from './theme';
+
+/**
+ * How long Join stays busy, once they're in, for the group to be read before
+ * it's shown. Past it the group's screen opens anyway and reads for itself.
+ */
+const JOINED_WAIT_MS = 2500;
+
+/** They joined, or asked to: what was read of the link before isn't so now, with them on the list and in the group. */
+function joinedWith(appData: AppData, token: string): void {
+  appData.forget(reads.joinedGroup(token).key);
+  appData.forget(reads.joinView(token).key);
+}
 
 export interface JoinScreenProps {
   /** From the link. Without one, the screen asks for the link first. */
@@ -57,20 +78,29 @@ export interface JoinScreenProps {
 export function JoinScreen({ token, onBack, onAsked, onJoined, onAlreadyIn }: JoinScreenProps) {
   useScreenView('Join', { fromLink: token !== undefined });
   const client = useClient();
+  const appData = useAppData();
   // A retry after a lost response replays the join instead of finding the name taken.
   const keys = useActionKeys();
   const [active, setActive] = useState(token ?? null);
   // What they're already called, for the name field if they add themselves.
   const me = useAsync(() => client.getCurrentUser(), [client]);
-  /** The link they've been found not to be in the group of, so the page can ask who they are. */
-  const [outside, setOutside] = useState<string | null>(null);
+  /**
+   * The link they've been found not to be in the group of, so the page can ask who they are.
+   * Found so a moment ago, by the group's page they came from: asked who they are at once. It's
+   * checked again below all the same, and the group opens if it turns out they're in it.
+   */
+  const [outside, setOutside] = useState<string | null>(() =>
+    token && recent(appData, reads.joinedGroup(token), JOIN_HEAD_MS)?.value === null ? token : null
+  );
 
   // The link is the one in the group's chat, so the people in the group tap it too. Not being
   // able to tell is no reason to stop anyone joining, so a failure reads as not being in it.
   useEffect(() => {
     if (!active) return;
     let live = true;
-    client.getJoinedGroup(active).then(
+    // Who the link offers to join as is what's shown next: asked for alongside, not after.
+    void warm(appData, client, reads.joinView(active), JOIN_HEAD_MS);
+    readNow(appData, client, reads.joinedGroup(active)).then(
       (group) => {
         if (!live) return;
         if (group) onAlreadyIn(group.id);
@@ -82,7 +112,7 @@ export function JoinScreen({ token, onBack, onAsked, onJoined, onAlreadyIn }: Jo
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, active]);
+  }, [client, appData, active]);
 
   const frame = { title: 'Join a group', onBack };
   return active && outside === active ? (
@@ -94,9 +124,15 @@ export function JoinScreen({ token, onBack, onAsked, onJoined, onAlreadyIn }: Jo
         const input = { token: active, as };
         if (atOnce) {
           const member = await keys.run('join', input, (k) => client.join(input.token, input.as, k));
+          joinedWith(appData, active);
+          // The group they're about to be shown, read while Join is still busy.
+          await appData.syncWithin(JOINED_WAIT_MS, [member.groupId]);
           onJoined(member.groupId);
         } else {
           await keys.run('ask-to-join', input, (k) => client.askToJoin(input.token, input.as, k));
+          joinedWith(appData, active);
+          // Their request, for the groups list they're about to be shown.
+          await appData.syncWithin(JOINED_WAIT_MS);
           onAsked();
         }
       }}
@@ -118,8 +154,12 @@ export function JoinAsNewScreen({
   onSkip,
 }: {
   token: string;
-  /** `accountToken` is the new account's, already saved on this device. They're in the group, or their request is waiting. */
-  onJoined: (accountToken: string) => void;
+  /**
+   * `accountToken` is the new account's, already saved on this device. They're in the group, or
+   * their request is waiting. What it returns is waited for with Join still busy: the app
+   * reading their groups before it opens on them.
+   */
+  onJoined: (accountToken: string) => void | Promise<void>;
   /** The link is no use to them, and they have no account yet. They start the app without it. */
   onSkip: () => void;
 }) {
@@ -171,7 +211,7 @@ export function JoinAsNewScreen({
         // What the group is kept in is what they use, until they say otherwise under Account.
         const prefs = onlyIn(currency);
         if (prefs) chooseCurrencies(prefs);
-        onJoined(accountToken);
+        await onJoined(accountToken);
       }}
       otherwise={{
         label: 'Start without it',
@@ -261,7 +301,9 @@ function WhoAreYou({
   const color = useColors();
   const s = useStyles();
   const client = useClient();
-  const { data, loading, error, reload, refresh } = useAsync(() => client.getJoinView(token), [token]);
+  // Read ahead by the screen that led here, when one did: the list is there as this opens. It's
+  // asked for again behind that, and a link turned off since shows as that.
+  const { data, loading, error, reload, refresh } = useRead(reads.joinView(token), { maxAge: JOIN_HEAD_MS });
   const [picked, setPicked] = useState<string | null>(null);
   // Null until they type, so a name that arrives late still fills the field.
   const [typed, setTyped] = useState<string | null>(null);

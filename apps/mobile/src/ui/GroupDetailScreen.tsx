@@ -69,21 +69,25 @@ import {
 import { analytics } from '../analytics/analytics';
 import { useScreenView } from '../analytics/useScreenView';
 import { toggleCurrency } from '../prefs/currencyPrefs';
-import { chooseCurrencies, useCurrencyPrefs, usePayWays } from '../prefs/useCurrencyPrefs';
+import { chooseCurrencies, useCurrencyPrefs, usePayWays, useShowsNostr } from '../prefs/useCurrencyPrefs';
 import { isLocalId, isUnconfirmed, marksFor, unsavedIn, type ExpenseMark, type Unsaved as UnsavedExpense } from '../data/changes';
+import { reads, recent } from '../data/reads';
 import {
   KEEP_CURRENT_MS,
   useAppData,
   useGroupChanges,
   useGroupSnapshot,
   useKeepCurrent,
+  useReadAhead,
   useSyncStatus,
   useView,
   useViewPart,
 } from '../data/useAppData';
 import { groupViewFrom, upsert, withGroup, withMember, without, type GroupView } from '../data/views';
 import { useActionKeys, useClient, usePaymentMode } from '../react/SattleProvider';
-import { groupLinkToShare } from '../react/useSettleFlow';
+import { groupLinkToShare, groupLinkUrl } from '../react/useSettleFlow';
+import { upiLauncher } from '../upi/launchUpi';
+import { warmUpiApps } from '../upi/warmUpiApps';
 import {
   Avatar,
   Badge,
@@ -135,6 +139,19 @@ export interface GroupDetailScreenProps {
 type Over = { kind: 'people' } | { kind: 'remind'; debt: Debt } | { kind: 'why' } | null;
 
 /**
+ * How many of the user's own debts in a group have who to pay by UPI read
+ * ahead. Someone rarely owes more people than this in one group, and each is
+ * a request: past it, Pay by UPI asks when it's tapped, as it always did.
+ */
+const PAYEES_AHEAD = 3;
+/** How new the group's link has to be for a sheet to open on it. While the group is up it's read again whenever its log says it changed. */
+const LINK_HEAD_MS = 5 * 60_000;
+/** Asked again, on coming back to the group, only once what was read is this old. */
+const AHEAD_FRESH_MS = 30_000;
+/** Manage and the history are a screen further off: they wait for what one tap opens. */
+const AHEAD_LATER_MS = 1500;
+
+/**
  * When the user last sent each reminder, by group and who it went to. Nothing
  * about a reminder reaches the server, since it went from the user's own app,
  * so this lasts as long as the app is open: enough to say "Reminded" on the
@@ -155,7 +172,6 @@ export function GroupDetailScreen({
   useScreenView('Group', { groupId });
   const color = useColors();
   const s = useStyles();
-  const client = useClient();
   const mode = usePaymentMode();
   const prefs = useCurrencyPrefs();
   const insets = useSafeAreaInsets();
@@ -208,20 +224,65 @@ export function GroupDetailScreen({
   const refresh = useCallback(() => void appData.sync([groupId]), [appData, groupId]);
   const ways = usePayWays(data?.currency);
 
-  // History opens on what was read here: asked for a moment after the group is up, and again
-  // only once what was read is a minute old. It's the one thing a group's screens show that the
-  // sync doesn't carry.
-  useEffect(() => {
-    const t = setTimeout(() => {
-      const kept = appData.recall(`history:${groupId}`);
-      if (kept && Date.now() - kept.at < 60_000) return;
-      client.getHistory(groupId).then(
-        (history) => appData.remember(`history:${groupId}`, history, true),
-        () => {}
-      );
-    }, 1500);
-    return () => clearTimeout(t);
-  }, [appData, client, groupId]);
+  // What a tap here opens is read ahead, a moment after the group is up, so it opens on an
+  // answer and not on a loading state. These are the things a group's screens show that the
+  // sync doesn't carry. Reads only: the link is looked for, never made, and no invoice is asked
+  // for. Each screen still asks for itself when it opens (reads.ts).
+  //
+  // First, what one tap opens and is acted on at once. Pay, then Pay by UPI: who to pay, for the
+  // debts the user has a Pay button on, and the phone's UPI apps. Add people and Remind: the
+  // group's link, which is also its QR code.
+  const payees = useMemo(() => {
+    // Only where Pay by UPI can open on what's read here: where the app opens the UPI app itself
+    // (upi/ahead.ts). A browser waits for the server at that step whatever was read before.
+    if (!data || !ways.upi || !upiLauncher) return [];
+    return data.debts
+      .filter(
+        (d) =>
+          d.fromMemberId === data.myMemberId &&
+          Boolean(data.members.find((m) => m.id === d.toMemberId)?.upi) &&
+          // A payment they've said they made is waiting on the other person: there's no Pay to tap.
+          !data.claims.some((c) => c.fromMemberId === d.fromMemberId && c.toMemberId === d.toMemberId && c.status === 'pending')
+      )
+      .slice(0, PAYEES_AHEAD)
+      .map((d) => d.toMemberId);
+  }, [data, ways.upi]);
+  const payeesKey = payees.join(',');
+  // The last time the group's log says its link was made, replaced or turned off: what was read
+  // of the link before then isn't it any more.
+  const linkChange = useMemo(() => {
+    const log = snap?.log ?? [];
+    for (let i = log.length - 1; i >= 0; i--) if (log[i]!.change.kind.startsWith('link_')) return log[i]!.id;
+    return '';
+  }, [snap?.log]);
+  const linkChangeSeen = useRef<string | null>(null);
+  const here = Boolean(data);
+  useReadAhead(
+    (warm) => {
+      if (!here) return;
+      for (const memberId of payees) void warm(reads.upiPayee(groupId, memberId), AHEAD_FRESH_MS);
+      if (payees.length > 0) warmUpiApps();
+      const changed = linkChangeSeen.current !== null && linkChangeSeen.current !== linkChange;
+      linkChangeSeen.current = linkChange;
+      void warm(reads.groupLink(groupId), changed ? undefined : AHEAD_FRESH_MS);
+    },
+    [groupId, here, payeesKey, linkChange]
+  );
+  // Then what is a screen further off: the history behind See all, and what Manage shows of the
+  // link and the backup, each only where Manage shows it. Asked again only once what was read
+  // is a minute old.
+  const showsUpiOnLink = snap?.group.currency === UPI_CURRENCY && Boolean(upiProfile?.upiId);
+  const showsBackup = useShowsNostr();
+  useReadAhead(
+    (warm) => {
+      if (!here) return;
+      void warm(reads.history(groupId), 60_000);
+      if (showsUpiOnLink) void warm(reads.upiOnGroupLink(groupId), 60_000);
+      if (showsBackup) void warm(reads.ledgerBackup(groupId), 60_000);
+    },
+    [groupId, here, showsUpiOnLink, showsBackup],
+    AHEAD_LATER_MS
+  );
 
   // Kept the same between draws while the group is, so the Activity list (memo) isn't drawn again
   // for a toast, a sheet or a switch.
@@ -987,6 +1048,16 @@ function GetPaidCard({
  * Sattle sends nothing: the person may not have the app, and a message from
  * a friend gets read.
  */
+/**
+ * The address of the group's link, if the group's screen read it ahead not
+ * long ago, for a sheet to open on. Null when it didn't, or the group has no
+ * link yet: the sheet then waits for its own asking, which makes one.
+ */
+function linkAhead(appData: ReturnType<typeof useAppData>, groupId: string): string | null {
+  const link = recent(appData, reads.groupLink(groupId), LINK_HEAD_MS)?.value;
+  return link ? groupLinkUrl(link) : null;
+}
+
 function RemindSheet({
   groupId,
   groupName,
@@ -1004,7 +1075,10 @@ function RemindSheet({
 }) {
   const s = useStyles();
   const client = useClient();
-  const [url, setUrl] = useState<string | null>(null);
+  const appData = useAppData();
+  // The group's screen read the link ahead: the message is there as the sheet opens. It's looked
+  // for again below all the same, and made if there's none, and what that says is what's sent.
+  const [url, setUrl] = useState<string | null>(() => linkAhead(appData, groupId));
   const [failed, setFailed] = useState<string | null>(null);
 
   useEffect(() => {
@@ -1064,7 +1138,11 @@ function AddPeopleSheet({
   const client = useClient();
   const appData = useAppData();
   const keys = useActionKeys();
-  const [link, setLink] = useState<{ url: string } | { failed: string } | null>(null);
+  // Read ahead by the group's screen: the link, and its QR code, are there as the sheet opens.
+  const [link, setLink] = useState<{ url: string } | { failed: string } | null>(() => {
+    const url = linkAhead(appData, groupId);
+    return url ? { url } : null;
+  });
   const [note, setNote] = useState<string | null>(null);
   const [qr, setQr] = useState(false);
   const [lastAdded, setLastAdded] = useState<string | null>(null);
@@ -1076,8 +1154,9 @@ function AddPeopleSheet({
     groupLinkToShare(client, groupId).then(
       (l) => {
         // Manage opens on it too, rather than on a "no link yet" read before this made one. Memory only: it's a key.
-        appData.remember(`link:${groupId}`, l.link);
-        if (live) setLink({ url: l.url });
+        appData.remember(reads.groupLink(groupId).key, l.link);
+        // The same link as it opened on, usually: then there's nothing to draw again.
+        if (live) setLink((was) => (was && 'url' in was && was.url === l.url ? was : { url: l.url }));
       },
       (e) => live && setLink({ failed: e instanceof Error ? e.message : 'Couldn’t make a link. Try again.' })
     );

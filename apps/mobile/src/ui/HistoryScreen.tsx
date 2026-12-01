@@ -34,9 +34,10 @@ import {
 } from '@sattle/core';
 import { analytics } from '../analytics/analytics';
 import { useScreenView } from '../analytics/useScreenView';
+import { reads } from '../data/reads';
 import { useView } from '../data/useAppData';
 import { snapshotOf } from '../data/views';
-import { useAsync, useClient } from '../react/SattleProvider';
+import { useRead } from '../react/SattleProvider';
 import { splitSummary } from './GroupDetailScreen';
 import { Amount, BreakdownRow, Button, Card, Divider, ErrorState, Loading, Screen } from './primitives';
 import { copyText } from './share';
@@ -54,13 +55,12 @@ export function HistoryScreen({ groupId, onBack, onOpen }: HistoryScreenProps) {
   useScreenView('History', { groupId });
   const color = useColors();
   const s = useStyles();
-  const client = useClient();
 
   // The group and its people are what the app already has (AppData). The history itself is
   // its own read, kept so the screen opens on the last one and catches up behind it.
   const view = useView();
   const snap = snapshotOf(view, groupId);
-  const history = useAsync(() => client.getHistory(groupId), [groupId], { key: `history:${groupId}`, save: true });
+  const history = useRead(reads.history(groupId));
   const data = snap && history.data && {
     name: snap.group.name,
     currency: snap.group.currency,

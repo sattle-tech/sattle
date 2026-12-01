@@ -22,8 +22,10 @@ import { ApiClient } from '../client/ApiClient';
 import { MockClient } from '../client/MockClient';
 import { ActionKeys, type SattleClient } from '../client/SattleClient';
 import { AppData, tokenFingerprint } from '../data/AppData';
+import { carriedRead } from '../data/carriedRead';
+import { isJoinView, JOIN_VIEW_KEY, type Read } from '../data/reads';
 import { savedStore } from '../data/savedStore';
-import type { PaymentMode, Settlement } from '@sattle/core';
+import { SattleError, type PaymentMode, type Settlement } from '@sattle/core';
 import { MockWallet, UnavailableWallet, type WalletProvider } from '../wallet/WalletProvider';
 
 interface SattleContextValue {
@@ -63,11 +65,29 @@ export function buildClient(token: string | null = null): SattleClient {
  */
 export function buildAppData(client: SattleClient, token: string | null, onSignedOut?: () => void): AppData {
   const keep = !isMock() && token !== null;
-  return new AppData(client, {
-    saved: keep ? savedStore : null,
-    owner: keep ? tokenFingerprint(token) : null,
-    onSignedOut,
-  });
+  return withCarried(
+    new AppData(client, {
+      saved: keep ? savedStore : null,
+      owner: keep ? tokenFingerprint(token) : null,
+      onSignedOut,
+    })
+  );
+}
+
+/**
+ * On the web, the page before this one may have read ahead for it and carried
+ * the answer over the page load (carriedRead.ts): who a group's link offers to
+ * join as, from the group's page. It's taken in as a head start for the join
+ * screen, which asks again as it opens. Only that, and only if it is what it
+ * says it is: it comes out of storage. Anything a link's token names is public
+ * to whoever holds the link, so it is the same for any account.
+ */
+function withCarried(data: AppData): AppData {
+  const carried = carriedRead();
+  if (carried && carried.key.startsWith(JOIN_VIEW_KEY) && isJoinView(carried.value)) {
+    data.adopt(carried.key, carried.value, carried.at);
+  }
+  return data;
 }
 
 /** Drops what the device kept of an account: it was deleted, or its token no longer works. */
@@ -103,7 +123,7 @@ export function SattleProvider({
 }) {
   const value = useMemo<SattleContextValue>(() => {
     const c = client ?? buildClient();
-    return { client: c, wallet: wallet ?? buildWallet(), data: data ?? new AppData(c) };
+    return { client: c, wallet: wallet ?? buildWallet(), data: data ?? withCarried(new AppData(c)) };
   }, [client, wallet, data]);
   // Kept current only while the app is in front, and checked at once on coming back.
   useEffect(() => {
@@ -171,6 +191,22 @@ export function usePaymentModeAnswer(): { mode: PaymentMode; pending: boolean } 
 /** What each client's server said about its payments. It only changes when the server restarts. */
 const answeredModes = new WeakMap<SattleClient, PaymentMode>();
 
+/**
+ * Asks which payments the server makes before any screen needs to know, so
+ * the first one that does (a group, the sheet Pay opens) starts on the answer
+ * instead of on the assumption. If asking fails, the screen asks for itself.
+ */
+export function useWarmPaymentMode(): void {
+  const client = useClient();
+  useEffect(() => {
+    if (answeredModes.has(client)) return;
+    client.getPaymentMode().then(
+      (mode) => answeredModes.set(client, mode),
+      () => {}
+    );
+  }, [client]);
+}
+
 /** Idempotency keys for the user actions on one screen. See ActionKeys. */
 export function useActionKeys() {
   return useState(() => new ActionKeys())[0];
@@ -198,13 +234,29 @@ export interface AsyncOptions {
   key?: string;
   /** Keeps it on the device too, across launches. Never for anything that works as a key. */
   save?: boolean;
+  /**
+   * With `key`, for a screen that opens on what the screen before it read
+   * ahead (AppData.warm): only an answer kept within this many ms is opened
+   * on. That answer is a head start, not something to fall back on. The read
+   * behind it decides: unless the connection was simply lost, its failure
+   * shows, and what was kept is dropped. Without it, anything kept is opened
+   * on, however old, and stays when the read behind it fails.
+   */
+  maxAge?: number;
 }
+
+const lostConnection = (e: unknown) => e instanceof SattleError && e.code === 'network';
 
 /** Runs `fn` on mount and whenever `deps` change. Ignores stale results. */
 export function useAsync<T>(fn: () => Promise<T>, deps: DependencyList, opts: AsyncOptions = {}): AsyncState<T> {
   const appData = useContext(SattleContext)?.data;
-  const { key, save = false } = opts;
-  const [data, setData] = useState<T | undefined>(() => (key ? appData?.recall<T>(key)?.value : undefined));
+  const { key, save = false, maxAge } = opts;
+  /** What there is to open on: what was kept under the key, if it isn't too old for a head start. */
+  const keptNow = () => {
+    const kept = key ? appData?.recall<T>(key) : undefined;
+    return kept && (maxAge === undefined || Date.now() - kept.at < maxAge) ? kept : undefined;
+  };
+  const [data, setData] = useState<T | undefined>(() => keptNow()?.value);
   const [loading, setLoading] = useState(data === undefined);
   const [error, setError] = useState<Error | null>(null);
   const [nonce, setNonce] = useState(0);
@@ -213,19 +265,27 @@ export function useAsync<T>(fn: () => Promise<T>, deps: DependencyList, opts: As
 
   useEffect(() => {
     let live = true;
-    const kept = key ? appData?.recall<T>(key) : undefined;
+    const kept = keptNow();
     if (kept) setData(kept.value);
     setLoading(!kept);
     setError(null);
-    fnRef
-      .current()
+    // With a key there is one read at a time for it, and its answer is kept (AppData.read): a
+    // screen that opens while the one before it is still reading ahead waits on that read.
+    const asked = key && appData ? appData.read(key, () => fnRef.current(), save) : fnRef.current();
+    asked
       .then((d) => {
-        if (key) appData?.remember(key, d, save);
         if (live) setData(d);
       })
       .catch((e) => {
+        if (!live) return;
         // What was kept stays on screen; only a read with nothing to show fails the screen.
-        if (live && !kept) setError(e instanceof Error ? e : new Error(String(e)));
+        if (kept && (maxAge === undefined || lostConnection(e))) return;
+        // A head start the server has since contradicted: it goes, and what the server said shows.
+        if (kept && key) {
+          appData?.forget(key);
+          setData(undefined);
+        }
+        setError(e instanceof Error ? e : new Error(String(e)));
       })
       .finally(() => live && setLoading(false));
     return () => {
@@ -262,6 +322,16 @@ export function useAsync<T>(fn: () => Promise<T>, deps: DependencyList, opts: As
   }, [key, save, appData]);
 
   return { data, loading, error, reload, refresh };
+}
+
+/**
+ * One of the reads in reads.ts, for the screen that shows it: opens on what
+ * was kept under its name, by this screen last time or by the screen before
+ * reading ahead, and asks again behind that.
+ */
+export function useRead<T>(read: Read<T>, opts: Pick<AsyncOptions, 'maxAge'> = {}): AsyncState<T> {
+  const client = useClient();
+  return useAsync(() => read.read(client), [client, read.key], { key: read.key, save: read.save, ...opts });
 }
 
 /** Live view of one settlement: created → awaiting_payment → in_flight → confirmed. */

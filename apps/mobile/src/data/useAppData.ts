@@ -3,12 +3,13 @@
  * when that thing changes (useSyncExternalStore).
  */
 
-import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useSyncExternalStore, type DependencyList } from 'react';
 
 import type { GroupSnapshot, SyncView } from '@sattle/core';
-import { useAppDataContext } from '../react/SattleProvider';
+import { useAppDataContext, useClient } from '../react/SattleProvider';
 import type { AppData, Notice, SyncStatus } from './AppData';
 import type { Change } from './changes';
+import { warm, type Read } from './reads';
 import { snapshotOf } from './views';
 
 /** How often a screen that shows balances checks for someone else's changes, as the screens did before. */
@@ -81,6 +82,35 @@ export function useKeepCurrent(ms = KEEP_CURRENT_MS, groupId?: string) {
     if (!data.isFresh(2000, groupId)) void data.sync(groupId ? [groupId] : undefined);
     return data.keepCurrent(ms, groupId);
   }, [data, ms, groupId]);
+}
+
+/**
+ * How long a screen has been up before it reads ahead for the ones it leads
+ * to: its own first draw, and what it asks the server for itself, go first.
+ */
+export const AHEAD_MS = 300;
+
+/** Asks for a read (reads.ts) ahead of the screen that shows it, unless it was answered within `fresh` ms. */
+export type WarmRead = <T>(read: Read<T>, fresh?: number) => Promise<T | undefined>;
+
+/**
+ * Reads ahead for the screens this one leads to: `ahead` runs a moment after
+ * the screen is up, and again when `deps` change, and is handed the way to
+ * ask (AppData.warm). A screen gone before the moment is up asks nothing.
+ *
+ * Only for reads: nothing here may change anything on the server, and nothing
+ * the person hasn't asked for is put on screen by it.
+ */
+export function useReadAhead(ahead: (warm: WarmRead) => void, deps: DependencyList, delayMs = AHEAD_MS): void {
+  const data = useAppData();
+  const client = useClient();
+  const run = useRef(ahead);
+  run.current = ahead;
+  useEffect(() => {
+    const t = setTimeout(() => run.current((read, fresh) => warm(data, client, read, fresh)), delayMs);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, client, delayMs, ...deps]);
 }
 
 type FirstLoad = { waiting: boolean; error: SyncStatus['error'] };

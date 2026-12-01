@@ -717,6 +717,326 @@ describe('kept on the device', () => {
   });
 });
 
+describe('a sync waited for, but not for long', () => {
+  it('resolves as soon as the sync is answered', async () => {
+    vi.useFakeTimers();
+    const t = await synced();
+    track(t.data);
+    let done = false;
+    void t.data.syncWithin(2500, ['g-goa']).then(() => (done = true));
+    expect(t.syncs[1]!.groups).toEqual(['g-goa']);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(done).toBe(false);
+    t.syncs[1]!.resolve(answer(world([goa([expense('e1', 'g-goa', 900, 'm-riya', ['m-riya', 'm-om'])])])));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(done).toBe(true);
+    expect(expensesOf(t.data)).toHaveLength(1);
+  });
+
+  it('gives up waiting after the time it was given, and the sync carries on', async () => {
+    vi.useFakeTimers();
+    const t = await synced();
+    track(t.data);
+    let done = false;
+    void t.data.syncWithin(2500).then(() => (done = true));
+    await vi.advanceTimersByTimeAsync(2499);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(done).toBe(true);
+
+    // The answer still lands, for the screen that opened meanwhile.
+    t.syncs[1]!.resolve(answer(world([goa([expense('e1', 'g-goa', 900, 'm-riya', ['m-riya', 'm-om'])]), flat()])));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(expensesOf(t.data)).toHaveLength(1);
+  });
+
+  it('resolves when the sync fails, too: the next screen asks for itself', async () => {
+    vi.useFakeTimers();
+    const t = await synced();
+    track(t.data);
+    let done = false;
+    void t.data.syncWithin(2500).then(() => (done = true));
+    t.syncs[1]!.reject(new SattleError('network', 'offline'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(done).toBe(true);
+  });
+
+  it('resolves at once after it has stopped', async () => {
+    const t = await synced();
+    t.data.dispose();
+    await t.data.syncWithin(2500);
+    expect(t.syncs).toHaveLength(1);
+  });
+});
+
+describe('reading ahead', () => {
+  /** A read the test answers by hand, counting how often it was asked. */
+  function handRead<T>() {
+    const asked: Array<Pending<T>> = [];
+    const read = () => new Promise<T>((resolve, reject) => asked.push({ resolve, reject }));
+    return { asked, read };
+  }
+  /** A clock the test moves. */
+  function clock(start = 1_000_000) {
+    let t = start;
+    return { now: () => t, pass: (ms: number) => (t += ms) };
+  }
+
+  it('keeps the answer for the screen that opens next, and asks once however often it’s wanted', async () => {
+    const t = await synced();
+    track(t.data);
+    const link = handRead<{ token: string }>();
+    const a = t.data.warm('link:g-goa', link.read);
+    const b = t.data.warm('link:g-goa', link.read);
+    expect(link.asked).toHaveLength(1);
+    expect(t.data.isReading('link:g-goa')).toBe(true);
+    expect(t.data.recall('link:g-goa')).toBeUndefined();
+
+    link.asked[0]!.resolve({ token: 'abc' });
+    expect(await a).toEqual({ token: 'abc' });
+    expect(await b).toEqual({ token: 'abc' });
+    expect(t.data.recall('link:g-goa')?.value).toEqual({ token: 'abc' });
+    expect(t.data.isReading('link:g-goa')).toBe(false);
+  });
+
+  it('asks nothing while what’s kept is fresh, and again once it isn’t', async () => {
+    const time = clock();
+    const t = await synced(world(), { now: time.now });
+    track(t.data);
+    const history = handRead<string[]>();
+    const first = t.data.warm('history:g-goa', history.read, { fresh: 60_000 });
+    history.asked[0]!.resolve(['one']);
+    await first;
+
+    time.pass(59_000);
+    expect(await t.data.warm('history:g-goa', history.read, { fresh: 60_000 })).toEqual(['one']);
+    expect(history.asked).toHaveLength(1);
+
+    time.pass(2000);
+    const again = t.data.warm('history:g-goa', history.read, { fresh: 60_000 });
+    expect(history.asked).toHaveLength(2);
+    history.asked[1]!.resolve(['one', 'two']);
+    expect(await again).toEqual(['one', 'two']);
+  });
+
+  it('keeps an answer of null as an answer', async () => {
+    const t = await synced();
+    track(t.data);
+    const link = handRead<null>();
+    const asked = t.data.warm('link:g-goa', link.read, { fresh: 60_000 });
+    link.asked[0]!.resolve(null);
+    expect(await asked).toBeNull();
+    expect(t.data.recall('link:g-goa')).toEqual({ value: null, at: expect.any(Number) });
+    // Known to be none: not asked again while that's fresh.
+    expect(await t.data.warm('link:g-goa', link.read, { fresh: 60_000 })).toBeNull();
+    expect(link.asked).toHaveLength(1);
+  });
+
+  it('never fails out loud, and leaves a read that failed alone for a moment', async () => {
+    const time = clock();
+    const t = await synced(world(), { now: time.now });
+    track(t.data);
+    const payee = handRead<{ upiId: string }>();
+    const first = t.data.warm('upi-payee:g-goa:m-om', payee.read);
+    payee.asked[0]!.reject(new SattleError('network', 'offline'));
+    expect(await first).toBeUndefined();
+    expect(t.data.recall('upi-payee:g-goa:m-om')).toBeUndefined();
+
+    // A screen drawn again straight away doesn't ask again.
+    expect(await t.data.warm('upi-payee:g-goa:m-om', payee.read)).toBeUndefined();
+    expect(payee.asked).toHaveLength(1);
+
+    time.pass(5000);
+    const again = t.data.warm('upi-payee:g-goa:m-om', payee.read);
+    expect(payee.asked).toHaveLength(2);
+    payee.asked[1]!.resolve({ upiId: 'om@okaxis' });
+    expect(await again).toEqual({ upiId: 'om@okaxis' });
+  });
+
+  it('a read that throws before it asks is a failed read, not a crash', async () => {
+    const t = await synced();
+    track(t.data);
+    const boom = () => {
+      throw new Error('no client');
+    };
+    expect(await t.data.warm('link:g-goa', boom)).toBeUndefined();
+    await expect(t.data.read('link:g-flat', boom)).rejects.toThrow('no client');
+  });
+
+  it('a screen that opens while the read is on its way waits on it, and hears why it failed', async () => {
+    const t = await synced();
+    track(t.data);
+    const join = handRead<{ groupName: string }>();
+    void t.data.warm('join:tok', join.read);
+    const screen = t.data.read('join:tok', join.read);
+    expect(join.asked).toHaveLength(1);
+    join.asked[0]!.reject(new SattleError('not_found', 'That link was turned off.'));
+    await expect(screen).rejects.toThrow('That link was turned off.');
+
+    // The screen's own read is not held back by the read ahead having failed.
+    const retry = t.data.read('join:tok', join.read);
+    expect(join.asked).toHaveLength(2);
+    join.asked[1]!.resolve({ groupName: 'Goa' });
+    expect(await retry).toEqual({ groupName: 'Goa' });
+    expect(t.data.recall('join:tok')?.value).toEqual({ groupName: 'Goa' });
+  });
+
+  it('doesn’t put an older answer over one kept while it was on its way', async () => {
+    const time = clock();
+    const t = await synced(world(), { now: time.now });
+    track(t.data);
+    const link = handRead<{ token: string }>();
+    const ahead = t.data.warm('link:g-goa', link.read);
+    time.pass(100);
+    // Manage replaced the link meanwhile, and kept what the server answered.
+    t.data.remember('link:g-goa', { token: 'new' });
+    time.pass(100);
+    link.asked[0]!.resolve({ token: 'old' });
+    expect(await ahead).toEqual({ token: 'new' });
+    expect(t.data.recall('link:g-goa')?.value).toEqual({ token: 'new' });
+  });
+
+  it('doesn’t keep an answer for a read that was dropped while it was on its way', async () => {
+    const time = clock();
+    const t = await synced(world(), { now: time.now });
+    track(t.data);
+    const joined = handRead<null>();
+    const ahead = t.data.warm('joined:tok', joined.read);
+    time.pass(50);
+    // They joined meanwhile: "not in it" is no longer so.
+    t.data.forget('joined:tok');
+    joined.asked[0]!.resolve(null);
+    await ahead;
+    expect(t.data.recall('joined:tok')).toBeUndefined();
+
+    // One asked after the drop is kept as usual.
+    time.pass(50);
+    const after = t.data.warm('joined:tok', joined.read);
+    joined.asked[1]!.resolve(null);
+    await after;
+    expect(t.data.recall('joined:tok')).toEqual({ value: null, at: expect.any(Number) });
+  });
+
+  it('forgets a kept read, on the device too', async () => {
+    const saved = memoryStore();
+    const t = await synced(world(), { saved, owner: 'me' });
+    track(t.data);
+    t.data.remember('history:g-goa', ['kept'], true);
+    t.data.saveNow();
+    expect(saved.text).toContain('history:g-goa');
+    t.data.forget('history:g-goa');
+    t.data.saveNow();
+    expect(t.data.recall('history:g-goa')).toBeUndefined();
+    expect(saved.text).not.toContain('history:g-goa');
+  });
+
+  it('keeps on the device only what the read says may be', async () => {
+    const saved = memoryStore();
+    const t = await synced(world(), { saved, owner: 'me' });
+    track(t.data);
+    const payee = handRead<{ upiId: string }>();
+    const history = handRead<string[]>();
+    const a = t.data.warm('upi-payee:g-goa:m-om', payee.read);
+    const b = t.data.warm('history:g-goa', history.read, { save: true });
+    payee.asked[0]!.resolve({ upiId: 'om@okaxis' });
+    history.asked[0]!.resolve(['dinner-added']);
+    await Promise.all([a, b]);
+    t.data.saveNow();
+    expect(saved.text).toContain('dinner-added');
+    expect(saved.text).not.toContain('om@okaxis');
+  });
+
+  it('lets go of an answer that lands after the account’s reads were dropped', async () => {
+    const t = await synced();
+    track(t.data);
+    const link = handRead<{ token: string }>();
+    const ahead = t.data.warm('link:g-goa', link.read);
+    t.data.clear();
+    link.asked[0]!.resolve({ token: 'theirs' });
+    await ahead;
+    expect(t.data.recall('link:g-goa')).toBeUndefined();
+    expect(t.data.isReading('link:g-goa')).toBe(false);
+  });
+
+  it('lets go of an answer that lands after another account has answered', async () => {
+    const t = await synced();
+    track(t.data);
+    t.data.remember('wallet', { connected: true }, true);
+    const payee = handRead<{ upiId: string }>();
+    const ahead = t.data.warm('upi-payee:g-goa:m-om', payee.read);
+
+    const next = t.data.sync();
+    t.syncs[1]!.resolve(answer({ ...world([]), user: { id: 'u-someone-else', displayName: 'Someone' } }));
+    await next;
+    expect(t.data.recall('wallet')).toBeUndefined();
+
+    payee.asked[0]!.resolve({ upiId: 'om@okaxis' });
+    await ahead;
+    expect(t.data.recall('upi-payee:g-goa:m-om')).toBeUndefined();
+  });
+
+  it('asks nothing, and keeps nothing, once it has stopped', async () => {
+    const t = await synced();
+    const link = handRead<{ token: string }>();
+    const ahead = t.data.warm('link:g-goa', link.read);
+    t.data.dispose();
+    link.asked[0]!.resolve({ token: 'late' });
+    await ahead;
+    expect(t.data.recall('link:g-goa')).toBeUndefined();
+
+    expect(await t.data.warm('link:g-flat', link.read)).toBeUndefined();
+    expect(link.asked).toHaveLength(1);
+  });
+
+  it('takes in a read made before it was, as old as it is, and only in memory', async () => {
+    const time = clock();
+    const saved = memoryStore();
+    const t = await synced(world(), { saved, owner: 'me', now: time.now });
+    track(t.data);
+    t.data.adopt('join:tok', { groupName: 'Goa' }, time.now() - 40_000);
+    expect(t.data.recall('join:tok')).toEqual({ value: { groupName: 'Goa' }, at: time.now() - 40_000 });
+    t.data.saveNow();
+    expect(saved.text).not.toContain('join:tok');
+
+    // One already kept that's as new stays; an older one gives way.
+    t.data.adopt('join:tok', { groupName: 'Older' }, time.now() - 50_000);
+    expect(t.data.recall<{ groupName: string }>('join:tok')?.value.groupName).toBe('Goa');
+    t.data.adopt('join:tok', { groupName: 'Newer' }, time.now() - 1000);
+    expect(t.data.recall<{ groupName: string }>('join:tok')?.value.groupName).toBe('Newer');
+  });
+
+  it('drops everything read about a group the user is no longer in, and nothing else', async () => {
+    const t = await synced();
+    track(t.data);
+    for (const key of ['history', 'link', 'upi-link', 'ledger']) {
+      t.data.remember(`${key}:g-goa`, key);
+      t.data.remember(`${key}:g-flat`, key);
+    }
+    t.data.remember('upi-payee:g-goa:m-om', { upiId: 'om@okaxis' });
+    t.data.remember('upi-payee:g-flat:m-yash', { upiId: 'yash@oksbi' });
+    t.data.remember('wallet', { connected: false }, true);
+    t.data.remember('upi', { upiId: null }, true);
+    t.data.remember('join:tok', { groupName: 'Goa' });
+    t.data.remember('group-page:tok', { groupName: 'Goa' });
+
+    // Riya left Goa on another phone.
+    const next = t.data.sync();
+    t.syncs[1]!.resolve(answer(world([flat()])));
+    await next;
+
+    for (const key of ['history', 'link', 'upi-link', 'ledger']) {
+      expect([key, t.data.recall(`${key}:g-goa`)]).toEqual([key, undefined]);
+      expect(t.data.recall(`${key}:g-flat`)?.value).toBe(key);
+    }
+    expect(t.data.recall('upi-payee:g-goa:m-om')).toBeUndefined();
+    expect(t.data.recall('upi-payee:g-flat:m-yash')?.value).toEqual({ upiId: 'yash@oksbi' });
+    expect(t.data.recall('wallet')?.value).toEqual({ connected: false });
+    expect(t.data.recall('upi')?.value).toEqual({ upiId: null });
+    expect(t.data.recall('join:tok')?.value).toEqual({ groupName: 'Goa' });
+    expect(t.data.recall('group-page:tok')?.value).toEqual({ groupName: 'Goa' });
+  });
+});
+
 describe('tokenFingerprint', () => {
   it('names a token the same way every time, and two tokens differently', () => {
     expect(tokenFingerprint('t-abc')).toBe(tokenFingerprint('t-abc'));

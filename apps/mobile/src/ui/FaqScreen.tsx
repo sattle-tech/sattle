@@ -145,7 +145,7 @@ const UPI_FAQS: Faq[] = [
   {
     question: 'Who sees my UPI ID?',
     answer: [
-      'People in your groups who owe you right now, when they choose to pay you. Also anyone holding one of your groups’ shared links, when they choose to pay you from it, unless you turn that off: under Account for all your groups, or under a group’s Manage for that one. It isn’t in the member list.',
+      'People in your groups who owe you right now. They are shown it when they choose to pay you. Their app reads it a little earlier, when they open the group or tap Pay, so that paying by UPI opens without a wait, and holds it only while the app is open: it is never saved on their device. Also anyone holding one of your groups’ shared links, when they choose to pay you from it, unless you turn that off: under Account for all your groups, or under a group’s Manage for that one. It isn’t in the member list.',
       'Many UPI IDs are a mobile number, and whoever sees the ID sees the number. Most UPI apps let you add an ID without one, like name@okhdfcbank, and Account warns when the one you type has a number in it.',
     ],
   },

@@ -27,6 +27,13 @@
  *   laid over. Such an answer isn't used; the add's own answer brings a sync
  *   that is.
  *
+ * A few things a screen shows aren't in that answer: a group's history, its
+ * link, where to pay someone by UPI. Those are read by the screen that shows
+ * them, and read ahead by the screen before it (`warm`), so that one opens on
+ * an answer instead of waiting for it. What was read ahead is only a head
+ * start: the screen still asks when it opens, and what the server says then
+ * is what stays.
+ *
  * Kept on the device: the last answer, the changes still to be confirmed, and
  * the few other reads a screen marks to keep (`remember`). The changes are
  * kept apart from the rest (SavedPart): the rest is only a copy, which a sync
@@ -97,6 +104,20 @@ const GIVE_UP_AFTER = 5;
 const MAX_BACKOFF_MS = 30_000;
 /** An older server answers a sync from its old routes, many requests at a time: ask it less often. */
 const OLD_SERVER_MS = 15_000;
+/** How long a read ahead that failed is left alone, so a screen drawn again and again offline doesn't ask each time. */
+const WARM_AGAIN_MS = 5000;
+/**
+ * The reads kept by group, named `<kind>:<groupId>` or `<kind>:<groupId>:<more>` (see reads.ts).
+ * They go with the group when the user is no longer in it.
+ */
+const GROUP_READ = /^(?:history|link|upi-link|ledger|upi-payee):([^:]+)/;
+
+export interface WarmOptions {
+  /** An answer kept within this many ms is new enough: nothing is asked. */
+  fresh?: number;
+  /** Kept on the device too (`remember`). Never for anything that works as a key, or that is someone else's to give out. */
+  save?: boolean;
+}
 
 interface Known {
   /** How many syncs had started when the server answered. */
@@ -146,6 +167,14 @@ export class AppData {
   private changes: Change[] = [];
   private knowns: Known[] = [];
   private reads = new Map<string, { value: unknown; at: number; save: boolean }>();
+  /** The reads on their way, by the key their answer is kept under: asked once, however many want it. */
+  private reading = new Map<string, Promise<unknown>>();
+  /** When a read ahead last failed, by key. */
+  private missed = new Map<string, number>();
+  /** When a kept read was last dropped (`forget`), by key. */
+  private forgotten = new Map<string, number>();
+  /** Bumped whenever the reads are emptied: an answer that left before then belongs to what was dropped. */
+  private readsEpoch = 0;
   private view: SyncView | null = null;
   private status: SyncStatus = { syncedAt: null, syncing: false, error: null };
   private noticeList: Notice[] = [];
@@ -233,6 +262,116 @@ export class AppData {
     if (save) this.saveSoon();
   }
 
+  /**
+   * Takes in a read made before this copy was: one a page carried across a
+   * page load for the page it led to (carriedRead.ts). As old as it is, and in
+   * memory only. One already kept that's as new stays.
+   */
+  adopt(key: string, value: unknown, at: number): void {
+    const kept = this.reads.get(key);
+    if (kept && kept.at >= at) return;
+    this.reads.set(key, { value, at, save: false });
+  }
+
+  /**
+   * Drops a kept read: what it said is no longer so. A read ahead for it
+   * that left before now isn't kept when it lands, since it may still say it.
+   */
+  forget(key: string): void {
+    this.forgotten.set(key, this.now());
+    const kept = this.reads.get(key);
+    if (!kept) return;
+    this.reads.delete(key);
+    if (kept.save) this.saveSoon();
+  }
+
+  /**
+   * Asks for what is kept under `key`, and keeps the answer. One read per key
+   * is on its way at a time: asked again meanwhile, by a screen opening on
+   * what another read ahead for it, this waits on that one. Rejects as the
+   * read does, for the screen to say why.
+   *
+   * An answer isn't kept when something newer was while it was on its way
+   * (what a write was answered with, a later read), when the read was dropped
+   * since (`forget`), or when the account's reads were (`dropReads`). It
+   * resolves with what is kept by then, so nobody is handed the older of two.
+   */
+  read<T>(key: string, read: () => Promise<T>, save = false): Promise<T> {
+    const going = this.reading.get(key) as Promise<T> | undefined;
+    if (going) return going;
+    const startedAt = this.now();
+    const epoch = this.readsEpoch;
+    // Whether this is still the account, and the app, that asked.
+    const ours = () => !this.disposed && epoch === this.readsEpoch;
+    let asked: Promise<T>;
+    try {
+      asked = read();
+    } catch (e) {
+      asked = Promise.reject(e);
+    }
+    const run: Promise<T> = asked
+      .then(
+        (value) => {
+          if (!ours()) return value;
+          this.missed.delete(key);
+          const now = this.reads.get(key);
+          if (now && now.at > startedAt) return now.value as T;
+          const dropped = this.forgotten.get(key);
+          if (!(dropped !== undefined && dropped >= startedAt)) this.remember(key, value, save);
+          return value;
+        },
+        (e: unknown) => {
+          if (ours()) this.missed.set(key, this.now());
+          throw e;
+        }
+      )
+      .finally(() => {
+        if (this.reading.get(key) === run) this.reading.delete(key);
+      });
+    // Whoever waits on it hears how it went. With nobody waiting, a failure is nobody's business.
+    run.catch(() => {});
+    this.reading.set(key, run);
+    return run;
+  }
+
+  /**
+   * Reads ahead: asks for something the screen the person is likely to open
+   * next will show, and keeps the answer under `key` for it to open on.
+   * Nothing is asked while a read under that key is on its way, when one was
+   * answered within `fresh` ms, or for a moment after one failed.
+   *
+   * It only ever reads, and it never fails out loud: resolves with the answer,
+   * or with undefined when there isn't one. The screen asks for itself when it
+   * opens, and that read's failure is the one to show.
+   */
+  warm<T>(key: string, read: () => Promise<T>, opts: WarmOptions = {}): Promise<T | undefined> {
+    if (this.disposed) return Promise.resolve(undefined);
+    const kept = this.reads.get(key);
+    if (kept && opts.fresh !== undefined && this.now() - kept.at < opts.fresh) return Promise.resolve(kept.value as T);
+    if (!this.reading.has(key)) {
+      const failedAt = this.missed.get(key);
+      if (failedAt !== undefined && this.now() - failedAt < WARM_AGAIN_MS) return Promise.resolve(undefined);
+    }
+    return this.read(key, read, opts.save ?? false).then(
+      (value) => value,
+      () => undefined
+    );
+  }
+
+  /** Whether a read under `key` is on its way. */
+  isReading(key: string): boolean {
+    return this.reading.has(key);
+  }
+
+  /** The reads are another account's, or nobody's: none stays, and none on its way is kept when it lands. */
+  private dropReads(): void {
+    this.reads.clear();
+    this.reading.clear();
+    this.missed.clear();
+    this.forgotten.clear();
+    this.readsEpoch++;
+  }
+
   // -- syncing ---------------------------------------------------------------
 
   /**
@@ -260,6 +399,23 @@ export class AppData {
     queued.promise = this.running.then(next, next);
     this.queued = queued;
     return queued.promise;
+  }
+
+  /**
+   * A sync, waited for no longer than `ms`: for a screen about to hand over
+   * to one that shows what the sync brings (a group just joined), so that one
+   * opens whole and not on a loading state. Resolves either way. Past `ms`,
+   * or if the sync fails, the next screen asks for itself, as it would have.
+   */
+  syncWithin(ms: number, groups?: readonly string[]): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, ms);
+      const done = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      this.sync(groups).then(done, done);
+    });
   }
 
   private start(scope: Scope): Promise<boolean> {
@@ -332,7 +488,7 @@ export class AppData {
         this.server = null;
         this.changes = [];
         this.knowns = [];
-        this.reads.clear();
+        this.dropReads();
       }
       const next = scope && this.server ? mergeGroups(this.server, view, scope) : share(this.server, view);
       // An answer that says what the copy already did leaves the other versions true.
@@ -354,8 +510,8 @@ export class AppData {
       const groups = new Set(this.server.groups.map((g) => g.group.id));
       this.changes = this.changes.filter((c) => c.state === 'sending' || groups.has(c.groupId));
       for (const key of [...this.reads.keys()]) {
-        const id = /^[a-z-]+:(.+)$/.exec(key)?.[1];
-        if (id !== undefined && key !== 'upi' && !groups.has(id) && /^(history|link|upi-link):/.test(key)) {
+        const id = GROUP_READ.exec(key)?.[1];
+        if (id !== undefined && !groups.has(id)) {
           this.reads.delete(key);
           moved = true;
         }
@@ -766,7 +922,7 @@ export class AppData {
     this.versions.clear();
     this.changes = [];
     this.knowns = [];
-    this.reads.clear();
+    this.dropReads();
     this.status = { syncedAt: null, syncing: false, error: null };
     if (this.saveTimer) clearTimeout(this.saveTimer);
     this.saveTimer = undefined;

@@ -32,6 +32,12 @@ const GUEST_PATH = /^\/s\/([^/]+)\/?$/;
 const GROUP_PATH = /^\/g\/([^/]+)\/?$/;
 /** The path joinPath() builds: /join/<token>. */
 const JOIN_PATH = /^\/join\/([^/]+)\/?$/;
+/**
+ * How long Join stays busy, for someone who joined without an account, while
+ * the groups the app is about to open on are read. Past it the app opens
+ * anyway, and the groups list reads for itself.
+ */
+const OPEN_WAIT_MS = 2500;
 /** Reading a group back from its backup key. The key is pasted on the page, never put in the address. */
 const RESTORE_PATH = /^\/restore\/?$/;
 
@@ -210,6 +216,10 @@ type Account =
  * then how Sattle works, in three screens (OnboardingScreen), shown once per
  * device. Someone new who joins from a link, or signs in to an account they
  * already have, goes straight to the tour.
+ *
+ * An account just made, or just signed in to, has its groups asked for at
+ * once, behind whichever of those screens comes first, so the groups list
+ * is there when they reach it and doesn't open on a loading state.
  */
 function AccountGate({
   toured,
@@ -283,10 +293,15 @@ function AccountGate({
           <SattleProvider>
             <JoinAsNewScreen
               token={joining}
-              // They're in, or they've asked. The app opens on their groups, where the group, or the request, is.
-              onJoined={(token) => {
+              // They're in, or they've asked. The app opens on their groups, where the group, or the
+              // request, is: read first, with Join still busy, so that list opens whole. With the
+              // tour still to come there's no need to wait: it's read behind that.
+              onJoined={async (token) => {
+                const ready = open(token);
+                if (toured) await ready.data.syncWithin(OPEN_WAIT_MS);
+                else void ready.data.sync();
                 onJoinDone();
-                setAccount(open(token));
+                setAccount(ready);
               }}
               onSkip={onJoinDone}
             />
@@ -295,7 +310,10 @@ function AccountGate({
       }
       if (shared) {
         // The group's page needs no account, in the app as in a browser: see what's been split,
-        // pay what you owe. Join on it is where an account gets made.
+        // pay what you owe. Join on it is where an account gets made. This provider and the one
+        // above are the same one to React (the same place in what's returned), so what this page
+        // reads ahead for the join screen is there when Join swaps one for the other. Were they
+        // ever told apart, the join screen would only go back to asking for itself.
         return (
           <SattleProvider>
             <GroupGuestScreen token={shared} onBack={onSharedDone} onJoin={() => onJoinShared(shared)} />
@@ -306,7 +324,10 @@ function AccountGate({
         <WelcomeScreen
           onReady={(token, { askUpi }) => {
             setAskingUpi(askUpi);
-            setAccount(open(token));
+            const ready = open(token);
+            // Their groups, asked for behind the UPI step and the tour.
+            void ready.data.sync();
+            setAccount(ready);
           }}
           onRestore={() => setAccount({ kind: 'restoring' })}
         />
