@@ -7,9 +7,8 @@
  * with the button spinning. So the screens before ask ahead (`warm`), and the
  * sheet opens on what the phone last said (`recent`).
  *
- * What's kept is a head start, like every read ahead (AppData.warm): the
- * sheet asks again behind it (`ask`), since an app can be installed or removed
- * between the two. The list is the phone's, not an account's, so it's kept
+ * What's kept is opened on for a few minutes (upi/ahead.ts), and asked for
+ * again after that. The list is the phone's, not an account's, so it's kept
  * here rather than in AppData, and only in memory.
  */
 
@@ -76,15 +75,3 @@ export function createUpiAppsCache(list: (() => Promise<UpiApp[] | null>) | null
 const launcher = upiLauncher;
 /** This phone's. */
 export const upiApps = createUpiAppsCache(launcher ? () => launcher.apps() : null);
-
-/** Whether two answers list the same apps, each paid the same way: nothing for the sheet to draw again. */
-export function sameApps(a: UpiApp[] | null, b: UpiApp[] | null): boolean {
-  if (a === null || b === null) return a === b;
-  return (
-    a.length === b.length &&
-    a.every((app, i) => {
-      const other = b[i]!;
-      return app.packageName === other.packageName && app.name === other.name && app.takesLink === other.takesLink && app.icon === other.icon;
-    })
-  );
-}
