@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import appJson from '../../app.json';
-import { findIphoneApps, iconLookupUrl, iphonePayLink, IPHONE_UPI_APPS, parseIcons, refusesLinks } from './upiApps';
+import { findIphoneApps, iconLookupUrl, iphonePayLink, IPHONE_UPI_APPS, parseIcons, takesLinks } from './upiApps';
 
 const LINK = 'upi://pay?pa=priya%40okaxis&pn=Priya&am=450.00&cu=INR&tn=Sattle%20Goa';
 const app = (name: string) => IPHONE_UPI_APPS.find((a) => a.name === name)!;
@@ -12,15 +12,23 @@ const phoneWith =
   async (url: string) =>
     schemes.some((s) => url === `${s}://`);
 
-describe('refusesLinks', () => {
-  it('names Google Pay and PhonePe, which refuse a link to a person from another app', () => {
-    expect(refusesLinks({ packageName: 'com.google.android.apps.nbu.paisa.user' })).toBe(true);
-    expect(refusesLinks({ packageName: 'com.phonepe.app' })).toBe(true);
+describe('takesLinks', () => {
+  it('names CRED and Paytm, the Android apps known to take a link to a person from another app', () => {
+    expect(takesLinks({ packageName: 'com.dreamplug.androidapp' })).toBe(true);
+    expect(takesLinks({ packageName: 'net.one97.paytm' })).toBe(true);
   });
 
-  it('lets every other app have the link, and hear back from it', () => {
-    for (const packageName of ['net.one97.paytm', 'in.org.npci.upiapp', 'com.dreamplug.androidapp', '']) {
-      expect([packageName, refusesLinks({ packageName })]).toEqual([packageName, false]);
+  it('sends no other app the link: not the ones seen refusing it, nor one nobody has tried', () => {
+    const others = [
+      'com.google.android.apps.nbu.paisa.user', // Google Pay
+      'com.phonepe.app', // PhonePe
+      'in.amazon.mShop.android.shopping', // Amazon
+      'in.org.npci.upiapp', // BHIM, untried on Android
+      'com.example.newupiapp',
+      '',
+    ];
+    for (const packageName of others) {
+      expect([packageName, takesLinks({ packageName })]).toEqual([packageName, false]);
     }
   });
 });

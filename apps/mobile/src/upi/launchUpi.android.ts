@@ -12,7 +12,7 @@ import { requireOptionalNativeModule } from 'expo';
 import { parseUpiResponse } from '@sattle/core';
 
 import type { UpiLauncher } from './launchUpi';
-import { refusesLinks, type UpiApp } from './upiApps';
+import { takesLinks, type UpiApp } from './upiApps';
 
 interface UpiAppsModule {
   list(uri: string): Promise<Omit<UpiApp, 'takesLink'>[]>;
@@ -29,7 +29,7 @@ const native = requireOptionalNativeModule<UpiAppsModule>('SattleUpiApps');
 
 export const upiLauncher: UpiLauncher | null = native && {
   hearsBack: true,
-  apps: async () => (await native.list(PROBE)).map((app) => ({ ...app, takesLink: !refusesLinks(app) })),
+  apps: async () => (await native.list(PROBE)).map((app) => ({ ...app, takesLink: takesLinks(app) })),
   pay: async (uri, app) => parseUpiResponse((await native.pay(uri, app?.packageName ?? null)).extra),
   open: async (app) => native.open(app.packageName),
 };

@@ -3,11 +3,23 @@
     Since Android 11 an app sees only the apps it declares. This is merged into the app's
     manifest and makes every app that opens a upi://pay link visible: to list, to aim the
     link at, and to open on its home screen. Nothing else on the phone is.
+
+    Android turns each <intent> here into a link, scheme://host/*, and shows the apps with
+    a filter that takes it. With no host that link is `upi:/*`, which a filter naming a host
+    refuses, so an app whose filter is upi://pay stayed hidden behind the first <intent>
+    alone: the sheet on a phone with Google Pay listed Amazon and not Google Pay (December
+    2026), and a stand-in app with that filter wasn't listed on the emulator. The second,
+    `upi://pay/*`, is taken by a filter with the host and by one without. The first is kept
+    so that nothing it showed can go missing.
   -->
   <queries>
     <intent>
       <action android:name="android.intent.action.VIEW" />
       <data android:scheme="upi" />
+    </intent>
+    <intent>
+      <action android:name="android.intent.action.VIEW" />
+      <data android:scheme="upi" android:host="pay" />
     </intent>
   </queries>
 </manifest>

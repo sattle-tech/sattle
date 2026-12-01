@@ -12,9 +12,9 @@
  *                     through settles it there and then, and the sheet goes
  *                     to done
  *   upi_copied        the same, under a popup saying the UPI ID was copied
- *                     for an app that refuses links (GPay, PhonePe), with
- *                     the button that opens it. Why they refuse is for the
- *                     FAQ, not the popup
+ *                     for an app that isn't sent the link (all but CRED,
+ *                     and on Android Paytm), with the button that opens
+ *                     it. Why is for the FAQ, not the popup
  *   upi_ask           "Did the payment go through?", asked when the payer
  *                     comes back from a UPI app that says nothing (an iPhone,
  *                     a browser). Yes settles it, with the reference their
@@ -154,7 +154,9 @@ export function SettleUpSheet({
             : said === 'unknown'
               ? 'Did it go through? If so, tap I’ve paid.'
               : flow.upi.apps?.length
-                ? pickAppLine(flow.upi.apps.filter((app) => !app.takesLink).map((app) => app.name))
+                ? // The same whichever apps they are. One that needs the UPI ID pasted in says so
+                  // in its own popup once it's picked (upi_copied).
+                  'Pick your UPI app.'
                 : // No list at all: the one button that opens whatever takes the link. On an iPhone
                   // that may be an app that refuses it, so it promises nothing. An empty list is a
                   // phone with no UPI app, which the panel says.
@@ -509,11 +511,3 @@ const useStyles = makeStyles((color) => ({
   receiptLabel: { ...type.caption, color: color.inkFaint },
   receiptValue: { ...type.amountSm, color: color.inkMuted },
 }));
-
-/** The line over the apps: what picking one does, naming any that are paid in by hand instead. */
-function pickAppLine(refusing: string[]): string {
-  if (!refusing.length) return 'Pick your UPI app.';
-  const one = refusing.length === 1;
-  const names = one ? refusing[0] : `${refusing.slice(0, -1).join(', ')} and ${refusing[refusing.length - 1]}`;
-  return `Pick your UPI app. ${names} ${one ? 'opens' : 'open'} with the UPI ID copied, to paste in.`;
-}

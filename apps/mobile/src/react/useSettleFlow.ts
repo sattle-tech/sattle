@@ -9,7 +9,7 @@
  *      │   └──────failed─────────┘   (error shown, nothing moved)
  *      ├──startAddressEntry──▶ entering_address ──save──▶ choosing (re-resolved)
  *      ├──choose('upi')──▶ upi ──payWith(app): it takes the link and says it went through──▶ done
- *      │                    │  └──payWith(app that refuses links)──▶ upi_copied ──openCopiedApp──▶ upi
+ *      │                    │  └──payWith(app that isn't sent links)──▶ upi_copied ──openCopiedApp──▶ upi
  *      │                    │  └──"I've paid" (reports straight away)──▶ done
  *      │                    ▼  back from a UPI app that says nothing
  *      │                 upi_ask ──yes──▶ done
@@ -23,10 +23,10 @@
  * app's word, with the ids it gave kept for checking. An iPhone lists the
  * UPI apps it knows how to find (upi/launchUpi.ios.ts), and hears nothing.
  *
- * Some apps refuse a link from another app: Google Pay and PhonePe on
- * Android, all but CRED on an iPhone (upi/upiApps.ts). They are never sent
- * one: the UPI ID is copied, the sheet says so (upi_copied), and the app is
- * opened plain for the payer to paste it in.
+ * Most apps refuse a link from another app, so only the ones known to take
+ * it are sent one: CRED and Paytm on Android, CRED on an iPhone
+ * (upi/upiApps.ts). For any other the UPI ID is copied, the sheet says so
+ * (upi_copied), and the app is opened plain for the payer to paste it in.
  *
  * An iPhone and a browser are told nothing by a UPI app, nor is Android by
  * an app opened plain, and some apps stay quiet on the link too. So when
@@ -110,7 +110,7 @@ export interface SettleFlow {
   /**
    * Pays in `app`, or in whichever app the phone picks without one. An app that takes the link
    * is opened on it. On Android it is heard from, and a success settles the debt; on an iPhone
-   * the payer is asked once they're back. One that refuses links (UpiApp.takesLink) gets the UPI ID
+   * the payer is asked once they're back. One that isn't sent links (UpiApp.takesLink) gets the UPI ID
    * on the clipboard instead, and the sheet says so (upi_copied). Null where no app can be
    * opened this way: the web, an old build.
    */
@@ -241,8 +241,8 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
   };
 
   /**
-   * Hands over to a UPI app, and on Android acts on what it says when it hands back. An app that
-   * refuses links is never sent one: the UPI ID is copied for it instead, and the sheet says so.
+   * Hands over to a UPI app, and on Android acts on what it says when it hands back. An app not
+   * known to take links is never sent one: the UPI ID is copied for it instead, and the sheet says so.
    */
   const payWith = async (session: UpiSession, app: UpiApp | null) => {
     if (!upiLauncher) return;
