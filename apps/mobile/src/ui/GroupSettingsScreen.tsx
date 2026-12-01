@@ -31,10 +31,11 @@ import {
 import { analytics } from '../analytics/analytics';
 import { useScreenView } from '../analytics/useScreenView';
 import type { AppData } from '../data/AppData';
+import { reads } from '../data/reads';
 import { KEEP_CURRENT_MS, useAppData, useFirstLoad, useKeepCurrent, useView } from '../data/useAppData';
 import { snapshotOf, withGroup } from '../data/views';
 import { useShowsNostr } from '../prefs/useCurrencyPrefs';
-import { useActionKeys, useAsync, useClient } from '../react/SattleProvider';
+import { useActionKeys, useClient, useRead } from '../react/SattleProvider';
 import { APP_URL } from '../react/useSettleFlow';
 import {
   Badge,
@@ -101,12 +102,10 @@ export function GroupSettingsScreen({ groupId, onBack, onGone, onReadBack }: Gro
   // Kept current as the group's screen is: a payment finishing decides whether it can be deleted.
   useKeepCurrent(KEEP_CURRENT_MS, groupId);
   // The group's link is a key to it, so it's kept in memory only, never on the device. Both reads
-  // open on what was read last time this ran, and the rest of the screen doesn't wait for them.
-  const linkRead = useAsync(() => client.getGroupLink(groupId), [groupId], { key: `link:${groupId}` });
-  const linkUpiRead = useAsync(() => client.getUpiOnGroupLink(groupId), [groupId], {
-    key: `upi-link:${groupId}`,
-    save: true,
-  });
+  // open on what was read last: by this screen, or by the group's screen, which reads them ahead
+  // so this one is whole as it opens. The rest of the screen doesn't wait for them either way.
+  const linkRead = useRead(reads.groupLink(groupId));
+  const linkUpiRead = useRead(reads.upiOnGroupLink(groupId));
 
   // Everything else is what the app already has (AppData): the screen is up at once.
   const data = useMemo((): Omit<Settings, 'link' | 'linkUpi'> | undefined => {
@@ -354,12 +353,12 @@ function GroupLinkSection({
   const setLink = (next: GroupLink | null) => {
     changedHere.current.link = true;
     setLinkHere(next);
-    appData.remember(`link:${groupId}`, next);
+    appData.remember(reads.groupLink(groupId).key, next);
   };
   const setUpi = (next: UpiOnGroupLink) => {
     changedHere.current.upi = true;
     setUpiHere(next);
-    appData.remember(`upi-link:${groupId}`, next, true);
+    appData.remember(reads.upiOnGroupLink(groupId).key, next, true);
   };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -524,8 +523,9 @@ function LedgerBackupSection({
   onReadBack?: (backupKey: string) => void;
 }) {
   const s = useStyles();
-  const client = useClient();
-  const { data } = useAsync(() => client.getLedgerBackup(groupId), [groupId]);
+  // Read ahead by the group's screen, so the section is here as this one opens rather than
+  // arriving under what was already drawn. In memory only: it holds the key.
+  const { data } = useRead(reads.ledgerBackup(groupId));
   const [note, setNote] = useState<string | null>(null);
 
   // Nothing to back up before the first expense.

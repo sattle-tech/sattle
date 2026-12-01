@@ -36,9 +36,10 @@ import { signInKey } from '../account/signInKey';
 import { readToken, writeToken } from '../account/tokenStore';
 import { analytics } from '../analytics/analytics';
 import { useScreenView } from '../analytics/useScreenView';
+import { reads } from '../data/reads';
 import { useAppData, useViewPart } from '../data/useAppData';
 import { chooseCurrencies, useCurrencyPrefs, usePayWays, useShowsNostr } from '../prefs/useCurrencyPrefs';
-import { type AsyncState, useActionKeys, useAsync, useClient, useWallet } from '../react/SattleProvider';
+import { type AsyncState, useActionKeys, useAsync, useClient, useRead, useWallet } from '../react/SattleProvider';
 import { APP_URL } from '../react/useSettleFlow';
 import { CurrencyPicker } from './CurrencyPicker';
 import { NostrKeyForm } from './NostrKeyForm';
@@ -116,9 +117,9 @@ export function AccountPageScreen({ page, onBack, onDeleted, onKeyReplaced }: Ac
 export function useGetPaid() {
   const client = useClient();
   const payWays = usePayWays();
-  const connection = useSetting(() => client.getWalletConnection(), 'wallet');
-  const receiveAt = useSetting(() => client.getReceiveAddress(), 'receive-address');
-  const upi = useSetting(() => client.getUpiId(), 'upi', upiInView);
+  const connection = useSetting(() => client.getWalletConnection(), reads.wallet().key);
+  const receiveAt = useSetting(() => client.getReceiveAddress(), reads.receiveAddress().key);
+  const upi = useSetting(() => client.getUpiId(), reads.upiId().key, upiInView);
   const show = {
     wallet: payWays.lightning || Boolean(connection.data?.connected),
     address: payWays.lightning || Boolean(receiveAt.data?.address),
@@ -184,7 +185,7 @@ function ConnectWallet() {
   const color = useColors();
   const s = useStyles();
   const client = useClient();
-  const current = useSetting(() => client.getWalletConnection(), 'wallet');
+  const current = useSetting(() => client.getWalletConnection(), reads.wallet().key);
   const [replacing, setReplacing] = useState(false);
   const [uri, setUri] = useState('');
   const [busy, setBusy] = useState(false);
@@ -278,7 +279,7 @@ function ReceiveAtAddress() {
   const color = useColors();
   const s = useStyles();
   const client = useClient();
-  const current = useSetting(() => client.getReceiveAddress(), 'receive-address');
+  const current = useSetting(() => client.getReceiveAddress(), reads.receiveAddress().key);
   const [editing, setEditing] = useState(false);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
@@ -363,7 +364,7 @@ function UpiIdCard() {
   const color = useColors();
   const s = useStyles();
   const client = useClient();
-  const current = useSetting(() => client.getUpiId(), 'upi', upiInView);
+  const current = useSetting(() => client.getUpiId(), reads.upiId().key, upiInView);
   const [editing, setEditing] = useState(false);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
@@ -671,7 +672,7 @@ function DeleteAccount({ onDeleted }: { onDeleted: () => void }) {
   const prefs = useCurrencyPrefs();
   // Deleting forgets a connected wallet whether or not they still use bitcoin, so someone who
   // turned it off with one connected is told too. If this can't be read, what they use decides.
-  const wallet = useAsync(() => client.getWalletConnection(), [], { key: 'wallet', save: true });
+  const wallet = useRead(reads.wallet());
   const forgetsWallet = prefs.uses.includes('BTC') || Boolean(wallet.data?.connected);
   return (
     <Card style={{ gap: space.md }}>

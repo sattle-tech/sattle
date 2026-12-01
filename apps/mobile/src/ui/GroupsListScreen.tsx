@@ -23,7 +23,8 @@ import Svg, { Path } from 'react-native-svg';
 import { formatAmount, SUPPORTED_CURRENCIES, type JoinRequest } from '@sattle/core';
 import { analytics } from '../analytics/analytics';
 import { useScreenView } from '../analytics/useScreenView';
-import { KEEP_CURRENT_MS, useAppData, useFirstLoad, useKeepCurrent, useView } from '../data/useAppData';
+import { reads } from '../data/reads';
+import { KEEP_CURRENT_MS, useAppData, useFirstLoad, useKeepCurrent, useReadAhead, useView } from '../data/useAppData';
 import { groupRowsOf } from '../data/views';
 import { useActionKeys, useClient } from '../react/SattleProvider';
 import { Amount, Avatar, Badge, Button, Card, ErrorState, Loading, Screen, SectionLabel } from './primitives';
@@ -32,6 +33,10 @@ import { coverFor, initialOf, makeStyles, radius, space, type, useColors } from 
 
 /** How often the list checks for other people's changes while it's up and nothing is waiting. */
 const LIST_CURRENT_MS = 15_000;
+/** How long the list has been up before it reads ahead for the Account tab: its own first read, and the launch's, go first. */
+const ACCOUNT_AHEAD_MS = 1500;
+/** How they're set up to be paid is asked for again only once what was read is this old. */
+const ACCOUNT_FRESH_MS = 60_000;
 
 export interface GroupsListScreenProps {
   onOpenGroup: (groupId: string) => void;
@@ -63,6 +68,21 @@ export function GroupsListScreen({
   // the work of answering even when nothing changed, and each group's own screen keeps itself
   // current every 4 s. Coming back to the app, or to this screen, checks at once.
   useKeepCurrent(asked?.some((r) => r.status === 'pending') ? KEEP_CURRENT_MS : LIST_CURRENT_MS);
+
+  // A group opens from what's already here. The Account tab, a tap away, shows how they're set up
+  // to be paid, which the sync doesn't carry: read ahead, a moment after this is up, so its rows
+  // are whole as it opens. Asked again only once what was read is a minute old.
+  const known = Boolean(view);
+  useReadAhead(
+    (warm) => {
+      if (!known) return;
+      void warm(reads.wallet(), ACCOUNT_FRESH_MS);
+      void warm(reads.receiveAddress(), ACCOUNT_FRESH_MS);
+      void warm(reads.upiId(), ACCOUNT_FRESH_MS);
+    },
+    [known],
+    ACCOUNT_AHEAD_MS
+  );
 
   // Net position per currency, over the groups where something has been spent. In the order
   // the app lists currencies everywhere else, not the order the groups happen to come in.

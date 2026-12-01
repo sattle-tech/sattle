@@ -44,7 +44,10 @@ import {
   type UpiPayee,
 } from '@sattle/core';
 import { useScreenView } from '../analytics/useScreenView';
-import { useActionKeys, useAsync, useClient } from '../react/SattleProvider';
+import { carryRead } from '../data/carriedRead';
+import { GROUP_PAGE_HEAD_MS, reads } from '../data/reads';
+import { useAppData, useReadAhead } from '../data/useAppData';
+import { useActionKeys, useClient, useRead } from '../react/SattleProvider';
 import { useBackFromUpi } from '../react/useBackFromUpi';
 import { useBack } from './backNavigation';
 import { GuestPayScreen } from './GuestPayScreen';
@@ -62,12 +65,30 @@ export interface GroupGuestScreenProps {
 }
 
 const REFRESH_MS = 4000;
+/** Who the link offers to join as is asked for again, on coming back to this page, only once it's this old. */
+const JOIN_AHEAD_FRESH_MS = 30_000;
 
 export function GroupGuestScreen({ token, onBack, onJoin }: GroupGuestScreenProps) {
   useScreenView('Group page', { inApp: onBack !== undefined });
   const s = useStyles();
   const client = useClient();
-  const { data, loading, error, reload, refresh } = useAsync(() => client.getGroupGuestView(token), [token]);
+  const appData = useAppData();
+  // In the app, the screen before this read it ahead (DemoApp's SharedGroup), and it opens on
+  // that. It asks again all the same, and a link turned off since shows as that.
+  const { data, loading, error, reload, refresh } = useRead(reads.groupPage(token), { maxAge: GROUP_PAGE_HEAD_MS });
+  // Join group is the way on from here: who the link offers to join as is read ahead, so the
+  // join screen opens on the list. In a browser Join is a real link and the app loads afresh,
+  // so there the answer is carried over the page load as well (carriedRead.ts).
+  useReadAhead(
+    (warm) => {
+      const read = reads.joinView(token);
+      void warm(read, JOIN_AHEAD_FRESH_MS).then(() => {
+        const kept = appData.recall(read.key);
+        if (kept && !onJoin) carryRead(read.key, kept.value, kept.at);
+      });
+    },
+    [token, onJoin === undefined]
+  );
   /** The pay link for the debt being paid. While set, the pay page is up. */
   const [paying, setPaying] = useState<string | null>(null);
   const [starting, setStarting] = useState<string | null>(null);

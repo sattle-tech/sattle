@@ -43,6 +43,22 @@
  *
  * It always asks, even with one way to pay: Mark as settled is there beside
  * it, for a debt settled outside the app.
+ *
+ * Who to pay by UPI, and the phone's UPI apps, are read ahead: by the group's
+ * screen, for the debts the user can pay there, and again as this sheet
+ * opens. So Pay by UPI opens on them at once instead of waiting with a
+ * spinning button. What was read ahead is a head start and no more. The
+ * server and the phone are asked again as the step opens (checkUpi), and
+ * nothing is paid, and no UPI ID copied, until that answer is in (payWith,
+ * upiChecked): a UPI ID changed a moment ago is never the one money goes to.
+ * If the server can't be asked, or now says there's nothing to pay there
+ * (settled meanwhile, the UPI ID taken away), the step closes on that, as it
+ * would have refused to open.
+ *
+ * That holds where the app opens the UPI app itself. A browser shows a QR
+ * code and a link, which are paid from outside this page with nothing to hold
+ * them back. So there the step opens at once only on an answer as good as
+ * asked now (UPI_CURRENT_MS), and otherwise waits for one, as it always did.
  */
 
 import * as Clipboard from 'expo-clipboard';
@@ -54,6 +70,7 @@ import {
   parseLightningAddress,
   parseUpiReference,
   resolveSettlementOptions,
+  SattleError,
   TERMINAL_STATUSES,
   upiPayUri,
   type Debt,
@@ -67,9 +84,14 @@ import {
 } from '@sattle/core';
 import { analytics } from '../analytics/analytics';
 import type { SattleClient } from '../client/SattleClient';
+import { readNow, reads, recent, warm } from '../data/reads';
+import { useAppData } from '../data/useAppData';
 import { usePayWays } from '../prefs/useCurrencyPrefs';
+import { UPI_APPS_HEAD_MS, UPI_CURRENT_MS, UPI_HEAD_MS, upiOpening } from '../upi/ahead';
+import { sameApps, upiApps } from '../upi/knownApps';
 import { upiLauncher } from '../upi/launchUpi';
 import type { UpiApp } from '../upi/upiApps';
+import { warmUpiApps } from '../upi/warmUpiApps';
 import { useActionKeys, useClient, usePaymentModeAnswer, useWallet } from './SattleProvider';
 import { useBackFromUpi } from './useBackFromUpi';
 
@@ -138,11 +160,20 @@ export interface SettleFlow {
   confirmPaid: (reference: string) => Promise<void>;
   /** No. Back to paying, with nothing recorded. */
   notPaid: () => void;
+  /**
+   * While who to pay is still only what was read ahead for the step to open on: a promise that
+   * resolves once the server has been asked again (it never rejects). Null when what's shown
+   * is already the server's answer. Anything that hands the UPI ID on (copying it) waits for it.
+   */
+  upiChecked: () => Promise<void> | null;
   /** Set when the UPI app said the payment went through and telling the server failed: tries that again. */
   recordUpiSuccess: (() => Promise<void>) | null;
   /** Back to the options, with nothing recorded. */
   leaveUpi: () => void;
 }
+
+/** How new a read ahead has to be for this sheet, opening, not to ask again. */
+const UPI_SHEET_FRESH_MS = 10_000;
 
 /** Base for every link the app hands out: the group's link and pay links. */
 export const APP_URL = process.env.EXPO_PUBLIC_APP_URL ?? 'http://localhost:8081';
@@ -162,13 +193,19 @@ export async function groupLinkToShare(client: SattleClient, groupId: string) {
   const link = (await client.getGroupLink(groupId)) ?? (await client.createGroupLink(groupId));
   return {
     link,
-    url: `${APP_URL}${groupLinkPath(link.token)}`,
+    url: groupLinkUrl(link),
     sentNote: 'Sent. It works until someone in the group turns it off.',
   };
 }
 
+/** Where a group's link leads: what is sent, and what its QR code holds. */
+export function groupLinkUrl(link: { token: string }): string {
+  return `${APP_URL}${groupLinkPath(link.token)}`;
+}
+
 export function useSettleFlow(debt: Debt, members: Member[], groupName: string, currency: string): SettleFlow {
   const client = useClient();
+  const appData = useAppData();
   const wallet = useWallet();
   // A retry after a network error reuses the attempt's key, so a payment
   // whose response was lost isn't started twice.
@@ -178,10 +215,21 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
 
   const [recipient, setRecipient] = useState(() => members.find((m) => m.id === debt.toMemberId));
   const [step, setStep] = useState<SettleStep>('choosing');
+  // The step as it is this instant, for what lands after a wait.
+  const stepNow = useRef(step);
+  stepNow.current = step;
   const [settlement, setSettlement] = useState<Settlement | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [busy, setBusy] = useState(false);
-  const [upi, setUpi] = useState<UpiSession | null>(null);
+  const [upi, setUpiState] = useState<UpiSession | null>(null);
+  // The session as it is this instant, for what runs after a wait and can't go by what was drawn.
+  const upiNow = useRef<UpiSession | null>(null);
+  const setUpi = (next: UpiSession | null) => {
+    upiNow.current = next;
+    setUpiState(next);
+  };
+  // After a UPI step opened on what was read ahead: the asking-again behind it. Paying waits on it.
+  const checking = useRef<Promise<void> | null>(null);
   const [copiedFor, setCopiedFor] = useState<UpiApp | null>(null);
   const [paidByHand, setPaidByHand] = useState(false);
   const unsub = useRef<(() => void) | null>(null);
@@ -211,6 +259,61 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
         : null,
     [recipient, wallet.isAvailable, mode, currency, ways]
   );
+
+  // The step Pay by UPI opens, read ahead while the options are being read: who to pay, and the
+  // phone's apps. The group's screen asked too, but may have been up a while since.
+  const payeeRead = useMemo(() => reads.upiPayee(debt.groupId, debt.toMemberId), [debt.groupId, debt.toMemberId]);
+  const upiOffered = Boolean(options?.rails.some((r) => r.rail === 'upi' && r.availability.available));
+  useEffect(() => {
+    if (!upiOffered) return;
+    void warm(appData, client, payeeRead, UPI_SHEET_FRESH_MS);
+    warmUpiApps(UPI_SHEET_FRESH_MS);
+  }, [upiOffered, appData, client, payeeRead]);
+
+  const sessionFor = (payee: UpiPayee, apps: UpiApp[] | null): UpiSession => ({
+    payee,
+    uri: upiPayUri({ upiId: payee.upiId, name: payee.name, amount: debt.amount, note: `Sattle ${groupName}` }),
+    apps,
+    outcome: null,
+  });
+
+  /** Who to pay, as the server says now: asked, unless it was only just asked or is being. */
+  const payeeNow = (): Promise<UpiPayee> => {
+    const current = recent(appData, payeeRead, UPI_CURRENT_MS);
+    return current ? Promise.resolve(current.value) : readNow(appData, client, payeeRead);
+  };
+
+  /**
+   * Behind a UPI step that opened on what was read ahead: the server and the phone are asked
+   * again, and the step shows what they say now. Never rejects. If the server can't be asked,
+   * or says there's nothing to pay here now, the step closes on that: it's what Pay by UPI
+   * would have been refused for, had it waited to ask, and nobody pays on what was read ahead
+   * alone.
+   */
+  const checkUpi = (): Promise<void> =>
+    Promise.all([payeeNow(), upiApps.ask()]).then(
+      ([payee, listed]) => {
+        const now = upiNow.current;
+        // Left, or already heard from the UPI app: there's nothing left to put right.
+        if (!live.current || !now || now.outcome) return;
+        const apps = listed ? listed.apps : now.apps;
+        if (payee.upiId === now.payee.upiId && payee.name === now.payee.name && sameApps(apps, now.apps)) return;
+        setUpi(sessionFor(payee, apps));
+      },
+      (e: unknown) => {
+        // Left meanwhile, or gone on to say it was paid: that stands.
+        if (!live.current || !upiNow.current) return;
+        if (stepNow.current !== 'upi' && stepNow.current !== 'upi_copied') return;
+        // What was read ahead isn't so any more, unless it's only that the server couldn't be reached.
+        if (!(e instanceof SattleError && e.code === 'network')) appData.forget(payeeRead.key);
+        setUpi(null);
+        setCopiedFor(null);
+        setPaidByHand(false);
+        upiApp.answered();
+        setStep('choosing');
+        setError(e instanceof Error ? e : new Error(String(e)));
+      }
+    );
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -244,8 +347,14 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
    * Hands over to a UPI app, and on Android acts on what it says when it hands back. An app that
    * refuses links is never sent one: the UPI ID is copied for it instead, and the sheet says so.
    */
-  const payWith = async (session: UpiSession, app: UpiApp | null) => {
+  const payWith = async (app: UpiApp | null) => {
     if (!upiLauncher) return;
+    // Opened on what was read ahead: nothing is paid, and no UPI ID copied to pay, until the
+    // asking-again behind it is in. Then it goes by what that said.
+    await checking.current;
+    const session = upiNow.current;
+    // The check found nothing to pay here any more, and has said so.
+    if (!live.current || !session) return;
     if (app && !app.takesLink) {
       await Clipboard.setStringAsync(session.payee.upiId);
       setCopiedFor(app);
@@ -297,18 +406,34 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
   const choose = (rail: Rail) =>
     run(async () => {
       if (rail === 'upi') {
-        // The apps are asked for alongside, so the sheet opens with them. Not knowing them is no
-        // reason to stop the payment: the sheet then has the one button an iPhone has.
-        const [payee, apps] = await Promise.all([
-          client.getUpiPayee(debt.groupId, debt.toMemberId),
-          upiLauncher ? upiLauncher.apps().catch(() => null) : null,
-        ]);
-        setUpi({
-          payee,
-          uri: upiPayUri({ upiId: payee.upiId, name: payee.name, amount: debt.amount, note: `Sattle ${groupName}` }),
-          apps,
-          outcome: null,
+        checking.current = null;
+        // Read ahead, and not long ago: the step opens on it at once (upi/ahead.ts).
+        const opening = upiOpening({
+          payee: recent(appData, payeeRead, UPI_HEAD_MS),
+          apps: upiApps.recent(UPI_APPS_HEAD_MS),
+          holdsPayment: upiLauncher !== null,
+          now: Date.now(),
         });
+        if (opening.open) {
+          setUpi(sessionFor(opening.payee, opening.apps));
+          setStep('upi');
+          // Asked again behind it, unless it was only just asked. See checkUpi and payWith.
+          if (opening.check) {
+            const check: Promise<void> = checkUpi().finally(() => {
+              if (checking.current === check) checking.current = null;
+            });
+            checking.current = check;
+          }
+          return;
+        }
+        // Nothing to open on: asked for now, as before. One already on its way is waited for,
+        // not asked twice. The apps are asked for alongside, so the sheet opens with them. Not
+        // knowing them is no reason to stop the payment: the sheet then has the one button an
+        // iPhone has.
+        const [payee, apps] = await Promise.all([payeeNow(), upiApps.recent(UPI_CURRENT_MS) ?? upiApps.ask()]);
+        // The sheet was closed while that was on its way.
+        if (!live.current) return;
+        setUpi(sessionFor(payee, apps ? apps.apps : null));
         setStep('upi');
         return;
       }
@@ -353,7 +478,7 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
     error,
     busy,
     upi,
-    payWith: upiLauncher && upi ? (app) => run(() => payWith(upi, app)) : null,
+    payWith: upiLauncher && upi ? (app) => run(() => payWith(app)) : null,
     copiedFor,
     paidByHand,
     openCopiedApp: () => {
@@ -393,9 +518,11 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
       setError(null);
       setStep('upi');
     },
+    upiChecked: () => checking.current,
     recordUpiSuccess: upi?.outcome?.status === 'success' ? () => run(() => settleByUpi(upi.outcome!)) : null,
     leaveUpi: () => {
       setError(null);
+      checking.current = null;
       setUpi(null);
       setCopiedFor(null);
       setPaidByHand(false);

@@ -176,6 +176,7 @@ export function SettleUpSheet({
           apps={flow.upi.apps}
           onPay={flow.payWith ?? undefined}
           onOpened={flow.leftForUpi}
+          whenChecked={flow.upiChecked}
         />
         {flow.error && <ErrorState message={flow.error.message} error={flow.error} />}
 

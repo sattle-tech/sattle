@@ -20,7 +20,7 @@
  * shows its initial. Nothing of those apps' ships in this one.
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Image, Platform, Pressable, Text, View } from 'react-native';
 
 import type { UpiPayee } from '@sattle/core';
@@ -46,6 +46,7 @@ export function UpiPanel({
   apps,
   onPay,
   onOpened,
+  whenChecked,
 }: {
   payee: UpiPayee;
   uri: string;
@@ -59,11 +60,36 @@ export function UpiPanel({
    * this can ask the payer what happened once they return (useBackFromUpi).
    */
   onOpened?: () => void;
+  /**
+   * Where the panel can open on a UPI ID that was read ahead (useSettleFlow): while the server
+   * is being asked again, a promise that resolves once it has answered, and null otherwise.
+   * Copying waits for it, and copies what's shown by then.
+   */
+  whenChecked?: () => Promise<void> | null;
 }) {
   const s = useStyles();
   const [failed, setFailed] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   const web = Platform.OS === 'web';
+  // The UPI ID as it is once a wait is over, and whether the panel is still up to say it was copied.
+  const upiId = useRef(payee.upiId);
+  upiId.current = payee.upiId;
+  const up = useRef(true);
+  useEffect(
+    () => () => {
+      up.current = false;
+    },
+    []
+  );
+  const copy = async () => {
+    // With nothing being checked, it's copied in the tap itself: some browsers refuse it later.
+    const checking = whenChecked?.();
+    if (checking) await checking;
+    // Gone while that was on its way: the server said there's nothing to pay here now.
+    if (!up.current) return;
+    const line = await copyText(upiId.current);
+    if (up.current) setCopied(line);
+  };
 
   const open = () => {
     if (onPay) return onPay(null);
@@ -92,7 +118,7 @@ export function UpiPanel({
           </Text>
           {copied && <Text style={s.copied}>{copied}</Text>}
         </View>
-        <IconButton icon="copy" label="Copy UPI ID" onPress={() => void copyText(payee.upiId).then(setCopied)} />
+        <IconButton icon="copy" label="Copy UPI ID" onPress={() => void copy()} />
       </View>
 
       {apps ? (

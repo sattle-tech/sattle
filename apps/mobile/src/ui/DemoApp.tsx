@@ -17,8 +17,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Debt, Expense, HistoryEntry, Member, PayWays } from '@sattle/core';
 import type { SattleClient } from '../client/SattleClient';
 import type { AppData } from '../data/AppData';
+import { GROUP_PAGE_HEAD_MS, JOIN_HEAD_MS, readNow, reads, warm } from '../data/reads';
 import { useAppData, useNotices, useView } from '../data/useAppData';
-import { SattleProvider, isMock, useClient } from '../react/SattleProvider';
+import { SattleProvider, isMock, useClient, useWarmPaymentMode } from '../react/SattleProvider';
 import { AccountPageScreen, type AccountPage } from './AccountPages';
 import { AccountScreen } from './AccountScreen';
 import { ActivityScreen } from './ActivityScreen';
@@ -165,6 +166,9 @@ function Navigator({
   // The entry of a group's history that is open in full, over the list it was tapped in.
   const [viewing, setViewing] = useState<{ entry: HistoryEntry; members: Member[]; currency: string } | null>(null);
   const appData = useAppData();
+  // Which payments the server makes decides who has a Pay button and what the sheet behind it
+  // offers: asked now, so the first group opened is drawn on the answer.
+  useWarmPaymentMode();
   // Once, over the groups list at launch, for someone with nowhere yet to be paid. See GetPaidSheet.
   const getPaid = useAskToGetPaid(route.name === 'groups');
   const barSpace = useTabBarSpace();
@@ -526,12 +530,19 @@ function SharedGroup({
   onBack: () => void;
 }) {
   const client = useClient();
+  const appData = useAppData();
   const [outside, setOutside] = useState(false);
 
   // Not being able to tell is no reason to keep the page from them, so a failure reads as not being in it.
   useEffect(() => {
     let live = true;
-    client.getJoinedGroup(token).then(
+    // The two screens this leads to, for someone who isn't in the group, are asked for alongside
+    // and not one after the other: the group's page, and behind its Join, who the link offers to
+    // join as. Both are what holding the link shows anyone, and each screen opens on what's here
+    // (reads.ts). For someone who is in the group they're let go.
+    void warm(appData, client, reads.groupPage(token), GROUP_PAGE_HEAD_MS);
+    void warm(appData, client, reads.joinView(token), JOIN_HEAD_MS);
+    readNow(appData, client, reads.joinedGroup(token)).then(
       (group) => {
         if (!live) return;
         if (group) onIn(group.id);
@@ -543,7 +554,7 @@ function SharedGroup({
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, token]);
+  }, [client, appData, token]);
 
   if (!outside) {
     return (

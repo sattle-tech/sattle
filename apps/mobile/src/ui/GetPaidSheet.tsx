@@ -27,6 +27,8 @@ import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { parseUpiId, upiIdHasPhoneNumber, type PayWays, type UpiProfile } from '@sattle/core';
 import { useScreenView } from '../analytics/useScreenView';
 import type { SattleClient } from '../client/SattleClient';
+import type { AppData } from '../data/AppData';
+import { readNow, reads } from '../data/reads';
 import { useAppData } from '../data/useAppData';
 import { usePayWays } from '../prefs/useCurrencyPrefs';
 import { useClient, useWallet } from '../react/SattleProvider';
@@ -44,6 +46,7 @@ import { makeStyles, radius, space, type, useColors } from './theme';
  */
 export function useAskToGetPaid(home: boolean): { asking: boolean; upiOnLinks: boolean; done: () => void } {
   const client = useClient();
+  const appData = useAppData();
   const wallet = useWallet();
   // Their UPI profile, once it's known there's nowhere yet: what the sheet says about shared links.
   const [due, setDue] = useState<UpiProfile | null>(null);
@@ -55,11 +58,11 @@ export function useAskToGetPaid(home: boolean): { asking: boolean; upiOnLinks: b
     if (!launching) return;
     let live = true;
     // Offline, or the server can't say: it looks again at the next launch.
-    nowhereYet(client, wallet).then((upi) => live && upi && setDue(upi), () => {});
+    nowhereYet(appData, client, wallet).then((upi) => live && upi && setDue(upi), () => {});
     return () => {
       live = false;
     };
-  }, [client, wallet, launching]);
+  }, [appData, client, wallet, launching]);
   const done = useCallback(() => {
     setDue(null);
     // If that can't be kept, it's asked once more.
@@ -73,12 +76,13 @@ export function useAskToGetPaid(home: boolean): { asking: boolean; upiOnLinks: b
  * device hasn't asked; null otherwise. Somewhere already is kept as done, so
  * the device doesn't look again, even once it's removed.
  */
-async function nowhereYet(client: SattleClient, wallet: WalletProvider): Promise<UpiProfile | null> {
+async function nowhereYet(appData: AppData, client: SattleClient, wallet: WalletProvider): Promise<UpiProfile | null> {
   if (await readGetPaidDone()) return null;
+  // The same three things the Account tab shows: asked once between them, and kept for it to open on.
   const [connection, address, upi] = await Promise.all([
-    client.getWalletConnection(),
-    client.getReceiveAddress(),
-    client.getUpiId(),
+    readNow(appData, client, reads.wallet()),
+    readNow(appData, client, reads.receiveAddress()),
+    readNow(appData, client, reads.upiId()),
   ]);
   // The demo's in-app wallet is somewhere too.
   if (!connection.connected && !address.address && !upi.upiId && !wallet.isAvailable) return upi;
