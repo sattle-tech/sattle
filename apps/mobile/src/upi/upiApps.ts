@@ -10,8 +10,12 @@
  * take the link open with everything filled in, and on Android some hand
  * back what happened.
  *
- * Which apps refuse differs by phone. On Android, Google Pay and PhonePe do.
- * On an iPhone every app tried so far does except CRED.
+ * So an app is sent the link only once it is known to take it: on Android
+ * the ones in TAKE_LINKS, on an iPhone the ones with a payPath. An app nobody
+ * has tried costs its payer a paste. Sent a link it refuses, it would fail
+ * their payment, as Amazon did in December 2026, when Android still sent the
+ * link to every app not known to refuse it. Which apps take it differs by
+ * phone: CRED and Paytm on Android, only CRED on an iPhone.
  */
 
 /** A UPI app on the phone, as Android's native module lists it (modules/upi-apps), or as an iPhone finds it (IPHONE_UPI_APPS). */
@@ -29,16 +33,44 @@ export interface UpiApp {
   takesLink: boolean;
 }
 
-const REFUSE_LINKS: ReadonlySet<string> = new Set([
-  'com.google.android.apps.nbu.paisa.user', // Google Pay
-  'com.phonepe.app', // PhonePe
+/**
+ * The Android apps known to take a pay link from another app. Every other app on the phone is
+ * opened plain. CRED was seen taking it on a real phone in October 2026. Paytm is here on
+ * developers' reports and hasn't been seen to; it comes out if it's found refusing.
+ *
+ * Seen refusing, so not to be added: Google Pay (October 2026) and Amazon, whose UPI is Amazon
+ * Pay (December 2026: it opened the payment filled in, then failed it). PhonePe refuses too, by
+ * developers' reports.
+ */
+const TAKE_LINKS: ReadonlySet<string> = new Set([
+  'com.dreamplug.androidapp', // CRED
+  'net.one97.paytm', // Paytm
 ]);
-// Known to take the link on a real phone, and so not above: CRED (com.dreamplug.androidapp),
-// seen in October 2026; Paytm, by developer reports. An app found refusing goes in the set.
 
-/** Whether `app` refuses a pay link from another app on Android, so it is paid in by hand instead. */
-export function refusesLinks(app: Pick<UpiApp, 'packageName'>): boolean {
-  return REFUSE_LINKS.has(app.packageName);
+/** Whether `app` takes a pay link from another app on Android. One that doesn't is paid in by hand instead. */
+export function takesLinks(app: Pick<UpiApp, 'packageName'>): boolean {
+  return TAKE_LINKS.has(app.packageName);
+}
+
+/** The most apps the line over the list names as paid in by hand. With more, it says what they do without naming them. */
+const NAMED_AT_MOST = 3;
+
+const named = (names: string[]) =>
+  names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+
+/**
+ * The line over the apps: what picking one does. The apps paid in by hand are named while they
+ * are few. An Android phone can have a dozen, since every app not known to take the link is one,
+ * so past NAMED_AT_MOST the line names the apps that take it instead, if any.
+ */
+export function pickAppLine(apps: readonly Pick<UpiApp, 'name' | 'takesLink'>[]): string {
+  const byHand = apps.filter((app) => !app.takesLink).map((app) => app.name);
+  const filledIn = apps.filter((app) => app.takesLink).map((app) => app.name);
+  const open = (names: string[]) => `${named(names)} ${names.length === 1 ? 'opens' : 'open'}`;
+  if (!byHand.length) return 'Pick your UPI app.';
+  if (byHand.length <= NAMED_AT_MOST) return `Pick your UPI app. ${open(byHand)} with the UPI ID copied, to paste in.`;
+  if (!filledIn.length) return 'Pick your UPI app. It opens with the UPI ID copied, to paste in.';
+  return `Pick your UPI app. ${open(filledIn)} with the amount filled in. The others open with the UPI ID copied, to paste in.`;
 }
 
 /**

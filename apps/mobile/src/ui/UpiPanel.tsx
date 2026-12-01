@@ -2,9 +2,10 @@
  * What to pay over UPI, and the way to do it that this device has.
  *
  *   Android   the phone's UPI apps, each a button. The one tapped is opened on
- *             the link and reports back, or, when it refuses links, has the
- *             UPI ID copied for it (useSettleFlow payWith). A build without
- *             the native module gets one button that opens a UPI app instead
+ *             the link and reports back, or, when it isn't known to take
+ *             one, has the UPI ID copied for it (useSettleFlow payWith). A
+ *             build without the native module gets one button that opens a
+ *             UPI app instead
  *   iPhone    the same, for the UPI apps an iPhone can look for
  *             (IPHONE_UPI_APPS), none of which reports back. With none of
  *             them on the phone, the one button, for whatever iOS picks

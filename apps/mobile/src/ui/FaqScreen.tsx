@@ -121,7 +121,7 @@ const UPI_FAQS: Faq[] = [
     answer: [
       IPHONE
         ? 'The person you owe adds their UPI ID under Account. In a group kept in rupees, Pay by UPI then shows the UPI apps on your iPhone that Sattle can find: Google Pay, PhonePe, Paytm, CRED, BHIM, YONO SBI and Navi. Pick one and you pay there, from your bank account to theirs. CRED opens with their ID, the amount and a note filled in. The others don’t take a payment to a person from another app, so for those the UPI ID is copied, the app opens, and you paste it in and type the amount. With none of those apps on your iPhone, Open UPI app hands the payment to whichever UPI app your iPhone picks.'
-        : 'The person you owe adds their UPI ID under Account. In a group kept in rupees, Pay by UPI then shows the UPI apps on your phone. Pick one and it opens with their ID, the amount and a note filled in, and you pay there, from your bank account to theirs. Google Pay and PhonePe don’t take a link from another app, so for those the UPI ID is copied instead, the app opens, and you paste it in and type the amount. In a browser, the same is shown as a QR code to scan from your phone.',
+        : 'The person you owe adds their UPI ID under Account. In a group kept in rupees, Pay by UPI then shows the UPI apps on your phone. Pick one and you pay there, from your bank account to theirs. CRED and Paytm open with their ID, the amount and a note filled in. Most other apps don’t take a payment to a person from another app, so for every other app the UPI ID is copied, the app opens, and you paste it in and type the amount. In a browser, the same is shown as a QR code to scan from your phone.',
       'Sattle isn’t in the payment. No bank or UPI app tells anyone else that one person paid another, so the server never sees the money move.',
     ],
   },
@@ -136,7 +136,7 @@ const UPI_FAQS: Faq[] = [
         ]
       : [
           'It doesn’t see it. It is told, and who tells it depends on your device.',
-          'On Android, an app that takes the link is opened in a way that lets it answer when it closes. It hands back one line: a status, its transaction ID, the bank’s approval reference, and the reference the link carried. Only a status of SUCCESS settles the debt, there and then, with those ids and the app’s name kept on the payment and shown in the group’s history. Pending, failed, or no answer at all, which some apps give, settles nothing: you can try again, or tap I’ve paid to settle it on your word. Google Pay and PhonePe are opened plain, with nothing to answer, so when you come back the sheet asks whether it went through, and your yes settles it without a reference, with the app’s name kept.',
+          'On Android, an app that takes the link is opened in a way that lets it answer when it closes. It hands back one line: a status, its transaction ID, the bank’s approval reference, and the reference the link carried. Only a status of SUCCESS settles the debt, there and then, with those ids and the app’s name kept on the payment and shown in the group’s history. Pending, failed, or no answer at all, which some apps give, settles nothing: you can try again, or tap I’ve paid to settle it on your word. Every other app is opened plain, with nothing to answer, so when you come back the sheet asks whether it went through, and your yes settles it without a reference, with the app’s name kept.',
           'On an iPhone or in a browser, a UPI app says nothing back. When you return, the sheet asks Did the payment go through? Yes settles the debt on your word, with the reference your UPI app showed if you type it in. No records nothing.',
           'From a group’s shared page, without the app, I’ve paid is a claim: the person owed sees it and confirms or declines it. That page has no login, so it can’t settle a debt by itself.',
           'None of this is proof. On Android it is your UPI app’s word, passed on by your phone; otherwise your own. The ids and the reference are what let anyone check the payment against a bank statement afterwards.',
@@ -150,14 +150,14 @@ const UPI_FAQS: Faq[] = [
     ],
   },
   {
-    question: IPHONE ? 'Why do most UPI apps need the UPI ID pasted in?' : 'Why do Google Pay and PhonePe need the UPI ID pasted in?',
+    question: 'Why do most UPI apps need the UPI ID pasted in?',
     answer: [
       'They refuse a payment that another app starts with a link to a personal UPI ID. NPCI, which runs UPI, told every payment app to refuse these from 1 April 2024 (circular OC/76A), to stop fraud through links sent around. The apps say something about a limit when they refuse, but it isn’t your limit: the same payment goes through when you type the ID in yourself.',
       IPHONE
         ? 'On an iPhone, CRED is the only one Sattle has seen take the link, so it is the only one sent it. For the others Sattle copies the UPI ID and opens the app, and you paste the ID into its search, pick the person, type the amount and pay. When you come back, Sattle asks whether it went through, and your yes settles it.'
-        : 'So Sattle doesn’t send them the link. It copies the UPI ID and opens the app, and you paste the ID into its search, pick the person, type the amount and pay. When you come back, Sattle asks whether it went through, and your yes settles it. CRED, Paytm and most other apps still take the link, open with everything filled in, and tell Sattle how it went.',
+        : 'So Sattle sends the link only to the apps it knows take it: on Android, CRED and Paytm, which open with everything filled in and tell Sattle how it went. For every other app, one Sattle hasn’t tried included, it copies the UPI ID and opens the app, and you paste the ID into its search, pick the person, type the amount and pay. When you come back, Sattle asks whether it went through, and your yes settles it.',
       'A QR code is treated differently: scanning one with the app’s camera is allowed, with no cap, which is why a browser shows one. A QR code opened from your photos is capped at ₹2,000 by the same rule.',
-      'If another app refuses the link, pay the ID shown on the screen by hand from it, then tap I’ve paid.',
+      'If an app refuses the link all the same, pay the ID shown on the screen by hand from it, then tap I’ve paid.',
     ],
   },
 ];
