@@ -6,8 +6,10 @@
  * middle of the page, set large, with what answers it under it and the one
  * button that goes on at the bottom. A Skip, where there is one, sits alone
  * at the top right. The footer steps aside while the keyboard is up, as
- * Screen's does, and on iOS the page scrolls what's being typed in clear of
- * the keyboard.
+ * Screen's does. On iOS the page scrolls what's being typed in clear of the
+ * keyboard (automaticallyAdjustKeyboardInsets, which only iOS has). Android
+ * draws edge to edge, so its window isn't shrunk for the keyboard either: the
+ * page ends where the keyboard begins (KeyboardBar), and scrolls above it.
  *
  * Headline, Hero and the styles here are the pieces both screens share, so
  * they read as one sequence.
@@ -34,7 +36,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useReducedMotion } from './Coachmarks';
-import { useKeyboardUp } from './primitives';
+import { KeyboardBar, useKeyboardUp } from './primitives';
 import { brandBlue, makeStyles, radius, space, type } from './theme';
 
 const LOGO_MARK = require('../../assets/logo-mark.png');
@@ -110,6 +112,7 @@ export function FirstRunScreen({
         <View style={s.column}>{children}</View>
       </ScrollView>
       {bar && <View style={[s.footer, { paddingBottom: space.md + insets.bottom }]}>{bar}</View>}
+      {Platform.OS === 'android' && <KeyboardBar />}
     </View>
   );
 }
