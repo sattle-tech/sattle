@@ -7,7 +7,7 @@
 
 import { devices } from '@playwright/test';
 
-import { UPI_STEP, button, groupHeader, makeAccount, openGroup, openSplit, sheet } from '../src/actions';
+import { UPI_STEP, button, clipboard, groupHeader, makeAccount, openGroup, openSplit, sheet } from '../src/actions';
 import { API_PORT } from '../src/env';
 import { expect, test } from '../src/fixtures';
 
@@ -208,7 +208,7 @@ test.describe('a browser that blocks storage', () => {
 });
 
 test.describe('hand-offs to other apps', () => {
-  test('a UPI link the browser can’t open leaves the page where it was', async ({ api, device }) => {
+  test('a phone’s browser opens no UPI link: the ID is copied to paste, and the page stays', async ({ api, device }) => {
     const payee = await api.account('Priya');
     await api.as(payee.token).setUpiId('priya@okaxis');
     const { group } = await api.as(payee.token).seedGroup({
@@ -218,15 +218,17 @@ test.describe('hand-offs to other apps', () => {
     });
     const link = await api.as(payee.token).createGroupLink(group.id);
     const { page } = await device();
+    const opened: string[] = [];
+    page.on('framenavigated', (frame) => opened.push(frame.url()));
     await page.goto(`/g/${link.token}`);
     await button(page, 'Pay by UPI').click();
     await expect(page.getByText('priya@okaxis', { exact: true })).toBeVisible();
-    const open = button(page, 'Open a UPI app on this phone');
-    await expect(open).toBeVisible();
-    await open.click();
-    // The scheme is nobody's here. The page stays, with the ID still on it to pay by hand.
-    await expect(page.getByText('priya@okaxis', { exact: true })).toBeVisible();
+    await expect(button(page, 'Open a UPI app on this phone')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Copy UPI ID' }).click();
+    await expect(page.getByText('Copied.', { exact: true })).toBeVisible();
+    expect(await clipboard(page)).toBe('priya@okaxis');
     await expect(page).toHaveURL(new RegExp(`/g/${link.token}$`));
+    expect(opened.some((url) => url.startsWith('upi:'))).toBe(false);
     await expect(button(page, 'I’ve paid')).toBeVisible();
   });
 });

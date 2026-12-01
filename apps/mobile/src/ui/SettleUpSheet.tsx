@@ -41,7 +41,7 @@ import { InvoicePanel } from './InvoicePanel';
 import { Button, Card, Dialog, ErrorState, QuoteBreakdown, SatLine } from './primitives';
 import { share } from './share';
 import { makeStyles, radius, space, type, useColors } from './theme';
-import { UpiPanel } from './UpiPanel';
+import { copyToPayLine, UpiPanel } from './UpiPanel';
 import { UpiReceiptRows } from './UpiReceiptRows';
 
 export interface SettleUpSheetProps {
@@ -162,7 +162,9 @@ export function SettleUpSheet({
                   // phone with no UPI app, which the panel says.
                   flow.payWith && !flow.upi.apps && Platform.OS === 'android'
                   ? 'Your UPI app opens with the amount filled in.'
-                  : `Pay in any UPI app, then tap I’ve paid.`;
+                  : Platform.OS === 'web'
+                    ? copyToPayLine(amount)
+                    : `Pay in any UPI app, then tap I’ve paid.`;
     return (
       <View style={s.sheet}>
         <Text style={s.title}>Pay {recipient.displayName} by UPI</Text>

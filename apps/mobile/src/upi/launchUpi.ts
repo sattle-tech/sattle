@@ -2,8 +2,8 @@
  * Opening the payer's UPI app of choice. Metro picks launchUpi.android.ts on
  * Android and launchUpi.ios.ts on an iPhone. Only Android hears back from
  * the app; an iPhone opens it, and the payer is asked on their return
- * (useBackFromUpi). The web has no launcher: the screen shows what to pay,
- * and a phone's browser opens whatever UPI app takes the link.
+ * (useBackFromUpi). The web has no launcher, and opens no link: the screen
+ * shows the UPI ID to copy into the payer's UPI app, and a QR code.
  */
 
 import type { UpiOutcome } from '@sattle/core';

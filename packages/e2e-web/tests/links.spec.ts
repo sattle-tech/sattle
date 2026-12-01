@@ -906,8 +906,12 @@ test.describe('Paying from the group page by UPI', () => {
     await guest.page.getByRole('button', { name: 'Copy UPI ID' }).click();
     await expect(guest.page.getByText('Copied.', { exact: true })).toBeVisible();
     expect(await clipboard(guest.page)).toBe('yash@okaxis');
-    await expect(button(guest.page, 'Open a UPI app on this phone')).toBeVisible();
-    await expect(guest.page.getByText('Pay ₹300, then tap below. Yash confirms it arrived, and then it’s settled.')).toBeVisible();
+    await expect(button(guest.page, 'Open a UPI app on this phone')).toHaveCount(0);
+    await expect(
+      guest.page.getByText(
+        'Copy the ID, open your UPI app, paste it and pay ₹300. Then come back and tap I’ve paid. Yash confirms it arrived, and then it’s settled.'
+      )
+    ).toBeVisible();
 
     // Tapping it again closes the panel; once more opens it.
     await button(guest.page, 'Pay by UPI').click();

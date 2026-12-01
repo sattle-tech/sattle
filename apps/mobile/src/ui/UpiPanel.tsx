@@ -9,8 +9,12 @@
  *   iPhone    the same, for the UPI apps an iPhone can look for
  *             (IPHONE_UPI_APPS), none of which reports back. With none of
  *             them on the phone, the one button, for whatever iOS picks
- *   web       a QR code to scan from a phone, and on a phone's browser the
- *             one button
+ *   web       a QR code to scan from a phone, and Copy UPI ID. No link is
+ *             opened: a browser can't tell which UPI app would get it, and
+ *             most refuse a pay link to a person (upi/upiApps.ts), failing
+ *             the payment. So the payer copies the ID and pastes it into
+ *             their UPI app (copyToPayLine). Copying counts as leaving for
+ *             it: coming back asks whether it went through
  *
  * The UPI ID is on screen everywhere, with Copy beside it, so it can be
  * pasted into a UPI app by hand whatever opens.
@@ -36,9 +40,12 @@ import { makeStyles, radius, space, type } from './theme';
 /** The most app buttons on a row. Four fit the narrowest phone with their names readable. */
 const COLUMNS = 4;
 
-/** A phone's browser can open a UPI app from a link; a computer's can't, and scans instead. */
-const onPhoneBrowser = () =>
-  Platform.OS === 'web' && typeof navigator !== 'undefined' && /Android|iPhone|iPad/i.test(navigator.userAgent);
+/**
+ * What a browser says to do with the UPI ID: there's no link to open there, so it's pasted into
+ * the payer's UPI app by hand.
+ */
+export const copyToPayLine = (amount: string) =>
+  `Copy the ID, open your UPI app, paste it and pay ${amount}. Then come back and tap I’ve paid.`;
 
 export function UpiPanel({
   payee,
@@ -65,6 +72,12 @@ export function UpiPanel({
   const [failed, setFailed] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   const web = Platform.OS === 'web';
+
+  // In a browser: copying is how they pay, so it counts as leaving for their UPI app (onOpened).
+  const copyToPay = () => {
+    onOpened?.();
+    void copyText(payee.upiId).then(setCopied);
+  };
 
   const open = () => {
     if (onPay) return onPay(null);
@@ -93,8 +106,9 @@ export function UpiPanel({
           </Text>
           {copied && <Text style={s.copied}>{copied}</Text>}
         </View>
-        <IconButton icon="copy" label="Copy UPI ID" onPress={() => void copyText(payee.upiId).then(setCopied)} />
+        {!web && <IconButton icon="copy" label="Copy UPI ID" onPress={() => void copyText(payee.upiId).then(setCopied)} />}
       </View>
+      {web && <Button label="Copy UPI ID" variant="secondary" onPress={copyToPay} />}
 
       {apps ? (
         apps.length ? (
@@ -136,9 +150,8 @@ export function UpiPanel({
           <Text style={s.hint}>No UPI app here. Pay the UPI ID above from another phone.</Text>
         )
       ) : (
-        (!web || onPhoneBrowser()) && (
-          <Button label={web ? 'Open a UPI app on this phone' : 'Open UPI app'} variant={web ? 'secondary' : 'primary'} busy={busy} onPress={open} />
-        )
+        // In a browser there is nothing to open: the ID is copied instead (above).
+        !web && <Button label="Open UPI app" variant="primary" busy={busy} onPress={open} />
       )}
       {failed && <Text style={s.error}>No UPI app opened. Pay the UPI ID above instead.</Text>}
     </View>

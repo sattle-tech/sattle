@@ -53,7 +53,7 @@ import { openAppLink } from './openLink';
 import { BreakdownRow, Button, ErrorState, Logo, QuoteBreakdown, SatLine } from './primitives';
 import { QrCode } from './QrCode';
 import { makeStyles, radius, shadow, space, type, useColors } from './theme';
-import { UpiPanel } from './UpiPanel';
+import { copyToPayLine, UpiPanel } from './UpiPanel';
 
 export interface GuestPayScreenProps {
   /** From /s/<token>. The only thing the page knows on arrival. */
@@ -494,7 +494,7 @@ function UpiPay({
             uri={upiPayUri({ upiId: payee.upiId, name: payee.name, amount: view.amount, note: view.reason })}
           />
           <Text style={s.hint}>
-            Pay {amount}, then tap I’ve paid.
+            {Platform.OS === 'web' ? copyToPayLine(amount) : `Pay ${amount}, then tap I’ve paid.`}
           </Text>
           <Button label="I’ve paid" variant="primary" busy={saying} onPress={sayPaid} />
         </>
