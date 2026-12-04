@@ -42,7 +42,8 @@ export const CreateGroupBody = z.object({
   name: z.string().trim().min(1).max(80),
   // Shaped like an ISO 4217 code. Anything else makes Intl.NumberFormat throw
   // when the app formats one of the group's amounts. BTC is a group counted
-  // in sats: its amounts are whole sats, and settling it needs no rate.
+  // in sats: its amounts are whole sats, and settling it needs no rate. USD
+  // is only counted: its debts are marked settled (settledByMarking).
   currency: z
     .string()
     .trim()

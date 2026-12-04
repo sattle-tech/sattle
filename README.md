@@ -268,7 +268,7 @@ The app opens on what it has, as Splitwise does, and catches up behind it. Nothi
 
 **Members are not users.** A `Member` is a row in a group with a `status` of `ghost`, `joined`, or `nwc_linked`. Ghosts have never installed anything. They can pay by scanning, but they can't receive until someone adds their Lightning address. Until then `createSettlement` throws `member_cannot_receive`. Retrofitting this is miserable, which is why it is in the type from line one.
 
-**Debt is in the group's currency, in whole units of its smallest part.** `amount` is always minor units: paise in a group kept in rupees, sats in one kept in bitcoin. A group has one currency from the day it is made, chosen from the ones its maker uses, and it never changes. A rupee debt becomes sats only inside a `Quote`, pinned at quote time with a 90-second TTL. A sats debt is paid as it stands: its quote names no rate, and the server never looks one up.
+**Debt is in the group's currency, in whole units of its smallest part.** `amount` is always minor units: paise in a group kept in rupees, cents in one kept in dollars, sats in one kept in bitcoin. A group has one currency from the day it is made, chosen from the ones its maker uses, and it never changes. A rupee debt becomes sats only inside a `Quote`, pinned at quote time with a 90-second TTL. A sats debt is paid as it stands: its quote names no rate, and the server never looks one up. A dollar debt is never paid in the app at all, so it never meets a rate either: it is marked settled (see [Dollars](#dollars)).
 
 **The ledger moves on preimage, never on optimism.** `computeBalances` only counts settlements in `confirmed` or `manually_confirmed`. The mock enforces the same rule, so you cannot accidentally build a screen that assumes otherwise.
 
@@ -301,7 +301,7 @@ Two rules the tests pin down: the blocked message names Aman rather than describ
 
 ## First launch and currencies
 
-The first screen (`WelcomeScreen.tsx`) asks two things, and can't be skipped: a name, and which currencies they use, as chips for **₹ · INR** and **₿ · BTC**. Rupees start ticked; either or both can be on, never neither. **Continue as** the name makes the account and keeps the choice. Someone who ticked rupees is asked their UPI ID next (`UpiStepScreen.tsx`), with **Skip** at the top right; saving or skipping also answers the groups list's question about getting paid, below, so it isn't asked twice. Signing in with a sign-in key or Nostr instead skips the UPI step, since that account's UPI ID, if any, is already on it, and keeps the ticked currencies only if they were changed: left as they started, the device hasn't said, and shows both. **Other ways to sign in** offers all three ways back in, the Nostr ones too, whatever is ticked: someone reaching for them is getting back in, and hiding one would strand whoever has no other.
+The first screen (`WelcomeScreen.tsx`) asks two things, and can't be skipped: a name, and which currencies they use, as chips for **₹ · INR**, **$ · USD** and **₿ · BTC**. Rupees start ticked; any of them can be on, never none. **Continue as** the name makes the account and keeps the choice. Someone who ticked rupees is asked their UPI ID next (`UpiStepScreen.tsx`), with **Skip** at the top right; saving or skipping also answers the groups list's question about getting paid, below, so it isn't asked twice. Signing in with a sign-in key or Nostr instead skips the UPI step, since that account's UPI ID, if any, is already on it, and keeps the ticked currencies only if they were changed: left as they started, the device hasn't said, and shows them all. **Other ways to sign in** offers all three ways back in, the Nostr ones too, whatever is ticked: someone reaching for them is getting back in, and hiding one would strand whoever has no other.
 
 Once they're in comes a three-screen tour (`OnboardingScreen.tsx`): splitting, that only one person needs the app, and the ways to settle up, only those that go with the currencies they use. It asks nothing and is shown once: reaching the end or tapping **Skip** is what the device remembers (`tourStore`). A `/join/` link that opened the app is kept and followed afterwards. The guest pages (`/s/`, `/g/`) are for people without the app and never show it.
 
@@ -311,22 +311,27 @@ Someone signed in with nowhere yet to be paid (no Lightning address, no UPI ID, 
 
 The first time a device adds an expense, a tip over the split card points at **Split differently**: new expenses are split equally between everyone, and leaving someone out is in that sheet. **Show me** opens it on a five-step tour (`Coachmarks.tsx`) of who paid, leaving someone out, the ways to split, Split by item and Done. Each step dims everything but the one thing it's about, which shows through a spotlight with an arrow drawn to it, and taps reach only that thing: on the step about leaving someone out, the tap on the person is real, and the card says what it did. **Not now** leaves the tour for the first time the sheet opens. Skip or Got it ends it for good on that device (`tips.ts`), and the **i** beside Done plays it again.
 
-A device that has never chosen, like one signed in before the first screen asked, uses both rupees and bitcoin, so nothing is hidden. A way to pay is offered when the person owed has set it up: UPI for a UPI ID, Lightning for a wallet or a Lightning address.
+A device that has never chosen, like one signed in before the first screen asked, uses all three currencies, so nothing is hidden. A way to pay is offered when the person owed has set it up: UPI for a UPI ID, Lightning for a wallet or a Lightning address.
 
-A group is kept in one currency, picked when it is made and never changed: rupees, or bitcoin. A group kept in bitcoin is counted in sats everywhere: amounts are typed and shown as whole sats, and settling one needs no exchange rate.
+A group is kept in one currency, picked when it is made and never changed: rupees, dollars or bitcoin. A group kept in bitcoin is counted in sats everywhere: amounts are typed and shown as whole sats, and settling one needs no exchange rate.
 
 Under **Account**, **Currencies** changes what the first screen, or the join link, chose. Turning one off does three things.
 
-- **New groups aren't offered in it.** Someone who uses one currency is never asked which. Someone who uses both picks per group, starting from the one they said new groups start in.
-- **The app stops showing what goes with it.** Rupees bring UPI and bitcoin brings Lightning. With bitcoin off there is no wallet connection, Lightning address, invoice or sats anywhere, and the trust screen leaves out the rows about them. The group link stays either way: a debt on its page can be paid whichever ways the person owed can be paid (see [Paying by UPI](#paying-by-upi)). With rupees off there is no UPI. `payWays()` in `@sattle/core` is the whole rule, and `resolveSettlementOptions` takes its answer, so a payer left with no way to pay is told what to ask for in terms of the way they do use.
+- **New groups aren't offered in it.** Someone who uses one currency is never asked which. Someone who uses more than one picks per group, starting from the one they said new groups start in.
+- **The app stops showing what goes with it.** Rupees bring UPI and bitcoin brings Lightning; dollars bring neither. With bitcoin off there is no wallet connection, Lightning address, invoice or sats anywhere, and the trust screen leaves out the rows about them. The group link stays either way: a debt on its page can be paid whichever ways the person owed can be paid (see [Paying by UPI](#paying-by-upi)). With rupees off there is no UPI. `payWays()` in `@sattle/core` is the whole rule, and `resolveSettlementOptions` takes its answer, so a payer left with no way to pay is told what to ask for in terms of the way they do use.
 - **Without bitcoin, nothing of Nostr shows either** (`showsNostr` in `prefs/currencyPrefs.ts`): no Nostr key under **Account** unless one is already linked, no backup card under **Manage**, and the FAQ and trust screen leave Nostr out. The group's backup still goes to the relays; only the app stops showing it.
 
-Two things are never hidden, because hiding them would strand someone:
+Three things are never hidden, because hiding them would strand someone:
 
 - **Lightning, in a group kept in bitcoin.** Nothing else can settle it, so it shows there whatever was chosen. If people owe someone in such a group and they have bitcoin turned off, **Set up getting paid** turns it back on for them and says so.
+- **UPI, in a group kept in rupees, for someone who uses neither rupees nor bitcoin** (dollars alone, say). Without it they would have no way to pay there. **Set up getting paid** turns rupees on for them the same way (`turnsOnToGetPaid`).
 - **Anything already set up.** A connected wallet, a Lightning address or a UPI ID stays under Account until its owner removes it, even with that currency turned off. Other people can still pay them that way, so they have to be able to see it and take it away.
 
-The last currency can't be turned off. The choice is kept on the device (`prefs/currencyStore`) and never sent to the server, which is why it changes what is shown and not what is allowed: the server still takes UPI for a rupee group and Lightning for any group, whoever asks.
+The last currency can't be turned off. The choice is kept on the device (`prefs/currencyStore`) and never sent to the server, which is why it changes what is shown and not what is allowed: the server still takes UPI for a rupee group and Lightning for any group but a dollar one, whoever asks.
+
+### Dollars
+
+A group kept in dollars is only counted: Sattle moves no dollars, so nothing in it settles by itself. `settledByMarking` in `@sattle/core` names the currencies that work this way, dollars alone, and everything follows it. `payWays` shows neither Lightning nor UPI in such a group, whatever someone uses, and `resolveSettlementOptions` offers **Mark as settled** alone and blocks nobody, since there is nothing for the person owed to set up. On the group screen what the user owes has **Settle**, whose sheet says to pay however they like and has that one button; it records the debt as settled at once, with whoever marked it in the history. The server refuses a Lightning payment in a dollar group (`POST /groups/:id/settlements`, `400`), and neither the group's link nor a pay link offers one (`payableIn`): the group's page has only **Mark as paid**, which the person owed confirms in the app. Nobody who uses dollars alone is asked for a UPI ID or a Lightning address, at first launch or after.
 
 ## The API
 
@@ -406,7 +411,7 @@ A copy from Xcode with the app's team gets the links too; one signed by any othe
 
 ### Paying by UPI
 
-A rupee debt can also be paid over UPI, outside Lightning. Someone adds their UPI ID under **Account**; whoever owes them in a group kept in INR then sees **Pay by UPI** in the settle sheet, unless they have turned rupees off (see [First launch and currencies](#first-launch-and-currencies)).
+A rupee debt can also be paid over UPI, outside Lightning. Someone adds their UPI ID under **Account**; whoever owes them in a group kept in INR then sees **Pay by UPI** in the settle sheet, unless they have turned rupees off and use bitcoin, which pays them there over Lightning (see [First launch and currencies](#first-launch-and-currencies)).
 
 The payer is always asked, even with one way to pay, since **Mark as settled** is there beside it. **Pay by UPI** is offered only for someone who has added a UPI ID. It never opens a UPI app by itself: someone who takes UPI and has no wallet still gets **Pay by UPI** to tap. Neither is required of anyone: an account is only a name. Someone with neither can't be paid here yet, and whoever owes them is told so and can remind them, or mark it settled if they paid another way. An invoice still out for the debt, from the sheet before it was closed or from a pay link, is picked up when the payer taps **Pay with Lightning**, not made a second time, since the server makes one at a time.
 

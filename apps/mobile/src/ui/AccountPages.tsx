@@ -804,7 +804,10 @@ export function TrustModel({ ways }: { ways: PayWays }) {
           body={
             lightning
               ? 'Sattle never holds it. The server asks the wallet or Lightning address of the person who is owed for an invoice, and the payer pays it from their own wallet. There is nothing for us to freeze, lose or refund.'
-              : 'Sattle never holds it. A UPI payment goes from the payer’s UPI app straight to the person who is owed. There is nothing for us to freeze, lose or refund.'
+              : upi
+                ? 'Sattle never holds it. A UPI payment goes from the payer’s UPI app straight to the person who is owed. There is nothing for us to freeze, lose or refund.'
+                : // Dollars alone: nothing is paid in the app at all.
+                  'Sattle never holds it or moves it. You pay each other however you like, and mark the debt settled once you have. There is nothing for us to freeze, lose or refund.'
           }
         />
         {lightning && (
@@ -848,7 +851,9 @@ export function TrustModel({ ways }: { ways: PayWays }) {
         <Divider />
         <Row
           title="Who can see what"
-          body={`Anyone holding a group’s link sees every expense, every name and who owes whom. They can pay a debt, or mark it as paid, which counts only once the person owed confirms it, but they can’t change anything. A pay link shows one debt: who owes whom, the group’s name, the amount and whether it’s paid.${
+          body={`Anyone holding a group’s link sees every expense, every name and who owes whom. They can ${
+            lightning || upi ? 'pay a debt, or mark it as paid' : 'mark a debt as paid'
+          }, which counts only once the person owed confirms it, but they can’t change anything. A pay link shows one debt: who owes whom, the group’s name, the amount and whether it’s paid.${
             upi ? ' Your UPI ID is shown to people who owe you, and to anyone holding one of your groups’ links unless you turn that off.' : ''
           } Neither link can be guessed, but both can be forwarded.`}
         />

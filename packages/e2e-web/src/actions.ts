@@ -177,15 +177,16 @@ export const WELCOME = 'What should we call you?';
 export const UPI_STEP = 'How should friends pay you?';
 
 /** A currency's chip on the first screen, or its checkbox under Account: both are named this way. */
-export const currencyBox = (page: Page, currency: Currency) =>
-  page.getByRole('checkbox', { name: currency === 'INR' ? /^Rupees\./ : /^Bitcoin\./ });
+const CURRENCY_NAMES: Record<Currency, RegExp> = { INR: /^Rupees\./, USD: /^Dollars\./, BTC: /^Bitcoin\./ };
+
+export const currencyBox = (page: Page, currency: Currency) => page.getByRole('checkbox', { name: CURRENCY_NAMES[currency] });
 
 /**
  * Ticks exactly these currencies on the first screen. Those wanted go on
  * first, since the last one left can't be turned off.
  */
 export async function tickCurrencies(page: Page, currencies: Currency[]) {
-  const all: Currency[] = ['INR', 'BTC'];
+  const all: Currency[] = ['INR', 'USD', 'BTC'];
   for (const c of all.filter((c) => currencies.includes(c))) {
     if ((await currencyBox(page, c).getAttribute('aria-checked')) !== 'true') await currencyBox(page, c).click();
     await expect(currencyBox(page, c)).toBeChecked();
@@ -248,9 +249,9 @@ export async function createGroup(
 }
 
 /** The currency chip on New group's cover, tapped until it says this one. */
-export async function keptIn(page: Page, currency: 'Rupees' | 'Bitcoin') {
+export async function keptIn(page: Page, currency: 'Rupees' | 'Dollars' | 'Bitcoin') {
   const chip = page.getByRole('button', { name: /^Kept in / });
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 4; i++) {
     if ((await chip.getAttribute('aria-label')) === `Kept in ${currency}. Change`) return;
     await chip.click();
   }

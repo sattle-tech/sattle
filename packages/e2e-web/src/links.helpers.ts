@@ -31,6 +31,17 @@ export async function groupLinkToken(api: Api, groupId: string) {
   return ((await api.groupLink(groupId)) ?? (await api.createGroupLink(groupId))).token;
 }
 
+/**
+ * Waits for the app to finish stepping the browser's history back to where the page opened, as
+ * it does when a screen closes (backNavigation.ts). Asking to join leaves the join screen for the
+ * groups list that way, and a page.goto sent while that step is still on its way is aborted by it.
+ */
+export async function historySettled(page: Page) {
+  await expect
+    .poll(() => page.evaluate(() => (history.state as { sattleDepth?: number } | null)?.sattleDepth ?? 0))
+    .toBe(0);
+}
+
 /** Opens the group's page and waits for it. */
 export async function openGroupPage(page: Page, token: string) {
   await page.goto(`/g/${token}`);

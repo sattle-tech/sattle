@@ -25,7 +25,7 @@ export function chooseCurrencies(next: CurrencyPrefs) {
   void writeCurrencies(serializeCurrencyPrefs(next)).catch(() => {});
 }
 
-// A read that fails is treated as never having changed it: they use both.
+// A read that fails is treated as never having changed it: they use them all.
 readCurrencies()
   .then(parseCurrencyPrefs, () => null)
   // Unless they changed it in the meantime.
@@ -46,7 +46,7 @@ export function useCurrenciesRead(): boolean {
   return useSyncExternalStore(subscribe, () => choice !== undefined);
 }
 
-/** What they use. Unless they have changed it, both. */
+/** What they use. Unless they have changed it, every currency. */
 export function useCurrencyPrefs(): CurrencyPrefs {
   return useSyncExternalStore(subscribe, () => choice) ?? EVERY_CURRENCY;
 }
