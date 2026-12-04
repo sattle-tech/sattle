@@ -58,7 +58,10 @@ npm run db:reset -w @sattle/api   # wipe the API database; it reseeds on next st
 | Variable | Default | Meaning |
 |---|---|---|
 | `PORT` | `3000` | |
-| `DATABASE_PATH` | `data/sattle.db` | SQLite file, relative to `apps/api` |
+| `DATABASE_PATH` | `data/sattle.db` | SQLite file for accounts, groups, expenses and payments, relative to `apps/api` |
+| `ANALYTICS_DATABASE_PATH` | `data/analytics.db` | SQLite file for how the app is used. See [Usage statistics](#usage-statistics) |
+| `MESSAGES_DATABASE_PATH` | `data/messages.db` | SQLite file for the admin site's messages. See [Messages](#messages) |
+| `ADMIN_TOKEN` | unset | what the admin site sends to `/admin/messages`. Unset, or under 32 characters, and those routes aren't there. `openssl rand -hex 32` |
 | `SEED` | `false` | `true` loads the demo fixtures into an empty database. Leave unset in production |
 | `DEMO_USER_ID` | `u-yash` | requests without a bearer token act as this user. **Dev only** |
 | `CORS_ORIGIN` | `http://localhost:8081` | comma-separated, `*` when empty |
@@ -88,6 +91,7 @@ packages/core/src/           @sattle/core: pure, no I/O, imported by both app an
   upi.ts                     UPI: parsing an ID, the upi://pay link, and reading what a UPI app hands back.
   nostrLedger.ts             Reading a group's ledger back from Nostr events with its backup key. Imported as @sattle/core/nostrLedger, so only what reads it pulls in nostr-tools.
   analytics.ts               What the app reports of how it is used: the event and batch shapes, and the limits the server holds a batch to.
+  messages.ts                The admin site's messages: who each is for (platforms, versions, times) and how often a device shows it.
   fixtures.ts                Seed data covering all three member states.
   ledger.test.ts             Run before touching ledger.ts.
 
@@ -100,13 +104,16 @@ packages/e2e-web/            @sattle/e2e-web: the web app in a browser against t
 apps/api/src/                @sattle/api: Hono + node:sqlite
   server.ts                  Boot, env, and the payment backend choice.
   app.ts                     Assembly: CORS, auth, errors, route modules.
-  routes/                    One module per owner: groups, settlements, payLinks, groupLinks, joining, wallet, ledger, history, upi, analytics, sync.
-  middleware.ts              Auth (with the public /s/, /g/, /join/ and /analytics/ prefixes), idempotency, and the request log.
+  routes/                    One module per owner: groups, settlements, payLinks, groupLinks, joining, wallet, ledger, history, upi, analytics, sync, messages.
+  middleware.ts              Auth (with the public /s/, /g/, /join/, /analytics/ and /messages prefixes), idempotency, and the request log.
+  messageStore.ts            The admin site's messages, in messages.db.
   settlementRules.ts         Debt cap and in-progress checks every settle route shares.
   groupRules.ts              Who may change or remove what: expenses, members, groups, accounts.
   repo.ts                    Row ↔ domain mapping. Only domain types leave it.
-  db.ts                      Migration runner and seeding.
-  migrations/                NNN_name.sql, applied in order. Add files; never edit merged ones.
+  db.ts                      The three databases (sattle.db, analytics.db, messages.db), their migration runner, and seeding.
+  migrations/                sattle.db's NNN_name.sql, applied in order. Add files; never edit merged ones.
+  migrations-analytics/      analytics.db's, the same way.
+  migrations-messages/       messages.db's, the same way.
   payments.ts                Payment seam, and SimulatedPayments for dev and demos.
   payments/lightning.ts      Real payments: invoices on the payee's NWC wallet or Lightning address, confirmed by lookup, LUD-21 verify or proof.
   nwc.ts                     NIP-47 client: get_info, make_invoice, lookup_invoice.
@@ -115,7 +122,7 @@ apps/api/src/                @sattle/api: Hono + node:sqlite
   safeFetch.ts               Every request to a typed address: https only, no private IPs, no redirects, capped.
   proof.ts                   Checks a preimage against the payment hash.
   rates.ts                   Live BTC price from CoinGecko, Blockchain.com or Coinbase, cached 30s.
-  backup.ts                  Database backups: before every deploy, or by hand.
+  backup.ts                  Backups of sattle.db and messages.db: before every deploy, daily, or by hand.
   nostrLedger.ts             The ledger on Nostr: signing, encrypting and publishing entries. Reading them back is in core.
   scripts/ledgerVerify.ts    Rebuilds a group's balances from relays alone.
   app.test.ts                Route tests against an in-memory database.
@@ -133,6 +140,9 @@ apps/mobile/                 @sattle/mobile: Expo
     analytics/
       tracker.ts             What the app reports of how it is used, queued and sent in batches. No React Native, so it runs under vitest.
       analytics.ts           The app's tracker: where to post, who's signed in, which install, and the app going to the background and back.
+    messages/
+      messages.ts            The admin site's messages on this device: asking at each open, the last list for offline, what each has done here. Runs under vitest.
+      MessageHost.tsx        Puts them on screen: a popup in the middle, a banner along the top.
       useScreenView.ts       The hook at the top of every screen, sheet and page: this is showing.
       deviceStore.ts         This install's id for that. SecureStore on native, localStorage on web.
     ledger/
@@ -524,10 +534,10 @@ Changes to the group itself are in its history too, each as one line that says w
 
 ### Usage statistics
 
-The server keeps a record of how the app is used, in one table, `analytics_events`, for a statistics page that doesn't exist yet. Nothing reads it; nothing in the app shows it. One row per thing that happened, with who was signed in when someone was, which install and session it was in, and when, by the device's clock and by the server's:
+The server keeps a record of how the app is used, in one table, `analytics_events`, in a database of its own, `analytics.db` (`ANALYTICS_DATABASE_PATH`), which the admin site reads. Nothing in the app shows it. It used to be a table in `sattle.db`; migration 030 dropped that table and its rows, and the new file started empty. It's apart because it takes a row for nearly every request: its writes don't wait on the disk the way a payment's do (`PRAGMA synchronous = NORMAL`, so a power cut can lose its last few seconds, never a payment), the admin site's long reads of it can't hold back `sattle.db`'s checkpoints, and it can be emptied or lost without touching anything else. It isn't backed up. One row per thing that happened, with who was signed in when someone was, which install and session it was in, and when, by the device's clock and by the server's:
 
 - **What the app reports of itself** (`apps/mobile/src/analytics`, `POST /analytics/events`). Every screen, sheet and page says when it is showing, with what tells one showing from another: the group, the tab, the step of paying. Every control says when it was pressed, by what it said, or by its `track` name where the label holds someone's name. The app says when it opens, goes to the background and comes back, and when it hands off to another app: a wallet or a UPI app opened, a link put on the share sheet, something copied. An error put on screen is a row too. The route is public, since a guest on a pay page counts too; a bearer token sent with the batch names the account. In demo mode nothing is sent.
-- **What the server saw** (`requestLog` in `middleware.ts`), **off unless `REQUEST_LOG=true`**: every route is then a write to the disk the settlements are on, and its limits aren't settled yet. When on, one row per request answered that names an account or comes from the app (its device header), kind `request`: the method and the route it was for, like `POST /groups/:id/expenses`, with the route's params, the status and how long it took. A request turned away by auth is a row under its route too, when it came from the app, and a token sent to a public route still names the account. Every request from the app carries the install and session in `x-sattle-device` and `x-sattle-session`, so these rows join the app's. `/health` and the analytics route itself are left out.
+- **What the server saw** (`requestLog` in `middleware.ts`), **off unless `REQUEST_LOG=true`**: every route is then a write to `analytics.db`, on the disk the settlements are on, and its limits aren't settled yet. When on, one row per request answered that names an account or comes from the app (its device header), kind `request`: the method and the route it was for, like `POST /groups/:id/expenses`, with the route's params, the status and how long it took. A request turned away by auth is a row under its route too, when it came from the app, and a token sent to a public route still names the account. Every request from the app carries the install and session in `x-sattle-device` and `x-sattle-session`, so these rows join the app's. `/health` and the analytics route itself are left out.
 
 The app queues events and posts them every few seconds, sooner when enough has piled up, and on going to the background. A long queue goes in several posts, each under 50 events and 48 KB, since nginx takes 64 KB at most. A post that fails goes again with the same ids, so the server keeps each event once, and the wait doubles after each failure up to five minutes. The app cuts down what the server would refuse: a name over 120 characters is shortened and props over 4 KB are left out. The server refuses a batch over `ANALYTICS_LIMITS` whole, and the app drops a refused batch instead of sending it forever.
 
@@ -538,6 +548,19 @@ A session is one launch of the app, or one return to it after half an hour away.
 A request from neither, like a scanner trying paths, leaves no row, since the table shares a disk with every settlement. nginx limits only the analytics route per address, not the rest of the API, since a room of phones behind one address would share that limit: a phone with a group open sends eight requests every 4 seconds. So a client that pretends to be the app can write as many request rows as it likes, which is why the log is off by default. In production the API listens on 127.0.0.1 only, so everything comes through nginx and its `X-Real-IP` can be trusted (`HOST` overrides it). Request rows are kept for 30 days (`REQUEST_LOG_DAYS`), and the server drops older ones on start and daily, a few thousand at a time and by when it took them: a group left open refreshes every 4 seconds, about 900 requests an hour, and would otherwise outgrow everything else on the disk. What the app reports without an account goes after 30 days too (`GUEST_EVENT_DAYS`), since anyone can post it, unless that install has made an account since: what someone did before signing up is theirs afterwards. What it reports for an account, and what its install did before, is kept for a year (`ACCOUNT_EVENT_DAYS`): anyone can make an account, so the daily cap bounds how fast the table grows, and this how big. Deleting an account deletes its usage record, and what its install did before signing in unless another account has used that install since.
 
 The route is public and the table shares a disk with every settlement, so besides nginx's limit per address the server keeps at most 50 MB of events a day in all (`ANALYTICS_DAILY_BYTES`), and at most 5 MB of that from any one address (`ANALYTICS_ADDRESS_DAILY_BYTES`, by nginx's `X-Real-IP`), so one client can't use up the day for everyone. An IPv6 address counts as its /64, since its owner can take a new one in there whenever they like. Only what is stored counts: a batch sent again after a lost answer costs nothing. Past either limit it answers 429, and the app keeps the batch and tries again later. The count is kept in memory, so a restart starts the day again. Analytics rows are stamped with the wall clock, not `nowIso`, which settlements rely on to only move forward.
+
+### Messages
+
+The admin site (`sattle-tech/Admin-portal`) can put a message in front of everyone using the app: an update to install, a notice, an ad. The API keeps them in `messages.db` (`MESSAGES_DATABASE_PATH`); the rules are `messages.ts` in `@sattle/core`, shared by the server and the app.
+
+- **What it says.** A **popup**, a card in the middle of the screen over a dimmed app, or a **banner**, a strip along the top. A title, words, an image across the top of a popup (https only), a button with its own words and colour that opens a link (https, a store's `market:` or `itms-apps:`, `mailto:`, `tel:`), and the words on the button that closes a popup.
+- **Whether it can be closed.** A popup can be made one that can't, for an update that has to be made: no close button, and neither the backdrop nor Android's back button closes it. Its button opens the link and leaves it up. The server refuses one like that with no button, and a banner that can't be closed.
+- **Who gets it.** Android, iPhone and the web app, any of them. App versions: from one, below another (for an update, the version to update to), and/or exactly these. A build whose version isn't one, like a PR's build or the web's commit, gets only messages that name no version. Between a start and an end time, and only while it's live, so it can be paused.
+- **How often a device sees it.** Once; every time the app opens; every open until its button is tapped; once on each app version; or at most once every so many hours. An open is the app starting, or coming back after half an hour away. When several are due, the highest priority shows, newest among equals: one popup and one banner at most.
+
+`GET /messages?platform=android&version=1.4.0` is public: the app asks at each open, signed in or not, so an update reaches someone still on the welcome screen, and gets the live ones meant for it now. What each has done on the device stays on the device (`apps/mobile/src/messages`), with the last list, which an open goes by when the server can't be reached, checked again there against the time and the app's version. Shown, tapped and closed go to the usage record as `message shown`, `message tapped` and `message closed`, with the message's id, which is how the admin site counts them.
+
+`/admin/messages` (`GET`, `POST`, `PUT /:id`, `DELETE /:id`) is the admin site's, with `ADMIN_TOKEN` as a bearer token. The site sends it from its server, never a browser. Without `ADMIN_TOKEN`, or with one under 32 characters (the server warns), the routes aren't there. The API is on the open internet, so nginx can also refuse `/admin/` from anywhere but the VM itself: the admin site calls `http://127.0.0.1:3100`.
 
 ### Deploying
 
@@ -557,7 +580,9 @@ The server's config lives in `~/sattle/apps/api/.env` on the VM, not in git. For
 
 ### Backups
 
-The whole database is one SQLite file, `apps/api/data/sattle.db`. `npm run db:backup -w @sattle/api` copies it into `apps/api/data/backups/` with `VACUUM INTO`, which gives a consistent copy while the server keeps running and writing. Copies are named `sattle-<time>-<kind>[-<note>].db`, and each kind keeps its newest few: 14 `daily`, 20 `deploy`, 10 `manual`. A server with no database yet has nothing to copy, and that isn't an error.
+What can't be lost is one SQLite file, `apps/api/data/sattle.db`: accounts, groups, expenses and payments. `npm run db:backup -w @sattle/api` copies it into `apps/api/data/backups/` with `VACUUM INTO`, which gives a consistent copy while the server keeps running and writing, and the admin site's messages, `messages.db`, beside it. Copies are named `sattle-<time>-<kind>[-<note>].db` and `messages-<time>-<kind>[-<note>].db`, and each name and kind keeps its newest few: 14 `daily`, 20 `deploy`, 10 `manual`. A server with no database yet has nothing to copy, and that isn't an error. `analytics.db` is a log, and isn't copied.
+
+Migration 030 dropped the old usage log from `sattle.db`. Its pages went to SQLite's free list, which later writes reuse, so the file stays its size until a `VACUUM`. To shrink it, once, with a backup taken first and the server stopped: `sudo systemctl stop sattle && sqlite3 apps/api/data/sattle.db 'VACUUM' && sudo systemctl start sattle`.
 
 Daily copies come from a systemd timer, `apps/api/deploy/sattle-backup.{service,timer}`, installed once on the VM:
 

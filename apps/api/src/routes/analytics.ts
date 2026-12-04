@@ -15,7 +15,7 @@
  * (apps/mobile/src/analytics/tracker.ts). How often one address may post is
  * nginx's to limit (the API's site on the VM, /etc/nginx/sites-available/battle). Neither stops a client that
  * isn't the app posting from many addresses, and the table shares a disk with
- * every settlement, so the server also takes at most ANALYTICS_DAILY_BYTES a
+ * every settlement (its own file, analytics.db, but the same disk), so the server also takes at most ANALYTICS_DAILY_BYTES a
  * day in all, and no one address more than ANALYTICS_ADDRESS_DAILY_BYTES of
  * it, and guest rows go after GUEST_EVENT_DAYS (pruneAnalytics in
  * middleware.ts). Nothing in here is ever read back by a route.
@@ -117,7 +117,7 @@ export function sharer(address: string): string {
 const FULL = Symbol('analytics: full for today');
 
 export function analyticsRoutes(
-  { db, repo }: Ctx,
+  { analyticsDb: db, repo }: Ctx,
   { dailyBytes = ANALYTICS_DAILY_BYTES, addressDailyBytes = ANALYTICS_ADDRESS_DAILY_BYTES } = {}
 ) {
   const r = new Hono<AppEnv>();

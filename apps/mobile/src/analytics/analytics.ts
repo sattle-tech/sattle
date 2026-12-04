@@ -10,20 +10,18 @@
  * is kept.
  */
 
-import { AppState, Platform } from 'react-native';
+import { AppState } from 'react-native';
 
 import { ANALYTICS_HEADERS, type AnalyticsBatch, type AnalyticsEvent } from '@sattle/core';
 
-import appJson from '../../app.json';
+import { appPlatform, appVersion } from '../appInfo';
 import { readToken } from '../account/tokenStore';
 import { setRequestHeaders } from '../client/ApiClient';
 import { API_URL, isMock } from '../react/SattleProvider';
 import { readDeviceId } from './deviceStore';
 import { Tracker, newDeviceId, toBatch } from './tracker';
 
-const platform: AnalyticsBatch['platform'] = Platform.OS === 'ios' || Platform.OS === 'android' ? Platform.OS : 'web';
-/** Set by the release builds (the version tagged, a PR's number, the web's commit); app.json's otherwise. */
-const appVersion: string = process.env.EXPO_PUBLIC_APP_VERSION || appJson.expo.version;
+const platform: AnalyticsBatch['platform'] = appPlatform;
 
 let device: Promise<string> | undefined;
 /** Known once the store has answered; requests before that go without it. */

@@ -74,6 +74,22 @@ describe('backupDb', () => {
     expect(readdirSync(dir)).toHaveLength(5);
   });
 
+  it('names the messages database’s copies its own, and prunes them apart from the core’s', () => {
+    const root = tmp();
+    const core = join(root, 'sattle.db');
+    const messages = join(root, 'messages.db');
+    openDb(core).close();
+    openDb(messages, 'messages').close();
+    const dir = join(root, 'backups');
+
+    for (let i = 0; i < 3; i++) backupDb({ dbPath: core, dir, kind: 'daily', keep: 2, now: at(i) });
+    for (let i = 0; i < 3; i++) backupDb({ dbPath: messages, name: 'messages', dir, kind: 'daily', keep: 1, now: at(i) });
+
+    expect(listBackups(dir, 'daily')).toEqual(['sattle-20261004T000002Z-daily.db', 'sattle-20261004T000001Z-daily.db']);
+    expect(listBackups(dir, 'daily', 'messages')).toEqual(['messages-20261004T000002Z-daily.db']);
+    expect(readdirSync(dir)).toHaveLength(3);
+  });
+
   it('keeps file names safe whatever the note is', () => {
     const root = tmp();
     const dbPath = join(root, 'sattle.db');

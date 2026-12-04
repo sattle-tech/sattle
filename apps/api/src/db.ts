@@ -1,10 +1,23 @@
 /**
- * SQLite via node:sqlite — no native build step, one file on disk.
+ * SQLite via node:sqlite — no native build step, a file on disk for each of
+ * three databases:
  *
- * Schema lives in migrations/NNN_name.sql, applied in order and recorded in
- * schema_migrations. Add a new file for a schema change; never edit one that
- * has been merged. Expense parts and quotes are JSON columns: they are always
- * read and written whole, never queried into.
+ *   core        sattle.db: accounts, groups, expenses, payments. The one
+ *               that can't be lost, and the one backed up.
+ *   analytics   analytics.db: how the app is used (analytics_events). A row
+ *               for nearly every request, so it's kept apart: its writes
+ *               don't wait on the disk the way a payment's do (synchronous
+ *               NORMAL), the admin site's long reads of it don't hold back
+ *               the core's checkpoints, and it can go without anything else
+ *               going with it.
+ *   messages    messages.db: what the admin site has to say to everyone
+ *               using the app (messages.ts).
+ *
+ * Each one's schema lives in its own folder of NNN_name.sql files, applied in
+ * order and recorded in that database's schema_migrations. Add a new file for
+ * a schema change; never edit one that has been merged. Expense parts and
+ * quotes are JSON columns: they are always read and written whole, never
+ * queried into.
  */
 
 import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
@@ -16,17 +29,25 @@ import { fixtures, upiIdHasPhoneNumber } from '@sattle/core';
 
 export type Db = DatabaseSync;
 
-export function openDb(path: string): Db {
+export type DbKind = 'core' | 'analytics' | 'messages';
+
+const MIGRATIONS: Record<DbKind, string> = {
+  core: fileURLToPath(new URL('./migrations', import.meta.url)),
+  analytics: fileURLToPath(new URL('./migrations-analytics', import.meta.url)),
+  messages: fileURLToPath(new URL('./migrations-messages', import.meta.url)),
+};
+
+export function openDb(path: string, kind: DbKind = 'core'): Db {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
-  migrate(db);
+  // A power cut can lose the last moments of how the app was used, never a payment: that's in core.
+  if (kind === 'analytics') db.exec('PRAGMA synchronous = NORMAL;');
+  migrate(db, kind);
   return db;
 }
 
-const MIGRATIONS_DIR = fileURLToPath(new URL('./migrations', import.meta.url));
-
-export function migrate(db: Db) {
+export function migrate(db: Db, kind: DbKind = 'core') {
   db.exec('CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)');
   // For 016, so the migration and the app agree on what a phone number in a UPI ID looks like.
   db.function('upi_id_has_phone_number', { deterministic: true }, (id) =>
@@ -35,11 +56,12 @@ export function migrate(db: Db) {
   const applied = new Set(
     (db.prepare('SELECT name FROM schema_migrations').all() as { name: string }[]).map((r) => r.name)
   );
-  const files = readdirSync(MIGRATIONS_DIR).filter((f) => /^\d{3}_.+\.sql$/.test(f)).sort();
+  const dir = MIGRATIONS[kind];
+  const files = readdirSync(dir).filter((f) => /^\d{3}_.+\.sql$/.test(f)).sort();
   for (const file of files) {
     if (applied.has(file)) continue;
     transaction(db, () => {
-      db.exec(readFileSync(join(MIGRATIONS_DIR, file), 'utf8'));
+      db.exec(readFileSync(join(dir, file), 'utf8'));
       db.prepare('INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)').run(file, new Date().toISOString());
     });
   }

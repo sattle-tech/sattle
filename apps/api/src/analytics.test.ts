@@ -14,13 +14,17 @@ import { SimulatedPayments } from './payments';
 import { sharer } from './routes/analytics';
 
 let db: Db;
+/** analytics.db, where every row these tests look at is kept. */
+let analyticsDb: Db;
 let app: ReturnType<typeof createApp>;
 
 beforeEach(() => {
   db = openDb(':memory:');
+  analyticsDb = openDb(':memory:', 'analytics');
   // The request log is off unless asked for; these tests cover it, so they ask.
   app = createApp({
     db,
+    analyticsDb,
     payments: (repo) =>
       new SimulatedPayments(repo, { stepMs: 1, settleDelayMs: 1, rateFiatPerBtc: 9_000_000, alwaysFail: false }),
     requestLog: true,
@@ -57,7 +61,7 @@ type Row = {
 
 /** In the order they were written. */
 const rows = (kind?: string) =>
-  db.prepare(`SELECT * FROM analytics_events ${kind ? `WHERE kind = '${kind}'` : ''} ORDER BY rowid`).all() as Row[];
+  analyticsDb.prepare(`SELECT * FROM analytics_events ${kind ? `WHERE kind = '${kind}'` : ''} ORDER BY rowid`).all() as Row[];
 
 const DAY = 86_400_000;
 
@@ -85,6 +89,7 @@ describe('POST /analytics/events, past the day’s budget', () => {
   const capped = () => {
     app = createApp({
       db,
+      analyticsDb,
       payments: (repo) =>
         new SimulatedPayments(repo, { stepMs: 1, settleDelayMs: 1, rateFiatPerBtc: 9_000_000, alwaysFail: false }),
       analyticsDailyBytes: Math.floor(one() * 1.5),
@@ -125,6 +130,7 @@ describe('POST /analytics/events, past the day’s budget', () => {
     // Room for three in all; one address may use one and a half.
     app = createApp({
       db,
+      analyticsDb,
       payments: (repo) =>
         new SimulatedPayments(repo, { stepMs: 1, settleDelayMs: 1, rateFiatPerBtc: 9_000_000, alwaysFail: false }),
       analyticsDailyBytes: one() * 3,
@@ -138,6 +144,7 @@ describe('POST /analytics/events, past the day’s budget', () => {
   it('gives an IPv6 /64 one share, however many of its addresses post', async () => {
     app = createApp({
       db,
+      analyticsDb,
       payments: (repo) =>
         new SimulatedPayments(repo, { stepMs: 1, settleDelayMs: 1, rateFiatPerBtc: 9_000_000, alwaysFail: false }),
       analyticsDailyBytes: one() * 3,
@@ -254,6 +261,7 @@ describe('the request log', () => {
   it('keeps nothing unless it is turned on', async () => {
     app = createApp({
       db,
+      analyticsDb,
       payments: (repo) =>
         new SimulatedPayments(repo, { stepMs: 1, settleDelayMs: 1, rateFiatPerBtc: 9_000_000, alwaysFail: false }),
     });
@@ -342,7 +350,7 @@ describe('the request log', () => {
     const group = (await call<{ id: string }>('POST', '/groups', { name: 'Manali', memberNames: ['Kabir'] }, auth)).body;
     const link = (await call<{ token: string }>('POST', `/groups/${group.id}/link`, undefined, auth)).body.token;
     await written();
-    db.prepare('DELETE FROM analytics_events').run();
+    analyticsDb.prepare('DELETE FROM analytics_events').run();
 
     const fromApp = { [ANALYTICS_HEADERS.device]: 'dev-1' };
     expect((await call('GET', `/g/${link}`, undefined, fromApp)).status).toBe(200);
@@ -379,8 +387,8 @@ describe('the request log', () => {
     // The app's GET is a request row (signing up, from neither, isn't); the guest's three are app-reported.
     const going = rows('request').length + guest.length;
 
-    expect(await pruneAnalytics(db, asked + (Math.min(REQUEST_LOG_DAYS, GUEST_EVENT_DAYS) - 1) * DAY)).toBe(0);
-    expect(await pruneAnalytics(db, asked + (days + 1) * DAY)).toBe(going);
+    expect(await pruneAnalytics(analyticsDb, asked + (Math.min(REQUEST_LOG_DAYS, GUEST_EVENT_DAYS) - 1) * DAY)).toBe(0);
+    expect(await pruneAnalytics(analyticsDb, asked + (days + 1) * DAY)).toBe(going);
     expect(rows('request')).toHaveLength(0);
     // What an account reported stays: it's what a statistics page counts.
     expect(rows().map((r) => r.id)).toEqual(['e1', 'e2', 'e3']);
@@ -392,21 +400,21 @@ describe('the request log', () => {
     const reported = () => rows().filter((r) => r.kind !== 'request').map((r) => r.id);
     const arrived = Date.parse(rows().find((r) => r.id === 'e1')!.received_at);
 
-    await pruneAnalytics(db, arrived + (ACCOUNT_EVENT_DAYS - 1) * DAY);
+    await pruneAnalytics(analyticsDb, arrived + (ACCOUNT_EVENT_DAYS - 1) * DAY);
     expect(reported()).toEqual(['e1', 'e2', 'e3']);
-    await pruneAnalytics(db, arrived + (ACCOUNT_EVENT_DAYS + 1) * DAY);
+    await pruneAnalytics(analyticsDb, arrived + (ACCOUNT_EVENT_DAYS + 1) * DAY);
     expect(reported()).toEqual([]);
   });
 
   it('drops a big backlog in several goes', async () => {
     const old = new Date(Date.now() - (REQUEST_LOG_DAYS + 1) * DAY).toISOString();
-    const add = db.prepare(
+    const add = analyticsDb.prepare(
       `INSERT INTO analytics_events (id, kind, name, device_id, occurred_at, received_at) VALUES (?, 'request', 'GET /groups', 'dev-1', ?, ?)`
     );
-    db.exec('BEGIN');
+    analyticsDb.exec('BEGIN');
     for (let i = 0; i < 12_000; i++) add.run(`r-${i}`, old, old);
-    db.exec('COMMIT');
-    expect(await pruneAnalytics(db)).toBe(12_000);
+    analyticsDb.exec('COMMIT');
+    expect(await pruneAnalytics(analyticsDb)).toBe(12_000);
     expect(rows('request')).toHaveLength(0);
   });
 
@@ -418,8 +426,16 @@ describe('the request log', () => {
     await call('POST', '/analytics/events', batch(), { authorization: `Bearer ${token}` });
     const arrived = Date.parse(rows().find((r) => r.id === 'g-e1')!.received_at);
 
-    await pruneAnalytics(db, arrived + (GUEST_EVENT_DAYS + 1) * DAY);
+    await pruneAnalytics(analyticsDb, arrived + (GUEST_EVENT_DAYS + 1) * DAY);
     expect(rows().filter((r) => r.kind !== 'request').map((r) => r.id)).toEqual(['g-e1', 'g-e2', 'g-e3', 'e1', 'e2', 'e3']);
+  });
+});
+
+describe('where it is kept', () => {
+  it('is analytics.db, never the core database with the payments in it', async () => {
+    await call('POST', '/analytics/events', batch());
+    expect(rows()).toHaveLength(3);
+    expect(db.prepare(`SELECT name FROM sqlite_master WHERE name = 'analytics_events'`).get()).toBeUndefined();
   });
 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { productionProblems, productionWarnings } from './env';
+import { adminToken, productionProblems, productionWarnings } from './env';
 
 describe('productionProblems', () => {
   it('allows the demo settings outside production', () => {
@@ -34,5 +34,20 @@ describe('productionProblems', () => {
 
   it('lets development simulate without saying so', () => {
     expect(productionWarnings({})).toEqual([]);
+  });
+});
+
+describe('adminToken', () => {
+  it('takes one of 32 characters or more, trimmed, and leaves the admin routes off otherwise', () => {
+    expect(adminToken({ ADMIN_TOKEN: ` ${'a'.repeat(32)} ` })).toBe('a'.repeat(32));
+    expect(adminToken({ ADMIN_TOKEN: 'a'.repeat(31) })).toBeUndefined();
+    expect(adminToken({})).toBeUndefined();
+  });
+
+  it('warns about one too short, in production or not, rather than refusing to start', () => {
+    expect(productionWarnings({ ADMIN_TOKEN: 'short' })[0]).toContain('ADMIN_TOKEN is shorter than 32');
+    expect(productionWarnings({ NODE_ENV: 'production', PAYMENTS: 'nwc', ADMIN_TOKEN: 'short' })).toHaveLength(1);
+    expect(productionProblems({ NODE_ENV: 'production', ADMIN_TOKEN: 'short' })).toEqual([]);
+    expect(productionWarnings({ ADMIN_TOKEN: 'a'.repeat(64) })).toEqual([]);
   });
 });

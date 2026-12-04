@@ -18,7 +18,10 @@ export type AppEnv = {
 
 /** What every route module gets. */
 export interface Ctx {
+  /** sattle.db. */
   db: Db;
+  /** analytics.db: how the app is used. Never part of a transaction on `db`, which is another file. */
+  analyticsDb: Db;
   repo: Repo;
   payments: PaymentBackend;
   wallets: WalletStore;
