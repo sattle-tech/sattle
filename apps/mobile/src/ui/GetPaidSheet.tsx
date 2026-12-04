@@ -45,9 +45,17 @@ import { makeStyles, radius, space, type, useColors } from './theme';
  * and `done` for once it's answered. `home`: the groups list is what's
  * showing. Only a launch that opens on it looks, and the answers that takes
  * come a moment later: if the app has gone elsewhere by then, it's left for
- * the next launch.
+ * the next launch. `deciding` is that moment, while it isn't yet known
+ * whether there's anything to ask: whatever else would go up at launch (a
+ * message from the admin site) waits it out, so it isn't put up only to be
+ * taken down for this.
  */
-export function useAskToGetPaid(home: boolean): { asking: boolean; upiOnLinks: boolean; done: () => void } {
+export function useAskToGetPaid(home: boolean): {
+  asking: boolean;
+  deciding: boolean;
+  upiOnLinks: boolean;
+  done: () => void;
+} {
   const client = useClient();
   const appData = useAppData();
   const wallet = useWallet();
@@ -56,6 +64,8 @@ export function useAskToGetPaid(home: boolean): { asking: boolean; upiOnLinks: b
   const someWay = ways.lightning || ways.upi;
   // Their UPI profile, once it's known there's nowhere yet: what the sheet says about shared links.
   const [due, setDue] = useState<UpiProfile | null>(null);
+  // Whether the look has come back, with either answer or none.
+  const [looked, setLooked] = useState(false);
   const [launching, setLaunching] = useState(home);
   useEffect(() => {
     if (!home) setLaunching(false);
@@ -63,8 +73,16 @@ export function useAskToGetPaid(home: boolean): { asking: boolean; upiOnLinks: b
   useEffect(() => {
     if (!launching || !someWay) return;
     let live = true;
-    // Offline, or the server can't say: it looks again at the next launch.
-    nowhereYet(appData, client, wallet).then((upi) => live && upi && setDue(upi), () => {});
+    nowhereYet(appData, client, wallet).then(
+      (upi) => {
+        if (!live) return;
+        // Both at once, so there's no moment between the look ending and the asking.
+        if (upi) setDue(upi);
+        setLooked(true);
+      },
+      // Offline, or the server can't say: it looks again at the next launch.
+      () => live && setLooked(true)
+    );
     return () => {
       live = false;
     };
@@ -74,7 +92,8 @@ export function useAskToGetPaid(home: boolean): { asking: boolean; upiOnLinks: b
     // If that can't be kept, it's asked once more.
     void writeGetPaidDone().catch(() => {});
   }, []);
-  return { asking: due !== null && launching && home && someWay, upiOnLinks: due?.onGroupLinks ?? true, done };
+  const mayAsk = launching && home && someWay;
+  return { asking: due !== null && mayAsk, deciding: mayAsk && !looked, upiOnLinks: due?.onGroupLinks ?? true, done };
 }
 
 /**

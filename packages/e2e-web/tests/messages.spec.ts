@@ -7,9 +7,11 @@
  * behind.
  */
 
+import type { Page } from '@playwright/test';
+
 import { button, makeAccount } from '../src/actions';
 import { expect, test } from '../src/fixtures';
-import { clearMessages, makeMessage } from '../src/messages.helpers';
+import { changeMessage, clearMessages, makeMessage } from '../src/messages.helpers';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -17,7 +19,34 @@ test.afterEach(async ({ api }) => {
   await clearMessages(api);
 });
 
-const popup = (page: import('@playwright/test').Page) => page.getByRole('alert');
+const popup = (page: Page) => page.getByRole('alert');
+
+/** A popup nobody can close: an update that has to be made. */
+const UPDATE = {
+  title: 'Update Sattle',
+  body: 'This version stops working on 1 January.',
+  action: { label: 'Update', url: 'https://example.com/update' },
+  dismissible: false,
+  dismissLabel: undefined,
+  frequency: 'every_open',
+} as const;
+
+/** Someone leaving the app and coming back to it: the page hidden, then in front again. */
+async function awayAndBack(page: Page) {
+  for (const state of ['hidden', 'visible']) {
+    await page.evaluate((state) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, state);
+  }
+}
+
+/** What this browser's app has kept of a message: how often it has shown it, whether its button was tapped. */
+const kept = (page: Page, id: string) =>
+  page.evaluate(
+    (id) => (JSON.parse(localStorage.getItem('sattle.messages') ?? '{}') as { seen?: Record<string, { shows: number }> }).seen?.[id],
+    id
+  );
 
 test.describe('a message from the admin site', () => {
   test('goes up as a popup when the app opens, Later closes it, and once is once', async ({ api, person }) => {
@@ -35,14 +64,7 @@ test.describe('a message from the admin site', () => {
   });
 
   test('can’t be closed when it says so: only its button, which opens its link and leaves it up', async ({ api, person }) => {
-    await makeMessage(api, {
-      title: 'Update Sattle',
-      body: 'This version stops working on 1 January.',
-      action: { label: 'Update', url: 'https://example.com/update' },
-      dismissible: false,
-      dismissLabel: undefined,
-      frequency: 'every_open',
-    });
+    await makeMessage(api, UPDATE);
     const { page, context } = await person('Yash');
     await expect(popup(page).getByText('Update Sattle')).toBeVisible();
     await expect(button(popup(page), 'Later')).toHaveCount(0);
@@ -60,6 +82,81 @@ test.describe('a message from the admin site', () => {
     // Every open: it's back after a reload.
     await page.reload();
     await expect(popup(page).getByText('Update Sattle')).toBeVisible();
+  });
+
+  test('comes down from a browser already showing it once it’s paused, though nobody there can close it', async ({ api, person }) => {
+    const update = await makeMessage(api, UPDATE);
+    const { page } = await person('Yash');
+    await expect(popup(page).getByText('Update Sattle')).toBeVisible();
+
+    await changeMessage(api, update, { live: false });
+    // It asks whether it's still meant to be up each time the app comes back to the front.
+    await awayAndBack(page);
+    await expect(popup(page)).toHaveCount(0);
+    // And what was under it is in reach again.
+    await button(page, 'New group').click();
+    await expect(page.getByText('New group', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('What are you splitting?')).toHaveCount(0);
+  });
+
+  test('changes on a browser already showing it when it’s changed, and still counts as shown once', async ({ api, person }) => {
+    const update = await makeMessage(api, UPDATE);
+    const { page } = await person('Yash');
+    await expect(popup(page).getByText('Update Sattle')).toBeVisible();
+    await expect(button(popup(page), 'Later')).toHaveCount(0);
+
+    // Put right on the admin site: other words, and it can be closed after all.
+    await changeMessage(api, update, { title: 'Update Sattle soon', dismissible: true, dismissLabel: 'Later' });
+    await awayAndBack(page);
+    await expect(popup(page).getByText('Update Sattle soon')).toBeVisible();
+    await button(popup(page), 'Later').click();
+    await expect(popup(page)).toHaveCount(0);
+    expect((await kept(page, update.id))?.shows).toBe(1);
+  });
+
+  test('one with more to say than the screen holds scrolls, and its buttons stay in reach', async ({ api, person }) => {
+    const body = Array.from({ length: 12 }, (_, i) => `Line ${i + 1} of a long notice about what changed.`).join('\n');
+    await makeMessage(api, { title: 'A lot to say', body });
+    const { page } = await person('Yash');
+    // A small phone, or a big one with its text set large.
+    await page.setViewportSize({ width: 360, height: 440 });
+    await expect(popup(page).getByText('A lot to say')).toBeInViewport({ ratio: 1 });
+    await expect(button(popup(page), 'See what’s new')).toBeInViewport({ ratio: 1 });
+    await expect(button(popup(page), 'Later')).toBeInViewport({ ratio: 1 });
+    // The card is no taller than the screen, and its words scroll inside it.
+    const box = (await popup(page).boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(440);
+    const scrolls = await popup(page).evaluate((card) =>
+      [...card.querySelectorAll('*')].some((el) => el.scrollHeight > el.clientHeight + 1 && getComputedStyle(el).overflowY !== 'visible')
+    );
+    expect(scrolls).toBe(true);
+    await button(popup(page), 'Later').click();
+    await expect(popup(page)).toHaveCount(0);
+  });
+
+  test('one whose image can’t be loaded goes without it, leaving no hole', async ({ api, person }) => {
+    // The site lets no image in from another address (scripts/web.mjs), as the one in production doesn't.
+    await makeMessage(api, { title: 'With a picture', imageUrl: 'https://example.com/picture.png' });
+    const { page } = await person('Yash');
+    const title = popup(page).getByText('With a picture');
+    await expect(title).toBeVisible();
+    await expect(popup(page).locator('img')).toHaveCount(0);
+    // Nothing above the title but the card's own edge.
+    const card = (await popup(page).boundingBox())!;
+    const words = (await title.boundingBox())!;
+    expect(words.y - card.y).toBeLessThan(40);
+  });
+
+  test('the browser’s Back closes one that can be closed, and not the screen under it', async ({ api, person }) => {
+    await makeMessage(api);
+    const { page } = await person('Yash');
+    // A tap first: Chrome's Back passes over what a page did before anyone touched it (backNavigation.ts).
+    await popup(page).getByText('Sattle has a new look').click();
+    await expect.poll(() => page.evaluate(() => (history.state as { sattleDepth?: number } | null)?.sattleDepth ?? 0)).toBe(1);
+    await page.goBack();
+    await expect(popup(page)).toHaveCount(0);
+    await expect(page.getByText('What are you splitting?')).toBeVisible();
   });
 
   test('a banner sits along the top, and its × closes it', async ({ api, person }) => {
@@ -107,6 +204,34 @@ test.describe('a message from the admin site', () => {
     await button(page, 'Skip').click();
     await expect(ask).toHaveCount(0);
     await expect(popup(page).getByText('After that')).toBeVisible();
+  });
+
+  test('doesn’t go up before that question, however long its answer takes, and counts as shown once', async ({ api, device }) => {
+    const made = await makeMessage(api, { title: 'After that' });
+    const { token } = await api.account('Yash');
+    const { page } = await device({ token, getPaidDone: false });
+    // Where someone is paid takes a while to come back; what the admin site has to say comes back at once.
+    await page.route(
+      (url) => /\/me\/(upi|wallet|receive-address)$/.test(url.pathname),
+      async (route) => {
+        await new Promise((slow) => setTimeout(slow, 1200));
+        await route.continue().catch(() => {});
+      }
+    );
+    // A popup on screen before the question is answered, for however short a moment.
+    await page.addInitScript(() => {
+      const seen = window as unknown as { answered?: boolean; early?: boolean };
+      new MutationObserver(() => {
+        if (!seen.answered && document.querySelector('[role="alert"]')) seen.early = true;
+      }).observe(document, { childList: true, subtree: true });
+    });
+    await page.goto('/');
+    await expect(page.getByText('How should people pay you?')).toBeVisible();
+    await page.evaluate(() => void ((window as unknown as { answered?: boolean }).answered = true));
+    await button(page, 'Skip').click();
+    await expect(popup(page).getByText('After that')).toBeVisible();
+    expect(await page.evaluate(() => (window as unknown as { early?: boolean }).early ?? false)).toBe(false);
+    expect((await kept(page, made.id))?.shows).toBe(1);
   });
 
   test('isn’t sent where it isn’t meant to go: another platform, a version, paused, or not yet', async ({ api, person }) => {

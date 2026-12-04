@@ -70,6 +70,52 @@ describe('MessageBook', () => {
     expect(book.seen('msg-update')).toMatchObject({ shows: 1, tappedAt: NOW + 2 });
   });
 
+  it('keeps what was shown and tapped while the list was being asked for', async () => {
+    const store = memory();
+    const book = new MessageBook(store, { platform: 'android', version: '1.3.0' });
+    const banner = message({ id: 'msg-banner', style: 'banner', frequency: 'until_tapped' });
+    await book.open(async () => [banner], NOW);
+    book.shown('msg-banner', NOW);
+
+    // The app is back after a while and asks again, on a slow connection; the banner is tapped before the answer.
+    let answer!: (list: AppMessageView[]) => void;
+    const asking = book.open(() => new Promise<AppMessageView[]>((resolve) => (answer = resolve)), NOW + 1000);
+    book.tapped('msg-banner', NOW + 2000);
+    answer([banner]);
+    expect((await asking).banner).toBeUndefined();
+    expect(book.seen('msg-banner')).toMatchObject({ shows: 1, tappedAt: NOW + 2000 });
+    // And the next launch reads the same.
+    expect(new MessageBook(store, { platform: 'android', version: '1.3.0' }).seen('msg-banner')?.tappedAt).toBe(NOW + 2000);
+  });
+
+  it('says whether one that’s on screen still should be, and in which words', async () => {
+    const book = new MessageBook(memory(), { platform: 'android', version: '1.3.0' });
+    const update = message({ dismissible: false, frequency: 'every_open' });
+    await book.open(async () => [update], NOW);
+    book.shown('msg-update', NOW);
+    // Shown already, and once: still current. How often it shows isn't the question.
+    expect(book.current('msg-update', NOW)).toEqual(update);
+
+    // Changed on the admin site: the latest wording.
+    const reworded = { ...update, title: 'Update Sattle today', dismissible: true };
+    expect(await book.refresh(async () => [reworded])).toBe(true);
+    expect(book.current('msg-update', NOW)).toEqual(reworded);
+
+    // Its time runs out while it's up.
+    await book.refresh(async () => [{ ...update, endsAt: new Date(NOW + 60_000).toISOString() }]);
+    expect(book.current('msg-update', NOW)).toBeDefined();
+    expect(book.current('msg-update', NOW + 60_000)).toBeUndefined();
+
+    // The server can't be asked: the last list stands, and so does what's up.
+    await book.refresh(async () => [update]);
+    expect(await book.refresh(offline)).toBe(false);
+    expect(book.current('msg-update', NOW)).toEqual(update);
+
+    // Paused, deleted, or changed to be for other versions: the server stops sending it.
+    await book.refresh(async () => []);
+    expect(book.current('msg-update', NOW)).toBeUndefined();
+  });
+
   it('starts over from a store that has nothing usable in it', async () => {
     const book = new MessageBook(memory('not json'), { platform: 'android', version: '1.3.0' });
     expect((await book.open(async () => [message()], NOW)).popup?.id).toBe('msg-update');

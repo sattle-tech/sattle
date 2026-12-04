@@ -414,8 +414,9 @@ function Navigator({
   const tab = tabOf(route);
   return (
     // What the admin site has to say to everyone using the app, once they're in it: waiting while
-    // the launch's own question about getting paid is up, so the two never stack.
-    <MessageHost held={getPaid.asking}>
+    // the launch's own question about getting paid is up, or may yet come up, so the two never
+    // stack and nothing goes up only to be taken down for it.
+    <MessageHost held={getPaid.asking || getPaid.deciding}>
       <View style={{ flex: 1 }}>
         <View style={{ flex: 1 }} pointerEvents={guarded ? 'none' : 'auto'}>
           <AboveBottomBar bottom={tab ? barSpace : undefined}>{body}</AboveBottomBar>

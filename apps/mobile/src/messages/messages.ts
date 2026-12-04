@@ -5,9 +5,12 @@
  * At each open the app asks the server for what's meant for it now
  * (GET /messages). Offline, or with the server down, it goes by the last
  * list it was sent, checked again here against its times and this version:
- * an app just updated isn't shown the update it has made. What each message
- * has done on this device stays here and never reaches the server, beyond
- * the usage record's "message shown", "message tapped" and "message closed".
+ * an app just updated isn't shown the update it has made. One that's on
+ * screen is checked against the list too (`current`), so pausing, changing
+ * or deleting it on the admin site reaches a phone already showing it. What
+ * each message has done on this device stays here and never reaches the
+ * server, beyond the usage record's "message shown", "message tapped" and
+ * "message closed".
  *
  * Nothing here imports React Native, so it runs under vitest.
  */
@@ -16,6 +19,7 @@ import {
   noteShown,
   noteTapped,
   pickMessages,
+  showsFor,
   type AppMessageView,
   type MessageAudience,
   type MessageSeen,
@@ -98,18 +102,40 @@ export class MessageBook {
     this.saved = parseSaved(store.read());
   }
 
+  /**
+   * Asks for the latest list and keeps it. False when the server couldn't be
+   * asked (offline, or it's down): the last list stands.
+   */
+  async refresh(fetchList: () => Promise<AppMessageView[]>): Promise<boolean> {
+    try {
+      const messages = await fetchList();
+      // Put together after the wait, not before: what was shown or tapped while it was out stays.
+      this.saved = { ...this.saved, messages };
+      this.write();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /** At an open: the latest list, if the server could be asked, and what's due from it. */
   async open(
     fetchList: () => Promise<AppMessageView[]>,
     now = Date.now()
   ): Promise<{ popup?: AppMessageView; banner?: AppMessageView }> {
-    try {
-      this.saved = { ...this.saved, messages: await fetchList() };
-      this.write();
-    } catch {
-      // Offline, or the server is down: the last list, checked against now and this version below.
-    }
+    // Whether or not it could be asked: the last list is checked against now and this version below.
+    await this.refresh(fetchList);
     return pickMessages(this.saved.messages, this.saved.seen, { ...this.audience, now });
+  }
+
+  /**
+   * One that's on screen, as the list has it now: its latest wording, or
+   * nothing once it has been paused, deleted or changed to be for someone
+   * else, or its time has run out. How often it shows isn't asked: it's up.
+   */
+  current(id: string, now = Date.now()): AppMessageView | undefined {
+    const message = this.saved.messages.find((m) => m.id === id);
+    return message && showsFor(message, { ...this.audience, now }) ? message : undefined;
   }
 
   /** It was put on screen. */
