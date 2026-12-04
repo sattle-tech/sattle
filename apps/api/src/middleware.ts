@@ -156,7 +156,10 @@ export async function pruneAnalytics(db: Db, now = Date.now()): Promise<number> 
  * signed in on the same install since, since that history is theirs too.
  * Run once the account is gone from the core, which is another file and so
  * outside its transaction: an account deleted with this undone is still
- * deleted, and a few of its rows go at the next prune instead.
+ * deleted. Nothing retries it. The prune can't tell a deleted account's rows
+ * from a live one's, since the accounts are in the other file, so rows left
+ * behind stay until they're as old as any account's, ACCOUNT_EVENT_DAYS,
+ * unless they're removed by hand: DELETE /me logs whose they are.
  */
 export function forgetUser(db: Db, userId: string) {
   db.prepare(

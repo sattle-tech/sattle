@@ -3,7 +3,7 @@
  * reports of itself and what the server sees it do, both in analytics_events.
  */
 
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ANALYTICS_HEADERS, ANALYTICS_LIMITS, type AnalyticsBatch, type User } from '@sattle/core';
 
@@ -463,6 +463,22 @@ describe('deleting an account', () => {
     expect(rows('request').filter((r) => r.user_id === kabir.user.id).map((r) => r.name)).toEqual(['GET /me']);
     const deletion = rows('request').find((r) => r.name === 'DELETE /me')!;
     expect(deletion.user_id).toBeNull();
+  });
+
+  it('still answers that the account is deleted when its usage record can’t be reached, and logs whose is left', async () => {
+    const riya = await signUp('Riya');
+    // analytics.db gone bad after the server started: every statement on it fails.
+    analyticsDb.exec('DROP TABLE analytics_events');
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const deleted = await call('DELETE', '/me', undefined, bearer(riya.token));
+      expect(deleted).toEqual({ status: 200, body: { ok: true } });
+      expect(logged.mock.calls.some(([said]) => String(said).includes(`deleted account ${riya.user.id}`))).toBe(true);
+    } finally {
+      logged.mockRestore();
+    }
+    // Gone from the core all the same: her token signs nobody in.
+    expect((await call('GET', '/me', undefined, bearer(riya.token))).status).toBe(401);
   });
 
   it('keeps what an install did before signing in when another account has used it since', async () => {

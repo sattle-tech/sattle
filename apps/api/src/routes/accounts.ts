@@ -124,7 +124,10 @@ export function accountRoutes({ db, analyticsDb, repo, wallets }: Ctx) {
    * becomes a ghost, with its name and balance, because the others' ledger
    * still needs that row; a group where they were the only account is
    * deleted outright. 409 while a payment to them is under way. Then their
-   * usage record goes from analytics.db (forgetUser).
+   * usage record goes from analytics.db (forgetUser). That is another file,
+   * after the account is already gone: if it can't be done, the answer is
+   * still that the account is deleted, which it is, and the log says whose
+   * record is left.
    *
    * No idempotency key, for the same reason there is no account to key on
    * afterwards: a retry gets 401, which the app reads as done.
@@ -132,7 +135,12 @@ export function accountRoutes({ db, analyticsDb, repo, wallets }: Ctx) {
   r.delete('/me', (c) => {
     const user = c.get('user');
     transaction(db, () => deleteAccount(repo, wallets, user));
-    forgetUser(analyticsDb, user.id);
+    try {
+      forgetUser(analyticsDb, user.id);
+    } catch (e) {
+      // Named, so its rows can be removed by hand: nothing comes back for them (see forgetUser).
+      console.error(`forgetting the usage record of deleted account ${user.id}:`, e);
+    }
     return c.json({ ok: true });
   });
 
