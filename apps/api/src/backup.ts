@@ -3,9 +3,10 @@
  * snapshot even while the server is writing, without stopping it and
  * without running migrations (this never goes through openDb).
  *
- * Files are named sattle-<time>-<kind>[-<note>].db, so they sort by time.
- * Each kind is pruned on its own, so a busy day of deploys can't push out
- * the daily copies.
+ * Files are named <name>-<time>-<kind>[-<note>].db, so they sort by time:
+ * sattle for the core database, messages for the admin site's messages
+ * (analytics.db, a log, isn't copied). Each name and kind is pruned on its
+ * own, so a busy day of deploys can't push out the daily copies.
  *
  * A copy holds everything the database does, NWC connection strings and
  * account tokens included, so the folder and every file are owner-only
@@ -20,6 +21,8 @@ export type BackupKind = 'deploy' | 'daily' | 'manual';
 
 export interface BackupOptions {
   dbPath: string;
+  /** What the files are called: `sattle` unless said. */
+  name?: string;
   dir: string;
   kind: BackupKind;
   /** Free text for the file name, like the commit being deployed. */
@@ -30,14 +33,14 @@ export interface BackupOptions {
 }
 
 /** Returns the new file, or null when there's no database yet to copy. */
-export function backupDb({ dbPath, dir, kind, note, keep, now = new Date() }: BackupOptions): string | null {
+export function backupDb({ dbPath, name = 'sattle', dir, kind, note, keep, now = new Date() }: BackupOptions): string | null {
   if (!existsSync(dbPath)) return null;
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
 
   const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
   const safeNote = note?.replace(/[^A-Za-z0-9._-]/g, '').slice(0, 40);
-  const file = join(dir, `sattle-${stamp}-${kind}${safeNote ? `-${safeNote}` : ''}.db`);
+  const file = join(dir, `${name}-${stamp}-${kind}${safeNote ? `-${safeNote}` : ''}.db`);
   if (existsSync(file)) rmSync(file);
 
   const db = new DatabaseSync(dbPath);
@@ -48,20 +51,20 @@ export function backupDb({ dbPath, dir, kind, note, keep, now = new Date() }: Ba
   }
   chmodSync(file, 0o600);
 
-  prune(dir, kind, keep);
+  prune(dir, kind, keep, name);
   return file;
 }
 
-/** This kind's backups in `dir`, newest first. */
-export function listBackups(dir: string, kind: BackupKind): string[] {
+/** This kind's backups of `name` in `dir`, newest first. */
+export function listBackups(dir: string, kind: BackupKind, name = 'sattle'): string[] {
   if (!existsSync(dir)) return [];
-  const pattern = new RegExp(`^sattle-\\d{8}T\\d{6}Z-${kind}(-.*)?\\.db$`);
+  const pattern = new RegExp(`^${name}-\\d{8}T\\d{6}Z-${kind}(-.*)?\\.db$`);
   return readdirSync(dir)
     .filter((f) => pattern.test(f))
     .sort()
     .reverse();
 }
 
-function prune(dir: string, kind: BackupKind, keep: number) {
-  for (const old of listBackups(dir, kind).slice(Math.max(1, keep))) rmSync(join(dir, old));
+function prune(dir: string, kind: BackupKind, keep: number, name: string) {
+  for (const old of listBackups(dir, kind, name).slice(Math.max(1, keep))) rmSync(join(dir, old));
 }

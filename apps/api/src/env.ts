@@ -27,9 +27,30 @@ export function productionProblems(env: Record<string, string | undefined>): str
  * into productionProblems.
  */
 export function productionWarnings(env: Record<string, string | undefined>): string[] {
-  if (env.NODE_ENV !== 'production') return [];
-  if (env.PAYMENTS === 'nwc' || env.ALLOW_SIMULATED_PAYMENTS === 'true') return [];
+  const warnings: string[] = [];
+  // Anywhere, not only in production: a short token is one someone could guess.
+  if (env.ADMIN_TOKEN && !adminToken(env)) {
+    warnings.push(
+      `ADMIN_TOKEN is shorter than ${ADMIN_TOKEN_MIN} characters, so /admin/messages stays off. Make one with: openssl rand -hex 32`
+    );
+  }
+  if (env.NODE_ENV !== 'production') return warnings;
+  if (env.PAYMENTS === 'nwc' || env.ALLOW_SIMULATED_PAYMENTS === 'true') return warnings;
   return [
+    ...warnings,
     'PAYMENTS is not nwc, so settling up moves balances without moving money. Set PAYMENTS=nwc, or ALLOW_SIMULATED_PAYMENTS=true for a demo server.',
   ];
+}
+
+/** The shortest ADMIN_TOKEN taken: 32 characters is 128 bits of hex. */
+export const ADMIN_TOKEN_MIN = 32;
+
+/**
+ * What the admin site has to send to /admin/messages, or undefined to leave
+ * those routes off: unset, or too short to be safe (a warning says so above,
+ * rather than a refusal to start that would take the app down over it).
+ */
+export function adminToken(env: Record<string, string | undefined>): string | undefined {
+  const token = env.ADMIN_TOKEN?.trim();
+  return token && token.length >= ADMIN_TOKEN_MIN ? token : undefined;
 }

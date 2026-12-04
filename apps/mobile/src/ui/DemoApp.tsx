@@ -19,6 +19,7 @@ import type { SattleClient } from '../client/SattleClient';
 import type { AppData } from '../data/AppData';
 import { GROUP_PAGE_HEAD_MS, JOIN_HEAD_MS, readNow, reads, warm } from '../data/reads';
 import { useAppData, useNotices, useView } from '../data/useAppData';
+import { MessageHost } from '../messages/MessageHost';
 import { SattleProvider, isMock, useClient, useWarmPaymentMode } from '../react/SattleProvider';
 import { AccountPageScreen, type AccountPage } from './AccountPages';
 import { AccountScreen } from './AccountScreen';
@@ -412,59 +413,64 @@ function Navigator({
   // so the screen is told how much of its bottom the bar covers, and keeps its last row clear.
   const tab = tabOf(route);
   return (
-    <View style={{ flex: 1 }}>
-      <View style={{ flex: 1 }} pointerEvents={guarded ? 'none' : 'auto'}>
-        <AboveBottomBar bottom={tab ? barSpace : undefined}>{body}</AboveBottomBar>
-      </View>
-
-      <Sheet visible={settling !== null} onClose={() => setSettling(null)}>
-        {settling && (
-          <SettleUpSheet
-            debt={settling.debt}
-            members={settling.members}
-            groupName={settling.groupName}
-            currency={settling.currency}
-            onClose={() => {
-              setSettling(null);
-              refresh();
-            }}
-          />
-        )}
-      </Sheet>
-
-      <Sheet visible={viewing !== null} onClose={() => setViewing(null)}>
-        {viewing && (
-          <HistoryEntrySheet
-            entry={viewing.entry}
-            members={viewing.members}
-            currency={viewing.currency}
-            edit={viewing.edit}
-            onEdit={({ expense, groupName, userId }) => {
-              const { groupId, members, currency } = viewing;
-              setViewing(null);
-              setRoute({ name: 'editExpense', groupId, groupName, members, currency, expense, userId, from: 'history' });
-            }}
-            onClose={() => setViewing(null)}
-          />
-        )}
-      </Sheet>
-
-      <Sheet visible={getPaid.asking} onClose={getPaid.done}>
-        {getPaid.asking && <GetPaidSheet upiOnLinks={getPaid.upiOnLinks} onDone={getPaid.done} />}
-      </Sheet>
-
-      {/* Over the bar where there is one, so it never hides them; at the bottom, clear of the home indicator, where there isn't. */}
-      {tab ? (
-        <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: barSpace }}>
-          <OfflineBanner />
-          <UpdateBanner />
+    // What the admin site has to say to everyone using the app, once they're in it: waiting while
+    // the launch's own question about getting paid is up, or may yet come up, so the two never
+    // stack and nothing goes up only to be taken down for it.
+    <MessageHost held={getPaid.asking || getPaid.deciding}>
+      <View style={{ flex: 1 }}>
+        <View style={{ flex: 1 }} pointerEvents={guarded ? 'none' : 'auto'}>
+          <AboveBottomBar bottom={tab ? barSpace : undefined}>{body}</AboveBottomBar>
         </View>
-      ) : (
-        <BannersBelow inset={insets.bottom} />
-      )}
-      <Notices />
-      {tab && <TabBar tabs={TABS} current={tab} onSelect={(key) => setRoute(TAB_ROUTES[key])} />}
-    </View>
+
+        <Sheet visible={settling !== null} onClose={() => setSettling(null)}>
+          {settling && (
+            <SettleUpSheet
+              debt={settling.debt}
+              members={settling.members}
+              groupName={settling.groupName}
+              currency={settling.currency}
+              onClose={() => {
+                setSettling(null);
+                refresh();
+              }}
+            />
+          )}
+        </Sheet>
+
+        <Sheet visible={viewing !== null} onClose={() => setViewing(null)}>
+          {viewing && (
+            <HistoryEntrySheet
+              entry={viewing.entry}
+              members={viewing.members}
+              currency={viewing.currency}
+              edit={viewing.edit}
+              onEdit={({ expense, groupName, userId }) => {
+                const { groupId, members, currency } = viewing;
+                setViewing(null);
+                setRoute({ name: 'editExpense', groupId, groupName, members, currency, expense, userId, from: 'history' });
+              }}
+              onClose={() => setViewing(null)}
+            />
+          )}
+        </Sheet>
+
+        <Sheet visible={getPaid.asking} onClose={getPaid.done}>
+          {getPaid.asking && <GetPaidSheet upiOnLinks={getPaid.upiOnLinks} onDone={getPaid.done} />}
+        </Sheet>
+
+        {/* Over the bar where there is one, so it never hides them; at the bottom, clear of the home indicator, where there isn't. */}
+        {tab ? (
+          <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: barSpace }}>
+            <OfflineBanner />
+            <UpdateBanner />
+          </View>
+        ) : (
+          <BannersBelow inset={insets.bottom} />
+        )}
+        <Notices />
+        {tab && <TabBar tabs={TABS} current={tab} onSelect={(key) => setRoute(TAB_ROUTES[key])} />}
+      </View>
+    </MessageHost>
   );
 }
 

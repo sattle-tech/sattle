@@ -9,7 +9,7 @@ import type { AppEnv, Ctx } from '../context';
 import { transaction } from '../db';
 import { deleteAccount } from '../groupRules';
 import { parse } from '../http';
-import { REPLACE_KEY_PATH, idempotency } from '../middleware';
+import { REPLACE_KEY_PATH, forgetUser, idempotency } from '../middleware';
 import { checkNostrProof, newChallenge } from '../nostrAuth';
 import { newId } from '../repo';
 
@@ -28,7 +28,7 @@ const ProofBody = z.object({ event: z.unknown() });
  * replayed response here would hand someone else's token to whoever repeats
  * the key. A retry makes a second, empty account, which is harmless.
  */
-export function accountRoutes({ db, repo, wallets }: Ctx) {
+export function accountRoutes({ db, analyticsDb, repo, wallets }: Ctx) {
   const r = new Hono<AppEnv>();
   const once = idempotency(db);
 
@@ -123,7 +123,11 @@ export function accountRoutes({ db, repo, wallets }: Ctx) {
    * pay links they made and their requests to join are removed. In each group their member
    * becomes a ghost, with its name and balance, because the others' ledger
    * still needs that row; a group where they were the only account is
-   * deleted outright. 409 while a payment to them is under way.
+   * deleted outright. 409 while a payment to them is under way. Then their
+   * usage record goes from analytics.db (forgetUser). That is another file,
+   * after the account is already gone: if it can't be done, the answer is
+   * still that the account is deleted, which it is, and the log says whose
+   * record is left.
    *
    * No idempotency key, for the same reason there is no account to key on
    * afterwards: a retry gets 401, which the app reads as done.
@@ -131,6 +135,12 @@ export function accountRoutes({ db, repo, wallets }: Ctx) {
   r.delete('/me', (c) => {
     const user = c.get('user');
     transaction(db, () => deleteAccount(repo, wallets, user));
+    try {
+      forgetUser(analyticsDb, user.id);
+    } catch (e) {
+      // Named, so its rows can be removed by hand: nothing comes back for them (see forgetUser).
+      console.error(`forgetting the usage record of deleted account ${user.id}:`, e);
+    }
     return c.json({ ok: true });
   });
 

@@ -108,7 +108,12 @@ test.describe('screens open on what the app already has', () => {
     for (const path of ahead) {
       expect(asked.filter((p) => path.test(p)).length, `asked for ${path} more than once`).toBeLessThanOrEqual(1);
     }
-    expect(asked.filter((p) => p !== '/sync' && p !== '/health' && !ahead.some((path) => path.test(p)))).toEqual([]);
+    // The app also asks once, as it opens, for what the admin site has to say (MessageHost). That
+    // goes out as the list is drawn, so it can land just after this started counting: once at most,
+    // and never again for opening a group.
+    expect(asked.filter((p) => p === '/messages').length, 'asked for /messages more than once').toBeLessThanOrEqual(1);
+    const expected = (p: string) => p === '/sync' || p === '/health' || p === '/messages' || ahead.some((path) => path.test(p));
+    expect(asked.filter((p) => !expected(p))).toEqual([]);
   });
 });
 

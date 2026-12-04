@@ -372,15 +372,7 @@ export function createRepo(db: Db) {
     'DELETE FROM pay_links WHERE created_by_user_id = ?',
     'DELETE FROM join_requests WHERE user_id = ?',
     'DELETE FROM idempotency_keys WHERE user_id = ?',
-    // Its usage record, and what its installs did before signing in, unless another account
-    // signed in on the same install since: that history is theirs too.
-    `DELETE FROM analytics_events
-     WHERE user_id = ?1
-        OR (user_id IS NULL
-            AND device_id IN (SELECT device_id FROM analytics_events WHERE user_id = ?1 AND device_id IS NOT NULL)
-            AND device_id NOT IN (
-              SELECT device_id FROM analytics_events WHERE user_id IS NOT NULL AND user_id != ?1 AND device_id IS NOT NULL
-            ))`,
+    // Its usage record is in analytics.db: forgetUser in middleware.ts, after this.
     'DELETE FROM users WHERE id = ?',
   ].map((sql) => db.prepare(sql));
 

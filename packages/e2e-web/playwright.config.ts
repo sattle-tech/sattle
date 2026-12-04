@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 
 import { defineConfig, devices } from '@playwright/test';
 
-import { API_PORT, API_URL, SIM_RATE_FIAT_PER_BTC, SIM_SETTLE_MS, SIM_STEP_MS, WEB_PORT, WEB_URL } from './src/env';
+import { ADMIN_TOKEN, API_PORT, API_URL, SIM_RATE_FIAT_PER_BTC, SIM_SETTLE_MS, SIM_STEP_MS, WEB_PORT, WEB_URL } from './src/env';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../..');
@@ -41,6 +41,12 @@ export default defineConfig({
     screenshot: 'only-on-failure',
     permissions: ['clipboard-read', 'clipboard-write'],
   },
+  projects: [
+    { name: 'app', testIgnore: /messages\.spec\.ts$/ },
+    // A message goes to everyone using the app, the tests running beside it included, so these run
+    // alone, one at a time, once the rest are done. Run them by themselves with --no-deps.
+    { name: 'messages', testMatch: /messages\.spec\.ts$/, dependencies: ['app'], fullyParallel: false },
+  ],
   webServer: [
     {
       command: 'npx tsx src/server.ts',
@@ -52,6 +58,9 @@ export default defineConfig({
         PORT: String(API_PORT),
         HOST: '127.0.0.1',
         DATABASE_PATH: ':memory:',
+        ANALYTICS_DATABASE_PATH: ':memory:',
+        MESSAGES_DATABASE_PATH: ':memory:',
+        ADMIN_TOKEN,
         SEED: 'false',
         DEMO_USER_ID: '',
         CORS_ORIGIN: WEB_URL,

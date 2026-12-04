@@ -3,6 +3,8 @@
  * here gets implemented, replace its 501 assertion with real tests.
  */
 
+import { readFileSync } from 'node:fs';
+
 import { describe, expect, it } from 'vitest';
 
 import { createApp } from './app';
@@ -50,7 +52,31 @@ describe('migrations', () => {
   it('records each applied file once', () => {
     const { db } = setup();
     const rows = db.prepare('SELECT name FROM schema_migrations ORDER BY name').all() as { name: string }[];
-    expect(rows.map((r) => r.name)).toEqual(['001_init.sql', '002_pay_links.sql', '003_wallet_connections.sql', '004_payment_hash.sql', '005_invites.sql', '006_nostr_ledger.sql', '007_expense_changes.sql', '008_group_links.sql', '009_group_invites.sql', '010_address_owner.sql', '011_unique_payment_hash.sql', '012_address_invoices.sql', '013_receive_address.sql', '014_upi.sql', '015_join_requests.sql', '016_one_group_link.sql', '017_take_over.sql', '018_nostr_sign_in.sql', '019_history.sql', '020_upi_from_pay_links.sql', '021_upi_reported.sql', '022_simplify_debts.sql', '023_join_without_yes.sql', '024_analytics.sql', '025_join_from_more_devices.sql', '026_mark_paid_from_group_links.sql', '027_group_log.sql', '028_group_creator.sql', '029_expense_changes_by_group.sql']);
+    expect(rows.map((r) => r.name)).toEqual(['001_init.sql', '002_pay_links.sql', '003_wallet_connections.sql', '004_payment_hash.sql', '005_invites.sql', '006_nostr_ledger.sql', '007_expense_changes.sql', '008_group_links.sql', '009_group_invites.sql', '010_address_owner.sql', '011_unique_payment_hash.sql', '012_address_invoices.sql', '013_receive_address.sql', '014_upi.sql', '015_join_requests.sql', '016_one_group_link.sql', '017_take_over.sql', '018_nostr_sign_in.sql', '019_history.sql', '020_upi_from_pay_links.sql', '021_upi_reported.sql', '022_simplify_debts.sql', '023_join_without_yes.sql', '024_analytics.sql', '025_join_from_more_devices.sql', '026_mark_paid_from_group_links.sql', '027_group_log.sql', '028_group_creator.sql', '029_expense_changes_by_group.sql', '030_analytics_moved.sql']);
+    // The other two databases keep their own.
+    const names = (kind: 'analytics' | 'messages') =>
+      (openDb(':memory:', kind).prepare('SELECT name FROM schema_migrations ORDER BY name').all() as { name: string }[]).map((r) => r.name);
+    expect(names('analytics')).toEqual(['001_events.sql']);
+    expect(names('messages')).toEqual(['001_messages.sql']);
+  });
+
+  it('030 drops the usage log from the core database, and leaves every group, spend and payment', () => {
+    const { db } = setup();
+    // A database from before it, as production's is: the log still here, with rows in it.
+    db.prepare('DELETE FROM schema_migrations WHERE name = ?').run('030_analytics_moved.sql');
+    db.exec(readFileSync(new URL('./migrations/024_analytics.sql', import.meta.url), 'utf8'));
+    db.prepare(
+      `INSERT INTO analytics_events (id, kind, name, occurred_at, received_at) VALUES ('e1', 'tap', 'Pay', '2026-12-01', '2026-12-01')`
+    ).run();
+    const count = (table: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+    const before = { groups: count('expense_groups'), expenses: count('expenses'), members: count('members'), users: count('users'), settlements: count('settlements') };
+    expect(before.groups).toBeGreaterThan(0);
+    expect(before.expenses).toBeGreaterThan(0);
+
+    migrate(db);
+
+    expect(db.prepare(`SELECT name FROM sqlite_master WHERE name = 'analytics_events'`).get()).toBeUndefined();
+    expect({ groups: count('expense_groups'), expenses: count('expenses'), members: count('members'), users: count('users'), settlements: count('settlements') }).toEqual(before);
   });
 
   it('029 finds a group’s expense changes by index, as GET /sync reads them for every group', () => {

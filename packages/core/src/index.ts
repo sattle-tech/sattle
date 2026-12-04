@@ -15,4 +15,5 @@ export { parseLightningAddress, type ParsedAddress } from './lightningAddress';
 export * from './upi';
 export * from './nostrAuth';
 export * from './analytics';
+export * from './messages';
 export * as fixtures from './fixtures';

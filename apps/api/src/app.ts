@@ -14,8 +14,9 @@
  *   routes/ledger.ts       the group's backup key for its ledger on Nostr
  *   routes/history.ts      what has happened in a group: expenses added, changed and removed, and debts settled
  *   routes/upi.ts          a UPI ID on the account, and paying a debt over UPI
- *   routes/analytics.ts    what the app reports of how it is used, kept for a statistics page to come
+ *   routes/analytics.ts    what the app reports of how it is used, kept in analytics.db for the admin site
  *   routes/sync.ts         GET /sync: everything the main screens show, in one answer the app keeps a copy of
+ *   routes/messages.ts     the public GET /messages, and the admin site's /admin/messages, in messages.db
  */
 
 import { Hono } from 'hono';
@@ -24,8 +25,9 @@ import { cors } from 'hono/cors';
 import { ANALYTICS_HEADERS, SattleError } from '@sattle/core';
 
 import type { AppEnv, Ctx } from './context';
-import type { Db } from './db';
+import { openDb, type Db } from './db';
 import { STATUS } from './http';
+import { messageStore } from './messageStore';
 import { auth, requestLog } from './middleware';
 import { NostrLedger } from './nostrLedger';
 import { NwcClient, type NwcApi } from './nwc';
@@ -38,6 +40,7 @@ import { eventRoutes, type EventOptions } from './routes/events';
 import { groupRoutes } from './routes/groups';
 import { groupLinkRoutes } from './routes/groupLinks';
 import { historyRoutes } from './routes/history';
+import { messageRoutes } from './routes/messages';
 import { joinRoutes } from './routes/joining';
 import { ledgerRoutes } from './routes/ledger';
 import { payLinkRoutes } from './routes/payLinks';
@@ -48,7 +51,14 @@ import { walletRoutes } from './routes/wallet';
 import { createWalletStore, type WalletStore } from './walletStore';
 
 export interface AppDeps {
+  /** sattle.db: accounts, groups, expenses, payments. */
   db: Db;
+  /** analytics.db. A database of its own in memory unless given: tests that don't look at it needn't make one. */
+  analyticsDb?: Db;
+  /** messages.db. The same. */
+  messagesDb?: Db;
+  /** What the admin site sends to /admin/messages. Without it those routes aren't there. */
+  adminToken?: string;
   payments: (repo: Repo, wallets: WalletStore) => PaymentBackend;
   /** Checks a receive address answers before it's saved; without it, any well-formed address is kept. */
   lnurl?: Pick<LnurlClient, 'payParams'>;
@@ -67,8 +77,8 @@ export interface AppDeps {
   /**
    * Keep a row in analytics_events for each request the server answers
    * (requestLog in middleware.ts). Off unless asked for (REQUEST_LOG=true):
-   * every route is then a write to the disk the settlements are on, and its
-   * limits aren't settled yet. What the app reports of itself is kept either way.
+   * every route is then a write, to analytics.db, and its limits aren't
+   * settled yet. What the app reports of itself is kept either way.
    */
   requestLog?: boolean;
 }
@@ -78,7 +88,18 @@ export function createApp(deps: AppDeps) {
   const wallets = createWalletStore(deps.db);
   const nwc = deps.nwc ?? ((uri: string) => new NwcClient(uri));
   const ledger = deps.ledger ?? new NostrLedger({ db: deps.db, relays: [] });
-  const ctx: Ctx = { db: deps.db, repo, wallets, nwc, ledger, lnurl: deps.lnurl, payments: deps.payments(repo, wallets) };
+  const analyticsDb = deps.analyticsDb ?? openDb(':memory:', 'analytics');
+  const messagesDb = deps.messagesDb ?? openDb(':memory:', 'messages');
+  const ctx: Ctx = {
+    db: deps.db,
+    analyticsDb,
+    repo,
+    wallets,
+    nwc,
+    ledger,
+    lnurl: deps.lnurl,
+    payments: deps.payments(repo, wallets),
+  };
   const app = new Hono<AppEnv>();
 
   app.onError((err, c) => {
@@ -115,7 +136,7 @@ export function createApp(deps: AppDeps) {
     })
   );
   // Before auth, so a request turned away is a row too. Who asked is read once the answer is back.
-  if (deps.requestLog) app.use('*', requestLog(deps.db, repo));
+  if (deps.requestLog) app.use('*', requestLog(analyticsDb, repo));
   app.use('*', auth(repo, deps.demoUserId));
 
   // Public, so the app knows who it can offer to pay before anyone signs in.
@@ -133,6 +154,7 @@ export function createApp(deps: AppDeps) {
   app.route('/', upiRoutes(ctx));
   app.route('/', analyticsRoutes(ctx, { dailyBytes: deps.analyticsDailyBytes, addressDailyBytes: deps.analyticsAddressDailyBytes }));
   app.route('/', syncRoutes(ctx));
+  app.route('/', messageRoutes(messageStore(messagesDb), { adminToken: deps.adminToken }));
 
   return app;
 }

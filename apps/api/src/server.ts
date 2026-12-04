@@ -3,7 +3,7 @@ import { npubEncode } from 'nostr-tools/nip19';
 
 import { createApp } from './app';
 import { openDb, seedIfEmpty } from './db';
-import { productionProblems, productionWarnings } from './env';
+import { adminToken, productionProblems, productionWarnings } from './env';
 import { NostrLedger } from './nostrLedger';
 import { LnurlClient } from './lnurl';
 import { pruneAnalytics } from './middleware';
@@ -30,6 +30,9 @@ if (problems.length > 0) {
 for (const warning of productionWarnings(env)) console.warn(`WARNING: ${warning}`);
 const port = num(env.PORT, 3000);
 const db = openDb(env.DATABASE_PATH ?? 'data/sattle.db');
+// How the app is used, and what the admin site has to say to everyone: files of their own (db.ts).
+const analyticsDb = openDb(env.ANALYTICS_DATABASE_PATH ?? 'data/analytics.db', 'analytics');
+const messagesDb = openDb(env.MESSAGES_DATABASE_PATH ?? 'data/messages.db', 'messages');
 // Demo fixtures are opt-in, so a production database starts empty.
 if (env.SEED === 'true') seedIfEmpty(db);
 
@@ -50,7 +53,7 @@ db.prepare(
 // Old usage rows go (pruneAnalytics: requests and guests' after 30 days, the rest after a year), now
 // and daily, for a server that runs for weeks between deploys. A failure is logged and tried again tomorrow: it mustn't take the server down.
 const prune = () =>
-  pruneAnalytics(db)
+  pruneAnalytics(analyticsDb)
     .then((n) => {
       if (n > 0) console.log(`analytics: dropped ${n} old row(s)`);
     })
@@ -73,6 +76,9 @@ const ledger = new NostrLedger({ db, relays: ledgerRelays });
 
 const app = createApp({
   db,
+  analyticsDb,
+  messagesDb,
+  adminToken: adminToken(env),
   ledger,
   demoUserId: env.DEMO_USER_ID || undefined,
   lnurl,

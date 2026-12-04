@@ -32,3 +32,6 @@ export const SIM_STEP_MS = 1200;
 export const SIM_SETTLE_MS = 400;
 /** INR per BTC the simulator quotes at. ₹90,00,000, as in apps/api/.env.example. */
 export const SIM_RATE_FIAT_PER_BTC = 9_000_000;
+
+/** What the admin site sends to /admin/messages, for the server under test only. */
+export const ADMIN_TOKEN = 'e2e-admin-token-'.padEnd(48, '0');

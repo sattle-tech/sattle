@@ -15,7 +15,8 @@ import { newId, nowIso, type Repo } from './repo';
  * POST /join, and asking at POST /join-requests. Making or removing a group link isn't either:
  * /groups/:id/link.
  */
-const PUBLIC_PREFIXES = ['/health', '/s/', '/g/', '/join/', '/accounts', '/auth/', '/analytics/'];
+// /admin/ isn't open to anyone: it checks the admin token itself (routes/messages.ts), not an account's.
+const PUBLIC_PREFIXES = ['/health', '/s/', '/g/', '/join/', '/accounts', '/auth/', '/analytics/', '/messages', '/admin/'];
 
 /** Where a sign-in key is replaced. The one route an old key can reach, and only for a replay. */
 export const REPLACE_KEY_PATH = '/me/token';
@@ -147,6 +148,29 @@ export async function pruneAnalytics(db: Db, now = Date.now()): Promise<number> 
   } finally {
     db.exec('DROP TABLE IF EXISTS temp.signed_in_devices');
   }
+}
+
+/**
+ * Forgets a deleted account's usage record, in analytics.db: its rows, and
+ * what its installs did before signing in, unless another account has
+ * signed in on the same install since, since that history is theirs too.
+ * Run once the account is gone from the core, which is another file and so
+ * outside its transaction: an account deleted with this undone is still
+ * deleted. Nothing retries it. The prune can't tell a deleted account's rows
+ * from a live one's, since the accounts are in the other file, so rows left
+ * behind stay until they're as old as any account's, ACCOUNT_EVENT_DAYS,
+ * unless they're removed by hand: DELETE /me logs whose they are.
+ */
+export function forgetUser(db: Db, userId: string) {
+  db.prepare(
+    `DELETE FROM analytics_events
+     WHERE user_id = ?1
+        OR (user_id IS NULL
+            AND device_id IN (SELECT device_id FROM analytics_events WHERE user_id = ?1 AND device_id IS NOT NULL)
+            AND device_id NOT IN (
+              SELECT device_id FROM analytics_events WHERE user_id IS NOT NULL AND user_id != ?1 AND device_id IS NOT NULL
+            ))`
+  ).run(userId);
 }
 
 /** Rows pruneAnalytics deletes in one go. */
