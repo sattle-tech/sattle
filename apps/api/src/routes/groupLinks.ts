@@ -20,6 +20,8 @@
  * needs no UPI ID or Lightning address, and in any currency. It is a claim
  * too (`anotherWay`), confirmed or turned down by the person owed the same
  * way. A ghost has nobody to confirm it, so a debt to one isn't markable.
+ * In a group kept in dollars that is the only way: none of its debts can be
+ * paid from here (payableIn).
  *
  * /g/ responses carry names and amounts only, never member or group ids. A
  * UPI ID is given only for one debt at a time, when someone asks to pay it.
@@ -42,7 +44,7 @@ import {
 import type { AppEnv, Ctx } from '../context';
 import { transaction } from '../db';
 import { idempotency } from '../middleware';
-import { receivable } from '../payments';
+import { payableIn } from '../payments';
 import { newId, nowIso } from '../repo';
 import { debtsOf, inProgressFor, liveClaims } from '../settlementRules';
 import { newPayLinkToken } from './payLinks';
@@ -114,7 +116,7 @@ export function groupLinkRoutes({ db, repo, payments, wallets }: Ctx) {
           from: name(d.fromMemberId),
           to: name(d.toMemberId),
           amount: d.amount,
-          payable: receivable(payments, members.get(d.toMemberId)!),
+          payable: payableIn(payments, g, members.get(d.toMemberId)!),
           ...(upiHere(g, d.toMemberId) ? { upi: true } : {}),
           ...(claim ? { upiClaim: claim.status } : {}),
           ...(claim?.anotherWay ? { claimAnotherWay: true as const } : {}),
@@ -181,7 +183,7 @@ export function groupLinkRoutes({ db, repo, payments, wallets }: Ctx) {
     const token = transaction(db, () => {
       const { g, debt } = findDebt(link, c.req.param('ref'));
       const payee = repo.member(debt.toMemberId)!;
-      if (!receivable(payments, payee)) {
+      if (!payableIn(payments, g, payee)) {
         throw new SattleError('member_cannot_receive', `${payee.displayName} has nowhere to receive this yet.`);
       }
       // A link settled some other way (cash, another link) stays "Settled" for good, so it isn't handed out again.

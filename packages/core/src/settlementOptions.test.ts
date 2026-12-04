@@ -95,9 +95,9 @@ describe('resolveSettlementOptions and UPI', () => {
   });
 
   it('leaves it out for another currency, for no currency, and for someone with no UPI ID', () => {
-    expect(options(takesUpi, 'real', 'USD').rails.map((r) => r.rail)).not.toContain('upi');
+    expect(options(takesUpi, 'real', 'EUR').rails.map((r) => r.rail)).not.toContain('upi');
     expect(options(takesUpi, 'real').rails.map((r) => r.rail)).not.toContain('upi');
-    expect(options(takesUpi, 'real', 'USD').blocked?.remedies).toEqual(['remind', 'mark_settled']);
+    expect(options(takesUpi, 'real', 'EUR').blocked?.remedies).toEqual(['remind', 'mark_settled']);
     expect(options(joined, 'simulated', 'INR').rails.map((r) => r.rail)).not.toContain('upi');
   });
 
@@ -124,6 +124,34 @@ describe('payWays', () => {
   it('goes by what they use alone where there is no group', () => {
     expect(payWays(['INR'])).toEqual({ lightning: false, upi: true });
     expect(payWays(['BTC'])).toEqual({ lightning: true, upi: false });
+    expect(payWays(['USD'])).toEqual({ lightning: false, upi: false });
+    expect(payWays(['USD', 'BTC'])).toEqual({ lightning: true, upi: false });
+  });
+
+  it('shows nothing in a group kept in dollars, whatever they use: it is only marked settled', () => {
+    expect(payWays(['INR', 'USD', 'BTC'], 'USD')).toEqual({ lightning: false, upi: false });
+    expect(payWays(['BTC'], 'USD')).toEqual({ lightning: false, upi: false });
+  });
+});
+
+describe('resolveSettlementOptions in a group kept in dollars', () => {
+  const everything = member({ status: 'nwc_linked', claimedByUserId: 'u-aman', upi: true, receivable: true });
+  const ways = payWays(['INR', 'USD', 'BTC'], 'USD');
+
+  it('offers Mark as settled alone, first, to anyone owed, joined or not', () => {
+    for (const recipient of [ghost, ghostWithAddress, joined, linked, everything]) {
+      for (const mode of ['real', 'simulated'] as const) {
+        const o = resolveSettlementOptions({ recipient, walletAvailable: true, mode, currency: 'USD', ways });
+        expect(o.rails).toEqual([{ rail: 'manual', label: 'Mark as settled', rank: 1, availability: { available: true } }]);
+        // Nothing to ask the person owed to set up: marking it is the way, not a fallback.
+        expect(o.blocked).toBeUndefined();
+      }
+    }
+  });
+
+  it('offers no Lightning even when the caller passes every way: a dollar debt is never turned into sats', () => {
+    const o = resolveSettlementOptions({ recipient: everything, walletAvailable: true, mode: 'simulated', currency: 'USD' });
+    expect(o.rails.map((r) => r.rail)).toEqual(['manual']);
   });
 });
 

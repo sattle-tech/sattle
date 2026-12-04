@@ -2,14 +2,15 @@
  * Which currencies someone uses. The first screen asks, with rupees ticked
  * (RUPEES_ONLY), and Account changes it later. Someone new who joins from a
  * group's link isn't asked: they start on that group's currency (onlyIn). A
- * device that has never said uses both: one signed in before the question
+ * device that has never said uses them all: one signed in before the question
  * existed, or signed in to an account from the first screen without the
  * chips touched.
  *
  * It decides three things. A new group starts in `newGroups`. The app only
  * shows the ways to pay that go with what they use: UPI with rupees,
- * Lightning with bitcoin (payWays in @sattle/core). And Nostr goes with
- * bitcoin (showsNostr): without it, nothing of Nostr is shown either.
+ * Lightning with bitcoin (payWays in @sattle/core). Dollars bring no way to
+ * pay at all: a dollar debt is marked settled. And Nostr goes with bitcoin
+ * (showsNostr): without it, nothing of Nostr is shown either.
  *
  * It is kept on this device and the server never sees it. It changes what
  * the app shows, not what anyone is allowed to do.
@@ -29,7 +30,7 @@ export interface CurrencyPrefs {
 /** A device that has never said: nothing is hidden, and a new group opens in rupees. */
 export const EVERY_CURRENCY: CurrencyPrefs = { uses: [...SUPPORTED_CURRENCIES], newGroups: SUPPORTED_CURRENCIES[0] };
 
-/** What the first screen starts with ticked. Bitcoin is a tap away. */
+/** What the first screen starts with ticked. Dollars and bitcoin are a tap away. */
 export const RUPEES_ONLY: CurrencyPrefs = { uses: ['INR'], newGroups: 'INR' };
 
 /**
@@ -73,7 +74,7 @@ export const serializeCurrencyPrefs = (prefs: CurrencyPrefs) => JSON.stringify(p
 /**
  * What was saved, or null for nothing usable: never saved, garbled, or none
  * of the currencies it names is one the app still offers. Null leaves the
- * person where everyone starts, with both.
+ * person where a device that never said is, with them all.
  */
 export function parseCurrencyPrefs(raw: string | null): CurrencyPrefs | null {
   if (!raw) return null;

@@ -2,7 +2,10 @@
  * Asked once, at launch, of someone with nowhere yet to be paid: no Lightning
  * address, no UPI ID, and no wallet connected under Account either. Until they
  * add one, nobody who owes them can pay them in Sattle, and the group screen
- * only says so (GetPaidCard) once somebody does owe them.
+ * only says so (GetPaidCard) once somebody does owe them. Someone who only
+ * uses dollars isn't asked: there is nothing to add, since a dollar debt is
+ * paid outside Sattle and marked settled. Turning rupees or bitcoin on later
+ * asks them at the next launch.
  *
  * It offers the two ways most people have, typed in right here: a Lightning
  * address to be paid in bitcoin and a UPI ID to be paid in rupees, only those
@@ -48,6 +51,9 @@ export function useAskToGetPaid(home: boolean): { asking: boolean; upiOnLinks: b
   const client = useClient();
   const appData = useAppData();
   const wallet = useWallet();
+  const ways = usePayWays();
+  // A way to be paid that they use: without one there's nothing to ask for.
+  const someWay = ways.lightning || ways.upi;
   // Their UPI profile, once it's known there's nowhere yet: what the sheet says about shared links.
   const [due, setDue] = useState<UpiProfile | null>(null);
   const [launching, setLaunching] = useState(home);
@@ -55,20 +61,20 @@ export function useAskToGetPaid(home: boolean): { asking: boolean; upiOnLinks: b
     if (!home) setLaunching(false);
   }, [home]);
   useEffect(() => {
-    if (!launching) return;
+    if (!launching || !someWay) return;
     let live = true;
     // Offline, or the server can't say: it looks again at the next launch.
     nowhereYet(appData, client, wallet).then((upi) => live && upi && setDue(upi), () => {});
     return () => {
       live = false;
     };
-  }, [appData, client, wallet, launching]);
+  }, [appData, client, wallet, launching, someWay]);
   const done = useCallback(() => {
     setDue(null);
     // If that can't be kept, it's asked once more.
     void writeGetPaidDone().catch(() => {});
   }, []);
-  return { asking: due !== null && launching && home, upiOnLinks: due?.onGroupLinks ?? true, done };
+  return { asking: due !== null && launching && home && someWay, upiOnLinks: due?.onGroupLinks ?? true, done };
 }
 
 /**

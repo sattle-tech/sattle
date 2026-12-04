@@ -5,7 +5,8 @@
  *
  *   Get paid      UPI ID, Lightning wallet, Lightning address (and the demo's
  *                 in-app wallet), only the ones that go with what they use,
- *                 or that they've set up already (useGetPaid)
+ *                 or that they’ve set up already (useGetPaid). None for
+ *                 someone who only uses dollars: they are paid outside Sattle
  *   Preferences   currencies, and appearance, chosen right here
  *   Sign-in       the sign-in key, and Nostr for someone who uses bitcoin or
  *                 has a key linked already
@@ -28,6 +29,7 @@ import { useCurrencyPrefs } from '../prefs/useCurrencyPrefs';
 import { isMock, useWallet } from '../react/SattleProvider';
 import { APP_URL } from '../react/useSettleFlow';
 import { AppearancePicker, PAGE_TITLES, useGetPaid, type AccountPage } from './AccountPages';
+import { currencyName } from './CurrencyPicker';
 import { Avatar, Card, Divider, ErrorState, Glyph, Loading, Screen, SectionLabel } from './primitives';
 import { makeStyles, space, type, useColors } from './theme';
 
@@ -110,8 +112,7 @@ export function AccountScreen({ onOpen, onOpenFaq }: AccountScreenProps) {
   );
 }
 
-const currencyNames = (uses: readonly string[]) =>
-  uses.map((c) => (c === 'BTC' ? 'Bitcoin' : 'Rupees')).join(' · ');
+const currencyNames = (uses: readonly string[]) => uses.map(currencyName).join(' · ');
 
 /** A labelled card of rows, with a line between each. */
 function Group({ label, children }: { label: string; children: React.ReactNode }) {

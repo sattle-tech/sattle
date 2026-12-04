@@ -28,6 +28,7 @@ import {
   parseUpiReference,
   resolveParts,
   sameExpense,
+  settledByMarking,
   settledOutsideLink,
   toGuestSettlement,
   toGuestSettlementFromElsewhere,
@@ -480,6 +481,10 @@ export class MockClient implements SattleClient {
         throw new SattleError('invalid_input', 'Use createUpiClaim for a UPI payment.');
       }
       const g = this.findGroup(input.groupId);
+      // As the server: nothing settles a dollar debt by itself.
+      if (settledByMarking(g.currency)) {
+        throw new SattleError('invalid_input', 'A group kept in dollars is settled by marking it settled.');
+      }
       this.checkCaller(input, 'payer');
       const to = this.members.find((m) => m.id === input.toMemberId);
       if (!to) throw new SattleError('not_found', 'That member doesn’t exist.');
@@ -578,7 +583,7 @@ export class MockClient implements SattleClient {
       reason: g.name,
       amount: link.amount,
       currency: g.currency,
-      payable: canReceive(payee),
+      payable: this.payableIn(g, payee),
       ...(this.upiOnLink(g.id, payee) ? { upi: true } : {}),
       ...(claim ? { upiClaim: claim.status } : {}),
       ...(claim?.anotherWay ? { claimAnotherWay: true as const } : {}),
@@ -640,7 +645,7 @@ export class MockClient implements SattleClient {
       if (this.settledElsewhere(link)) return this.guestView(link);
       if (!this.linkOwed(link)) throw new SattleError('link_expired', 'This has already been settled.');
       const payee = this.members.find((m) => m.id === link.toMemberId)!;
-      const lightning = canReceive(payee);
+      const lightning = this.payableIn(g, payee);
       const upi = this.upiOnLink(g.id, payee);
       if (!lightning && !upi) {
         throw new SattleError('member_cannot_receive', `${payee.displayName} has nowhere to receive this yet.`);
@@ -1028,7 +1033,7 @@ export class MockClient implements SattleClient {
             from: member(d.fromMemberId).displayName,
             to: member(d.toMemberId).displayName,
             amount: d.amount,
-            payable: canReceive(member(d.toMemberId)),
+            payable: this.payableIn(g, member(d.toMemberId)),
             ...(this.upiOnLink(g.id, member(d.toMemberId)) ? { upi: true } : {}),
             ...(claim ? { upiClaim: claim.status } : {}),
             ...(claim?.anotherWay ? { claimAnotherWay: true as const } : {}),
@@ -1045,7 +1050,7 @@ export class MockClient implements SattleClient {
       const debt = this.debtsOf(link.groupId).find((d) => this.debtRef(token, d) === ref);
       if (!debt) throw new SattleError('link_expired', 'This has already been settled.');
       const payee = this.members.find((m) => m.id === debt.toMemberId)!;
-      if (!canReceive(payee)) {
+      if (!this.payableIn(this.findGroup(link.groupId), payee)) {
         throw new SattleError('member_cannot_receive', `${payee.displayName} has nowhere to receive this yet.`);
       }
       // A link that has been paid, or settled some other way, is spent: the same two people can owe the same amount again.
@@ -1071,6 +1076,11 @@ export class MockClient implements SattleClient {
   /** Same rule as the server: a rupee group, and a payee who has an ID and hasn't turned it off for links. */
   private upiOnLink(groupId: string, payee: Member) {
     return this.findGroup(groupId).currency === 'INR' && this.takesUpi(payee) && this.upiOnLinkOf(payee).on;
+  }
+
+  /** As the server's payableIn: can be paid over Lightning now, which nobody in a group kept in dollars can. */
+  private payableIn(g: Group, payee: Member) {
+    return !settledByMarking(g.currency) && canReceive(payee);
   }
 
   /** What applies to this member's group: what they chose for it, or else what they chose for all their groups. */

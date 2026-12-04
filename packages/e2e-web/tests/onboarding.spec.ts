@@ -36,8 +36,10 @@ test.describe('the first screen', () => {
     await expect(page.getByText(WELCOME)).toBeVisible();
     await expect(page.getByText('And the currencies you use')).toBeVisible();
     await expect(page.getByText('₹ · INR', { exact: true })).toBeVisible();
+    await expect(page.getByText('$ · USD', { exact: true })).toBeVisible();
     await expect(page.getByText('₿ · BTC', { exact: true })).toBeVisible();
     await expect(currencyBox(page, 'INR')).toBeChecked();
+    await expect(currencyBox(page, 'USD')).not.toBeChecked();
     await expect(currencyBox(page, 'BTC')).not.toBeChecked();
     await expect(button(page, 'Skip')).toHaveCount(0);
     await expect(page.getByText('Split bills without the maths')).toHaveCount(0);
@@ -180,6 +182,7 @@ test.describe('the first screen', () => {
     expect(await untouched.page.evaluate(() => localStorage.getItem('sattle.currencies'))).toBeNull();
     await accountPage(untouched.page, 'Currencies');
     await expect(currencyBox(untouched.page, 'INR')).toBeChecked();
+    await expect(currencyBox(untouched.page, 'USD')).toBeChecked();
     await expect(currencyBox(untouched.page, 'BTC')).toBeChecked();
 
     // Bitcoin alone, ticked first: that's kept.

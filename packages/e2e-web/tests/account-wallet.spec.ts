@@ -63,8 +63,14 @@ test.describe('Account', () => {
     await expect(page.getByText('What are you splitting?')).toBeVisible();
   });
 
-  test('turning a currency off hides what goes with it, and the last one stays on', async ({ person }) => {
+  test('lists every currency for a device that never chose', async ({ person }) => {
     const { page } = await person('Yash');
+    await tab(page, 'Account');
+    await expect(page.getByText('Rupees · Dollars · Bitcoin', { exact: true })).toBeVisible();
+  });
+
+  test('turning a currency off hides what goes with it, and the last one stays on', async ({ person }) => {
+    const { page } = await person('Yash', { currencies: ['INR', 'BTC'] });
     await tab(page, 'Account');
     await expect(page.getByText('Rupees · Bitcoin', { exact: true })).toBeVisible();
     await expect(page.getByText('Nostr', { exact: true })).toBeVisible();

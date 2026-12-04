@@ -26,9 +26,14 @@
  * don't use bitcoin is never shown Lightning, and someone who doesn't use
  * rupees is never shown UPI, so what's left may be nothing: then they're
  * blocked, in words about the way they do use.
+ *
+ * A group kept in dollars has no way to pay in it at all (settledByMarking):
+ * no Lightning, no UPI, nothing that confirms a payment by itself. Mark as
+ * settled is the whole of it, so it is what's offered, and nobody is blocked:
+ * there is nothing for the person owed to set up.
  */
 
-import { BITCOIN } from './currency';
+import { BITCOIN, settledByMarking } from './currency';
 import type { Member, Rail } from './types';
 
 export interface RailOption {
@@ -72,15 +77,17 @@ const EVERY_WAY: PayWays = { lightning: true, upi: true };
 /**
  * What to show someone, from the currencies they said they use. Bitcoin
  * brings Lightning and rupees bring UPI, so choosing one alone hides the
- * other everywhere in the app.
+ * other everywhere in the app. Dollars bring neither.
  *
  * A group's own currency is the exception. One kept in bitcoin can only be
  * settled over Lightning, so there it shows whatever they chose: hiding it
  * would leave them a debt with no way to pay it. UPI moves only rupees, so in
- * any other group it is hidden from everyone. `groupCurrency` is left out for
- * a screen that isn't about one group.
+ * any other group it is hidden from everyone. A group kept in dollars is only
+ * ever marked settled, so it shows neither. `groupCurrency` is left out for a
+ * screen that isn't about one group.
  */
 export function payWays(uses: readonly string[], groupCurrency?: string): PayWays {
+  if (groupCurrency !== undefined && settledByMarking(groupCurrency)) return { lightning: false, upi: false };
   return {
     lightning: uses.includes(BITCOIN) || groupCurrency === BITCOIN,
     upi: uses.includes(UPI_CURRENCY) && (groupCurrency === undefined || groupCurrency === UPI_CURRENCY),
@@ -103,7 +110,9 @@ export function resolveSettlementOptions({
   ways?: PayWays;
 }): SettlementOptions {
   const real = mode === 'real';
-  const { lightning } = ways;
+  /** Only marked settled, whatever the payer uses. */
+  const byMarking = currency !== undefined && settledByMarking(currency);
+  const lightning = ways.lightning && !byMarking;
   /** Whether UPI could pay a debt in this group at all, as far as this payer is concerned. */
   const upiHere = ways.upi && currency === UPI_CURRENCY;
   const upi = upiHere && Boolean(recipient.upi && recipient.claimedByUserId);
@@ -161,6 +170,9 @@ export function resolveSettlementOptions({
     ...candidates.filter((c) => !c.availability.available),
   ];
   const rails = ordered.map((c, i) => ({ ...c, rank: i + 1 }));
+
+  // Marking it settled is the way, not a fallback: there is nothing to ask the person owed for.
+  if (byMarking) return { rails };
 
   if (!(lightning && canReceive(recipient, mode)) && !upi) {
     return { rails, blocked: blockedFor(recipient, mode, { lightning, upi: upiHere }) };

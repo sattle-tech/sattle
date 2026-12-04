@@ -64,3 +64,51 @@ describe('MockClient and a group kept in bitcoin', () => {
     expect(quoted.quote?.rateSource).toEqual({ kind: 'demo' });
   });
 });
+
+/** A group kept in dollars: Yash, and Dev, who has a Lightning address and paid $42 for both. Yash owes Dev $21. */
+async function nyc() {
+  const c = new MockClient({ latencyMs: 0, settleDelayMs: 0 });
+  const group = await c.createGroup({ name: 'NYC', currency: 'usd', memberNames: ['Dev'] });
+  const [yash, dev] = group.memberIds;
+  await c.addExpense({
+    groupId: group.id,
+    description: 'Pizza',
+    amount: 4_200,
+    paidByMemberId: dev,
+    splitMode: 'equal',
+    parts: [{ memberId: yash }, { memberId: dev }],
+  });
+  await c.setMemberPayoutAddress(dev, 'dev@walletofsatoshi.com');
+  const owed = { groupId: group.id, fromMemberId: yash, toMemberId: dev, amount: 2_100 };
+  return { c, group, yash, dev, owed };
+}
+
+describe('MockClient and a group kept in dollars', () => {
+  it('counts the group in cents', async () => {
+    const { c, group, owed } = await nyc();
+    expect(group.currency).toBe('USD');
+    expect(await c.getDebts(group.id)).toEqual([expect.objectContaining(owed)]);
+  });
+
+  it('refuses to pay it over Lightning, as the server does, even to someone with an address', async () => {
+    const { c, owed } = await nyc();
+    await expect(c.createSettlement({ ...owed, rail: 'lightning_address' })).rejects.toThrow('marking it settled');
+    await expect(c.createSettlement({ ...owed, rail: 'invoice' })).rejects.toThrow('marking it settled');
+  });
+
+  it('is settled by marking it, at once', async () => {
+    const { c, group, owed } = await nyc();
+    const s = await c.markSettledManually({ ...owed, note: 'Settled outside the app' });
+    expect(s).toMatchObject({ rail: 'manual', status: 'manually_confirmed', currency: 'USD' });
+    expect(await c.getDebts(group.id)).toEqual([]);
+  });
+
+  it('offers nothing to pay on the group’s link', async () => {
+    const { c, group } = await nyc();
+    const { token } = await c.createGroupLink(group.id);
+    const [debt] = (await c.getGroupGuestView(token)).debts;
+    expect(debt.payable).toBe(false);
+    expect(debt.upi).toBeUndefined();
+    await expect(c.payFromGroupLink(token, debt.ref)).rejects.toThrow('nowhere to receive');
+  });
+});

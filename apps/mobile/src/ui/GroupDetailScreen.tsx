@@ -31,6 +31,11 @@
  * chose bitcoin alone sees no UPI, except in a group kept in bitcoin, where
  * Lightning is the only way there is.
  *
+ * A group kept in dollars has no way to pay in it (settledByMarking). What
+ * the user owes has Settle, which opens the sheet with Mark as settled alone;
+ * what they're owed has Remind and Mark as settled; and there is nothing to
+ * set up to be paid, so the card asking for it never shows.
+ *
  * Add expense stays at the bottom however far the list has scrolled: it is
  * what the screen is opened for most.
  */
@@ -55,6 +60,7 @@ import {
   dateFormat,
   formatAmount,
   isBitcoin,
+  settledByMarking,
   UPI_CURRENCY,
   type Debt,
   type Expense,
@@ -308,8 +314,9 @@ export function GroupDetailScreen({
   const owingMe = data.debts.filter((d) => d.toMemberId === data.myMemberId).map((d) => nameOf(d.fromMemberId));
   const rupees = data.currency === UPI_CURRENCY;
   // Somewhere for what's owed to the user to land. Without it, paying from a link fails, so
-  // there's nothing to remind anyone about until it's set up.
-  const canBePaid = iCanReceive || Boolean(rupees && data.upi.upiId);
+  // there's nothing to remind anyone about until it's set up. A dollar debt is paid outside
+  // Sattle, so there is nothing to set up.
+  const canBePaid = settledByMarking(data.currency) || iCanReceive || Boolean(rupees && data.upi.upiId);
   // A group kept in bitcoin, joined by someone who said they don't use it. Getting paid here takes
   // Lightning, and Account only shows that to someone who uses bitcoin, so setting it up turns it on.
   const turnsOnBitcoin = isBitcoin(data.currency) && !prefs.uses.includes('BTC');
@@ -497,6 +504,7 @@ export function GroupDetailScreen({
             groupName={data.name}
             name={nameOf(over.debt.fromMemberId)}
             amount={fmt(over.debt.amount)}
+            byMarking={settledByMarking(data.currency)}
             onSent={(note) => {
               reminded.set(remindKey(data.userId, groupId, over.debt.fromMemberId), Date.now());
               setOver(null);
@@ -621,7 +629,8 @@ function Cover({
 
 /**
  * One debt in Who pays whom. The user's own act: what they owe has Pay, or
- * Options when the person can't be paid here yet; what they're owed has
+ * Options when the person can't be paid here yet, or Settle in a group kept
+ * in dollars, where marking it settled is all there is; what they're owed has
  * Remind, and a payment someone says they made to answer when there is one.
  * Every debt but the user's own has Mark as settled, unless a payment someone
  * says they made is waiting on it. The user's own has it behind Pay.
@@ -665,7 +674,9 @@ function DebtRow({
   // Either way counts only if it is one the user is shown.
   const takesUpi = ways.upi && Boolean(payee?.upi);
   const takesLightning = ways.lightning && Boolean(payee && canReceive(payee, mode));
-  const cannotReceive = mineOut && payee && !takesLightning && !takesUpi;
+  // Paid outside Sattle, whoever it's to: nothing for them to set up.
+  const byMarking = settledByMarking(data.currency);
+  const cannotReceive = mineOut && payee && !byMarking && !takesLightning && !takesUpi;
   const sentAt = reminded.get(remindKey(data.userId, debt.groupId, debt.fromMemberId));
 
   return (
@@ -681,9 +692,11 @@ function DebtRow({
         </Text>
         {mineOut && !claimWaiting && (
           <Pill
-            label={cannotReceive ? 'Options' : 'Pay'}
+            label={cannotReceive ? 'Options' : byMarking ? 'Settle' : 'Pay'}
             variant={cannotReceive ? 'outline' : 'primary'}
-            accessibilityLabel={cannotReceive ? `Options for paying ${toName}` : `Pay ${toName}`}
+            accessibilityLabel={
+              cannotReceive ? `Options for paying ${toName}` : byMarking ? `Settle with ${toName}` : `Pay ${toName}`
+            }
             onPress={onPay}
           />
         )}
@@ -708,7 +721,9 @@ function DebtRow({
         />
       )}
       {cannotReceive && payee && <Text style={s.rowNote}>{cannotReceiveNote(payee, mode, ways)}</Text>}
-      {!mineOut && !claimWaiting && <MarkSettled debt={debt} owedToMe={mineIn} onSettled={onChanged} held={held} />}
+      {!mineOut && !claimWaiting && (
+        <MarkSettled debt={debt} owedToMe={mineIn} byMarking={byMarking} onSettled={onChanged} held={held} />
+      )}
     </View>
   );
 }
@@ -1060,6 +1075,7 @@ function RemindSheet({
   groupName,
   name,
   amount,
+  byMarking,
   onSent,
   onClose,
 }: {
@@ -1067,6 +1083,8 @@ function RemindSheet({
   groupName: string;
   name: string;
   amount: string;
+  /** The group is kept in dollars: they pay however they like, and the link only marks it paid. */
+  byMarking: boolean;
   onSent: (note: string) => void;
   onClose: () => void;
 }) {
@@ -1089,7 +1107,9 @@ function RemindSheet({
     };
   }, [client, groupId]);
 
-  const message = `Hey ${name}, your share for ${groupName} comes to ${amount}. Pay whenever you get a sec, no app needed: ${url ?? ''}`;
+  const message = byMarking
+    ? `Hey ${name}, your share for ${groupName} comes to ${amount}. Pay me back whenever you get a sec, however suits you. It’s all here, no app needed: ${url ?? ''}`
+    : `Hey ${name}, your share for ${groupName} comes to ${amount}. Pay whenever you get a sec, no app needed: ${url ?? ''}`;
 
   return (
     <SheetBody title={`Remind ${name}`} subtitle="Sent by you, from any app you use. You can change it before it goes.">
@@ -1484,7 +1504,9 @@ function MemberRow({
   const upiOnly = ways.upi && Boolean(member.upi) && !lightning;
   const state =
     member.status === 'ghost'
-      ? (ways.lightning && member.lightningAddress) || 'Hasn’t joined · pays from links'
+      ? (ways.lightning && member.lightningAddress) ||
+        // Nothing is paid from a dollar group's link, only marked paid.
+        (settledByMarking(currency) ? 'Hasn’t joined' : 'Hasn’t joined · pays from links')
       : member.status === 'nwc_linked' && ways.lightning
         ? 'Joined'
         : upiOnly
@@ -1616,11 +1638,14 @@ function AddMember({
 function MarkSettled({
   debt,
   owedToMe,
+  byMarking,
   onSettled,
   held,
 }: {
   debt: Debt;
   owedToMe: boolean;
+  /** The group is kept in dollars, so every payment is another way: the question says paid, not paid another way. */
+  byMarking: boolean;
   onSettled: () => void;
   held: () => boolean;
 }) {
@@ -1664,7 +1689,9 @@ function MarkSettled({
         </View>
       ) : (
         <View style={s.settledRow}>
-          <Text style={s.note}>{owedToMe ? 'Paid you another way?' : 'Paid another way?'}</Text>
+          <Text style={s.note}>
+            {owedToMe ? (byMarking ? 'Paid you back?' : 'Paid you another way?') : byMarking ? 'Already paid?' : 'Paid another way?'}
+          </Text>
           <Pressable
             onPress={owedToMe ? settle : () => !held() && setState('asking')}
             disabled={state === 'busy'}
@@ -1754,7 +1781,7 @@ function UpiClaimPanel({
           {declined
             ? `${otherName} says the ${payment} of ${amount} didn’t arrive.`
             : another
-              ? `Marked as paid another way from the group’s link. Waiting for ${otherName} to confirm they got ${amount}.`
+              ? `Marked as paid${settledByMarking(currency) ? '' : ' another way'} from the group’s link. Waiting for ${otherName} to confirm they got ${amount}.`
               : claim.viaLink
                 ? `Waiting for ${otherName} to confirm this UPI payment of ${amount}.`
                 : `Waiting for ${otherName} to confirm your UPI payment of ${amount}.`}
@@ -1792,12 +1819,17 @@ function UpiClaimPanel({
       <View style={{ gap: 2 }}>
         <Text style={s.claimTitle}>
           {another
-            ? `Someone on the group’s link says ${otherName} paid you ${amount} another way`
+            ? `Someone on the group’s link says ${otherName} paid you ${amount}${settledByMarking(currency) ? '' : ' another way'}`
             : `${claim.viaLink ? `Someone on a shared link says ${otherName} paid` : `${otherName} says they paid`} you ${amount} by UPI`}
         </Text>
         <Text style={s.claimMeta}>
           {claim.reference ? `UPI ref ${claim.reference} · ` : ''}
-          {ago(claim.createdAt)} · {another ? 'Like cash or UPI to your number' : 'Check your UPI app'}
+          {ago(claim.createdAt)} ·{' '}
+          {another
+            ? settledByMarking(currency)
+              ? 'Like cash or a bank transfer'
+              : 'Like cash or UPI to your number'
+            : 'Check your UPI app'}
         </Text>
       </View>
       <View style={s.pair}>

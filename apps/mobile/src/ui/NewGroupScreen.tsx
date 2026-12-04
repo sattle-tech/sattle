@@ -12,8 +12,8 @@
  * Add people.
  *
  * The group is kept in the currency its maker uses. Only someone who uses
- * both rupees and bitcoin is asked, from the chip on the cover, which opens
- * on the one they said new groups start in. A group's currency can't be
+ * more than one is asked, from the chip on the cover, which steps through
+ * them and opens on the one they said new groups start in. A group's currency can't be
  * changed afterwards, since every amount in it is counted in that currency's
  * units.
  *
@@ -35,7 +35,7 @@ import React, { useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { isBitcoin } from '@sattle/core';
+import { currencySign, isBitcoin, settledByMarking } from '@sattle/core';
 import { analytics } from '../analytics/analytics';
 import { useScreenView } from '../analytics/useScreenView';
 import { useCurrencyPrefs } from '../prefs/useCurrencyPrefs';
@@ -196,12 +196,12 @@ export function NewGroupScreen({ example, onBack, onCreated }: NewGroupScreenPro
                 accessibilityLabel={`Kept in ${currencyLabel}. Change`}
                 style={({ pressed }) => [s.chip, pressed && { backgroundColor: '#00000040' }]}
               >
-                <Text style={s.chipText}>{isBitcoin(currency) ? 'Bitcoin, in sats' : 'Rupees ₹'}</Text>
+                <Text style={s.chipText}>{keptIn(currency, currencyLabel)}</Text>
                 <Glyph name="chevronDown" ink="#FFFFFF" size={14} weight={2.2} />
               </Pressable>
             ) : (
               <View style={s.chip}>
-                <Text style={s.chipText}>{isBitcoin(currency) ? 'Bitcoin, in sats' : 'Rupees ₹'}</Text>
+                <Text style={s.chipText}>{keptIn(currency, currencyLabel)}</Text>
               </View>
             )}
           </View>
@@ -270,7 +270,9 @@ export function NewGroupScreen({ example, onBack, onCreated }: NewGroupScreenPro
             <Text style={s.note}>
               {isBitcoin(currency)
                 ? 'Amounts are in sats, and people settle up over Lightning. This can’t be changed later.'
-                : 'Amounts are in rupees, and people settle up by UPI or over Lightning. This can’t be changed later.'}
+                : settledByMarking(currency)
+                  ? 'Amounts are in dollars. People pay each other however they like and mark it settled. This can’t be changed later.'
+                  : 'Amounts are in rupees, and people settle up by UPI or over Lightning. This can’t be changed later.'}
             </Text>
           )}
 
@@ -406,3 +408,6 @@ const useStyles = makeStyles((color) => ({
     backgroundColor: color.paper,
   },
 }));
+
+/** What the chip on the cover says the group is kept in: "Rupees ₹", "Dollars $", "Bitcoin, in sats". */
+const keptIn = (currency: string, name: string) => (isBitcoin(currency) ? `${name}, in sats` : `${name} ${currencySign(currency)}`);
