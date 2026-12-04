@@ -241,13 +241,13 @@ export interface SattleClient {
   // -- changing and removing ------------------------------------------------
   //
   // Nobody can undo what someone else is owed: an expense is its payer's to
-  // change, a group goes only once it's settled, and a member who is part of
+  // change (and whoever added it), a group goes only once it's settled, and a member who is part of
   // the ledger stays in it. What you can always do is take yourself out.
 
   /**
    * Replaces what an expense says. Only the person who paid may, once they've
-   * joined (`invalid_input` for anyone else); what a ghost paid, anyone in the
-   * group may change. See canChangeExpense.
+   * joined, and whoever added it (`invalid_input` for anyone else); what a
+   * ghost paid, anyone in the group may change. See canChangeExpense.
    */
   updateExpense(expenseId: string, input: ExpenseInput, idempotencyKey?: string): Promise<Expense>;
   /** Same rule as updateExpense. */

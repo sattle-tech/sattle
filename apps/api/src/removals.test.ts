@@ -140,12 +140,32 @@ describe('PUT /groups/:id/expenses/:expenseId', () => {
     expect(res.body.amount).toBe(600);
   });
 
-  it('lets the payer hand the expense to someone else, after which it is theirs', async () => {
+  it('lets whoever added it change or remove it, whoever paid, and says who can to anyone else', async () => {
+    const { call, base, kabir, mRiya, mKabir, addExpense, signUp, joinAs, link } = await setup();
+    // Kabir puts in a cab Riya paid for.
+    const cab = await addExpense(mRiya, 3000, kabir.token);
+    expect(cab.addedByMemberId).toBe(mKabir);
+    const body = { description: 'Cab', amount: 2400, paidByMemberId: mRiya, ...equally([mRiya, mKabir]) };
+    const changed = await call<Expense>('PUT', `${base}/expenses/${cab.id}`, body, kabir.token);
+    expect(changed).toMatchObject({ status: 200, body: { amount: 2400, addedByMemberId: mKabir } });
+
+    // Someone else in the group is told both who paid and who added it.
+    const aman = await signUp('Aman');
+    await joinAs('Aman', await link(), aman.token);
+    const refused = await call<{ message: string }>('PUT', `${base}/expenses/${cab.id}`, body, aman.token);
+    expect(refused.status).toBe(400);
+    expect(refused.body.message).toBe('Only Riya, who paid it, or Kabir, who added it, can change this.');
+
+    expect((await call('DELETE', `${base}/expenses/${cab.id}`, undefined, kabir.token)).status).toBe(200);
+  });
+
+  it('lets the payer hand the expense to someone else, after which it is theirs, and still its adder’s', async () => {
     const { call, base, riya, kabir, mRiya, mKabir, addExpense } = await setup();
     const cab = await addExpense(mRiya, 3000);
     const body = { description: 'Cab', amount: 3000, paidByMemberId: mKabir, ...equally([mRiya, mKabir]) };
     expect((await call('PUT', `${base}/expenses/${cab.id}`, body, riya.token)).status).toBe(200);
-    expect((await call('PUT', `${base}/expenses/${cab.id}`, body, riya.token)).status).toBe(400);
+    // Riya added it, so it's still hers to change too.
+    expect((await call('PUT', `${base}/expenses/${cab.id}`, { ...body, amount: 2000 }, riya.token)).status).toBe(200);
     expect((await call('DELETE', `${base}/expenses/${cab.id}`, undefined, kabir.token)).status).toBe(200);
   });
 

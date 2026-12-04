@@ -11,7 +11,9 @@
  * Every part is built by the same function as the route that answers it on
  * its own (GET /groups/:id, /members, /expenses, /settlements, /upi-claims,
  * /join-requests, /log, /me, /me/upi, /me/join-requests), so the app shows the same
- * thing either way. sync.test.ts holds them to it, byte for byte.
+ * thing either way. sync.test.ts holds them to it, byte for byte. A group's
+ * expense changes have no route of their own: GET /groups/:id/history is
+ * built from the same rows.
  *
  * `?group=<id>`, as many as needed, answers for those groups only: the rest of
  * the answer is the same. It's for a screen keeping one group current, which
@@ -73,6 +75,7 @@ export function syncRoutes(ctx: Ctx) {
           upiClaims: me ? upiClaimsFor(repo, group, me.id, groupDebts(group, expenses, settlements)) : [],
           pendingJoins: pendingJoinsOf(repo, group.id, user.id),
           log: repo.groupLog(group.id),
+          changes: repo.expenseChanges(group.id),
         };
       }),
       joinRequests: joinRequestsOfUser(repo, user.id),

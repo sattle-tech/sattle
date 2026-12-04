@@ -1,11 +1,12 @@
 /**
  * History: what a group's history lists, in what order and words, and what
  * opening an entry shows, for an expense added, changed or removed and for a
- * debt settled by hand.
+ * debt settled by hand; and editing an expense from there.
  */
 
-import { breakdownRow, button, goToGroup, groupHeader, sheet } from '../src/actions';
+import { back, breakdownRow, button, expenseForm, goToGroup, groupHeader, saveExpense, sheet } from '../src/actions';
 import { expect, test, type Person } from '../src/fixtures';
+import { duo } from '../src/settle.helpers';
 
 import type { Page } from '@playwright/test';
 
@@ -197,5 +198,97 @@ test.describe('An entry in full', () => {
     await expect(breakdownRow(s, 'Marked by').getByText('Yash')).toBeVisible();
     await expect(breakdownRow(s, 'How').getByText('Settled outside the app')).toBeVisible();
     await expect(s.getByText('No payment proof. This was settled outside the app, on Yash’s word.')).toBeVisible();
+  });
+});
+
+test.describe('Editing from History', () => {
+  test('an expense you paid has Edit expense: the form opens on it, and saving comes back here with the edit listed', async ({
+    person,
+  }) => {
+    const yash = await person('Yash');
+    const { page } = yash;
+    await yash.api.seedGroup({ name: 'Trip', people: ['Bob'], spends: [{ description: 'Dinner', amount: 30_000, paidBy: 'Yash' }] });
+    await goToGroup(page, 'Trip');
+    await openHistory(page);
+    await page.getByRole('button', { name: /^Dinner/ }).click();
+    const s = sheet(page);
+    await expect(s.getByText(/can edit this/)).toHaveCount(0);
+    await button(s, 'Edit expense').click();
+
+    await expect(page.getByText('Edit expense in', { exact: true })).toBeVisible();
+    await expect(expenseForm.description(page)).toHaveValue('Dinner');
+    await expenseForm.amount(page).fill('400');
+    await saveExpense(page, 'Save changes');
+
+    // Back on History, not the group, with the change at the top.
+    await expect(page.getByText('History', { exact: true }).first()).toBeVisible();
+    await expect(groupHeader(page)).toHaveCount(0);
+    await expect(page.getByText(/^Changed by Yash · /)).toBeVisible();
+    await page.getByRole('button', { name: /^Dinner.*Changed by Yash/ }).click();
+    await expect(breakdownRow(sheet(page), 'Amount').getByText('₹300 → ₹400')).toBeVisible();
+    await button(sheet(page), 'Close').click();
+
+    // Back from the form comes here too.
+    await page.getByRole('button', { name: /^Dinner.*Added by Yash/ }).click();
+    await expect(sheet(page).getByText('It has changed since. Edit opens it as it reads now.')).toBeVisible();
+    await button(sheet(page), 'Edit expense').click();
+    await expect(expenseForm.amount(page)).toHaveValue('400');
+    await back(page);
+    await expect(page.getByText(/^Changed by Yash · /)).toBeVisible();
+  });
+
+  test('whoever added an expense can edit it, whoever paid; someone else is told who can', async ({ api, device }) => {
+    // Yash puts in the villa Priya paid for, so it's his to edit as well as hers.
+    const { a, b, group, idOf, groupName } = await duo(api, device, { spends: [{ description: 'Villa', amount: 60_000, paidBy: 'Priya' }] });
+    // Priya puts in her own groceries: those are hers alone.
+    await b.api.addExpense({
+      groupId: group.id,
+      description: 'Groceries',
+      amount: 9_000,
+      paidByMemberId: idOf('Priya'),
+      splitMode: 'equal',
+      parts: [{ memberId: idOf('Yash') }, { memberId: idOf('Priya') }],
+    });
+    await goToGroup(a.page, groupName);
+    await openHistory(a.page);
+
+    await a.page.getByRole('button', { name: /^Villa/ }).click();
+    await expect(sheet(a.page).getByText(/can edit this/)).toHaveCount(0);
+    await button(sheet(a.page), 'Edit expense').click();
+    await expect(expenseForm.description(a.page)).toHaveValue('Villa');
+    await expect(button(a.page, 'Save changes')).toBeVisible();
+    await back(a.page);
+
+    await a.page.getByRole('button', { name: /^Groceries/ }).click();
+    const s = sheet(a.page);
+    await expect(s.getByText('Only Priya can edit this, because they paid it.')).toBeVisible();
+    await expect(button(s, 'Edit expense')).toHaveCount(0);
+  });
+
+  test('anyone can edit what someone who hasn’t joined paid; a removed one has nothing to edit; a payment none', async ({
+    person,
+  }) => {
+    const yash = await person('Yash');
+    await story(yash);
+    await goToGroup(yash.page, 'Trip');
+    await openHistory(yash.page);
+
+    // Supper is Bob's, and Bob hasn't joined.
+    await yash.page.getByRole('button', { name: /^Supper/ }).click();
+    await expect(button(sheet(yash.page), 'Edit expense')).toBeVisible();
+    await button(sheet(yash.page), 'Close').click();
+
+    await yash.page.getByRole('button', { name: /^Cab.*Added by/ }).click();
+    await expect(sheet(yash.page).getByText('It has been removed since, so there’s nothing to edit.')).toBeVisible();
+    await expect(button(sheet(yash.page), 'Edit expense')).toHaveCount(0);
+    await button(sheet(yash.page), 'Close').click();
+
+    await yash.page.getByRole('button', { name: /^Cab.*Removed by/ }).click();
+    await expect(button(sheet(yash.page), 'Edit expense')).toHaveCount(0);
+    await expect(sheet(yash.page).getByText(/nothing to edit|can edit this/)).toHaveCount(0);
+    await button(sheet(yash.page), 'Close').click();
+
+    await yash.page.getByRole('button', { name: /^Bob settled with Yash/ }).click();
+    await expect(button(sheet(yash.page), 'Edit expense')).toHaveCount(0);
   });
 });

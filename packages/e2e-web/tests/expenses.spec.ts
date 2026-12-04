@@ -569,6 +569,36 @@ test.describe('Changing an expense', () => {
     await expect(paidLine(alice.page, 'Carl', '₹120')).toBeVisible();
   });
 
+  test('whoever added an expense can change it, whoever paid; anyone else is told both names', async ({ person }) => {
+    const alice = await person('Alice');
+    const bob = await person('Bob');
+    const dee = await person('Dee');
+    const { group, idOf } = await alice.api.seedGroup({ name: 'Trip', people: ['Bob', 'Dee'] });
+    await joinAs(alice, group.id, bob, 'Bob');
+    await joinAs(alice, group.id, dee, 'Dee');
+    // Alice puts in the hotel Bob paid for.
+    await alice.api.addExpense({
+      groupId: group.id,
+      description: 'Hotel',
+      amount: 60_000,
+      paidByMemberId: idOf('Bob'),
+      splitMode: 'equal',
+      parts: [idOf('Alice'), idOf('Bob'), idOf('Dee')].map((memberId) => ({ memberId })),
+    });
+
+    await goToGroup(alice.page, 'Trip');
+    await alice.page.getByText('Hotel', { exact: true }).click();
+    await expect(alice.page.getByText(/can change this/)).toHaveCount(0);
+    await expenseForm.amount(alice.page).fill('660');
+    await saveExpense(alice.page, 'Save changes');
+    await expect(paidLine(alice.page, 'Bob', '₹660')).toBeVisible();
+
+    await goToGroup(dee.page, 'Trip');
+    await dee.page.getByText('Hotel', { exact: true }).click();
+    await expect(dee.page.getByText('Only Bob, who paid it, or Alice, who added it, can change this.')).toBeVisible();
+    await expect(button(dee.page, 'Save changes')).toHaveCount(0);
+  });
+
   test('deleting takes what it made people owe with it', async ({ person }) => {
     const yash = await person('Yash');
     const { page } = yash;

@@ -5,7 +5,8 @@
  * another.
  *
  * They follow the same idea as settlementRules: nobody can undo what someone
- * else is owed. So an expense is the payer's to change, a group with money
+ * else is owed. So an expense is the payer's to change (and whoever added
+ * it, who typed in what it says), a group with money
  * still owed in it can't be deleted, and a member who is part of the ledger
  * can't be removed from it. Deleting a group is for whoever made it. Everyone
  * else takes themselves out, once they are settled up, and their row stays
@@ -17,6 +18,7 @@ import {
   accountsOf,
   canChangeExpense,
   canDeleteGroup,
+  whoCanChangeExpense,
   isSettledUp,
   type Expense,
   type Group,
@@ -30,11 +32,12 @@ import type { WalletStore } from './walletStore';
 
 const conflict = (message: string) => new SattleError('conflict', message);
 
-/** The payer if they've joined; anyone in the group if the payer is a ghost. See canChangeExpense. */
+/** The payer if they've joined, or whoever added it; anyone in the group if the payer is a ghost. See canChangeExpense. */
 export function checkExpenseOwner(repo: Repo, expense: Expense, userId: string) {
   const payer = repo.member(expense.paidByMemberId);
-  if (!canChangeExpense(payer, userId)) {
-    throw new SattleError('invalid_input', `Only ${payer!.displayName} can change this, because they paid it.`);
+  const adder = expense.addedByMemberId ? repo.member(expense.addedByMemberId) : undefined;
+  if (!canChangeExpense(payer, userId, adder)) {
+    throw new SattleError('invalid_input', whoCanChangeExpense(payer, adder));
   }
 }
 

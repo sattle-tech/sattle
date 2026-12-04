@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { Expense, Group, GroupLink, JoinRequest, JoinView, Member, SyncAnswer, SyncView, User } from '@sattle/core';
+import type { Expense, Group, GroupLink, HistoryEntry, JoinRequest, JoinView, Member, SyncAnswer, SyncView, User } from '@sattle/core';
 
 import { createApp } from './app';
 import { openDb } from './db';
@@ -67,6 +67,32 @@ async function text(res: Response) {
 }
 
 describe('GET /sync', () => {
+  it('carries each group’s expense edits and removals, oldest first, as its history reads them', async () => {
+    const t = await setup();
+    const dinner = (await t.spend('Dinner', 90000)).body;
+    const cab = (await t.spend('Cab', 1200)).body;
+    const parts = [t.riyaMember, t.kabir, t.aman].map((memberId) => ({ memberId }));
+    expect(
+      (await t.call('PUT', `${t.base}/expenses/${dinner.id}`, { description: 'Supper', amount: 99000, paidByMemberId: t.riyaMember, splitMode: 'equal', parts }, t.riya.token))
+        .status
+    ).toBe(200);
+    expect((await t.call('DELETE', `${t.base}/expenses/${cab.id}`, undefined, t.riya.token)).status).toBe(200);
+
+    for (const who of [t.riya, t.om]) {
+      const [manali] = (await t.sync(who.token)).groups;
+      expect(manali!.changes).toMatchObject([
+        { expenseId: dinner.id, before: { description: 'Dinner', amount: 90000 }, after: { description: 'Supper', amount: 99000 }, byMemberId: t.riyaMember },
+        { expenseId: cab.id, before: { description: 'Cab' }, byMemberId: t.riyaMember },
+      ]);
+      expect(manali!.changes[1]!.after).toBeUndefined();
+      // The same rows the group's history is built from.
+      const history = (await t.call<HistoryEntry[]>('GET', `${t.base}/history`, undefined, who.token)).body;
+      expect(history.filter((h) => h.kind === 'expense_changed' || h.kind === 'expense_removed').map((h) => h.id)).toEqual(
+        [...manali!.changes].reverse().map((c) => `change-${c.id}`)
+      );
+    }
+  });
+
   it('answers each part exactly as its own route does, byte for byte, for everyone in the group', async () => {
     const t = await setup();
     await t.spend('Dinner', 90000);

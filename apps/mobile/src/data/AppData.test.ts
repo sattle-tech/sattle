@@ -98,6 +98,7 @@ function goa(expenses: Expense[] = []): GroupSnapshot {
     upiClaims: [],
     pendingJoins: [],
     log: [],
+    changes: [],
   };
 }
 function flat(expenses: Expense[] = []): GroupSnapshot {
@@ -109,6 +110,7 @@ function flat(expenses: Expense[] = []): GroupSnapshot {
     upiClaims: [],
     pendingJoins: [],
     log: [],
+    changes: [],
   };
 }
 const world = (groups: GroupSnapshot[] = [goa(), flat()]): SyncView => ({

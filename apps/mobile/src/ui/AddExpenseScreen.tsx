@@ -21,8 +21,8 @@
  * line's price, and who had it. It comes to exact amounts too, and saves.
  *
  * Given an `expense`, the same form edits it and can delete it. An expense
- * is its payer's to change (canChangeExpense), so for anyone else the form
- * is shown but can't be used, and it says whose it is. An expense keeps only
+ * is its payer's to change, and whoever added it (canChangeExpense), so for
+ * anyone else the form is shown but can't be used, and it says whose it is. An expense keeps only
  * what each person owes, not the shares behind it, so editing one split
  * unevenly opens it as amounts.
  *
@@ -47,6 +47,7 @@ import {
   dateFormat,
   canChangeExpense,
   currencySign,
+  whoCanChangeExpense,
   formatAmount,
   isBitcoin,
   isHeldBy,
@@ -175,8 +176,9 @@ export function AddExpenseScreen({
   const [items, setItems] = useState<Item[]>([{ key: 0, name: '', price: '', who: [] }]);
 
   const payer = expense && members.find((m) => m.id === expense.paidByMemberId);
+  const adder = expense && members.find((m) => m.id === expense.addedByMemberId);
   // Someone else's to change: the server would refuse, so don't offer.
-  const locked = Boolean(expense && userId && !canChangeExpense(payer, userId));
+  const locked = Boolean(expense && userId && !canChangeExpense(payer, userId, adder));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const amountField = useRef<TextInput>(null);
@@ -496,9 +498,7 @@ export function AddExpenseScreen({
       >
         {locked && (
           <View style={s.notice}>
-            <Text style={s.noticeText}>
-              Only {payer?.displayName ?? 'the person who paid'} can change this, because they paid it.
-            </Text>
+            <Text style={s.noticeText}>{whoCanChangeExpense(payer, adder)}</Text>
           </View>
         )}
         {expense && !locked && expense.splitMode === 'shares' && (
