@@ -13,14 +13,19 @@
  * expense it is who paid and each person's part, and for a change, both sides
  * of it.
  *
- * Nothing can be done from here. An expense is changed from the Expenses tab,
- * and what was changed there shows up here.
+ * An expense's sheet has Edit expense, which opens it in the form as it
+ * reads now, for whoever may change it: its payer, or anyone when the payer
+ * hasn't joined (canChangeExpense, which the server holds to as well).
+ * Anyone else is told who can. Saving the edit comes back here, where it
+ * shows as a change of its own. Payments and changes to the group can't be
+ * edited.
  */
 
 import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 
 import {
+  canChangeExpense,
   dateFormat,
   describeGroupChange,
   formatAmount,
@@ -28,14 +33,17 @@ import {
   formatSats,
   isBitcoin,
   partChanges,
+  sameExpense,
+  type Expense,
   type HistoryEntry,
   type Member,
   type Settlement,
 } from '@sattle/core';
 import { analytics } from '../analytics/analytics';
 import { useScreenView } from '../analytics/useScreenView';
+import { isLocalId, marksFor } from '../data/changes';
 import { reads } from '../data/reads';
-import { useView } from '../data/useAppData';
+import { useGroupChanges, useView } from '../data/useAppData';
 import { snapshotOf } from '../data/views';
 import { useRead } from '../react/SattleProvider';
 import { splitSummary } from './GroupDetailScreen';
@@ -44,11 +52,21 @@ import { copyText } from './share';
 import { makeStyles, radius, space, type, useColors } from './theme';
 import { UpiReceiptRows } from './UpiReceiptRows';
 
+/**
+ * What an entry's sheet can do with the expense it is about, as that reads
+ * now: open it to edit, or say why not. Absent for anything that isn't an
+ * expense still being added to or changed.
+ */
+export type EditOffer = { expense: Expense; groupName: string; userId: string } | { why: string };
+
 export interface HistoryScreenProps {
   groupId: string;
   onBack: () => void;
-  /** Opens one entry in full. The members and the currency are what it takes to name the people and amounts in it. */
-  onOpen: (entry: HistoryEntry, members: Member[], currency: string) => void;
+  /**
+   * Opens one entry in full. The members and the currency are what it takes to name the people and
+   * amounts in it; `edit`, what it can offer to do with an expense.
+   */
+  onOpen: (entry: HistoryEntry, members: Member[], currency: string, edit?: EditOffer) => void;
 }
 
 export function HistoryScreen({ groupId, onBack, onOpen }: HistoryScreenProps) {
@@ -61,6 +79,8 @@ export function HistoryScreen({ groupId, onBack, onOpen }: HistoryScreenProps) {
   const view = useView();
   const snap = snapshotOf(view, groupId);
   const history = useRead(reads.history(groupId));
+  // Edits still on their way: the expense can't be opened again until the server has it.
+  const changes = useGroupChanges(groupId);
   const data = snap && history.data && {
     name: snap.group.name,
     currency: snap.group.currency,
@@ -106,6 +126,22 @@ export function HistoryScreen({ groupId, onBack, onOpen }: HistoryScreenProps) {
   }
 
   const nameOf = namer(data.members);
+  const userId = view?.user.id;
+
+  /** Edit for an expense that's still there and theirs to change, or why it isn't. */
+  const offerFor = (entry: HistoryEntry): EditOffer | undefined => {
+    if (!snap || (entry.kind !== 'expense_added' && entry.kind !== 'expense_changed')) return undefined;
+    const now = snap.expenses.find((e) => e.id === entry.expense.id);
+    if (!now) return { why: 'It has been removed since, so there’s nothing to edit.' };
+    if (isLocalId(now.id) || marksFor(groupId, changes).get(now.id)?.state === 'sending') {
+      return { why: 'A change to it is still saving. Try again in a moment.' };
+    }
+    const payer = snap.members.find((m) => m.id === now.paidByMemberId);
+    if (!userId || !canChangeExpense(payer, userId)) {
+      return { why: `Only ${payer?.displayName ?? 'whoever paid it'} can edit this, because they paid it.` };
+    }
+    return { expense: now, groupName: snap.group.name, userId };
+  };
 
   return (
     <Screen title="History" subtitle={data.name} onBack={onBack}>
@@ -131,7 +167,7 @@ export function HistoryScreen({ groupId, onBack, onOpen }: HistoryScreenProps) {
                   <Pressable
                     onPress={() => {
                       analytics.tap('History entry', { control: 'row', kind: entry.kind });
-                      onOpen(entry, data.members, data.currency);
+                      onOpen(entry, data.members, data.currency, offerFor(entry));
                     }}
                     accessibilityRole="button"
                     style={({ pressed }) => [s.row, pressed && { backgroundColor: color.surfaceSunken }]}
@@ -246,11 +282,15 @@ export interface HistoryEntrySheetProps {
   entry: HistoryEntry;
   members: Member[];
   currency: string;
+  /** What it can do with the expense the entry is about (HistoryScreen's EditOffer). */
+  edit?: EditOffer;
+  /** Opens the expense, as it reads now, in the form. */
+  onEdit?: (offer: Extract<EditOffer, { expense: Expense }>) => void;
   onClose: () => void;
 }
 
 /** One entry in full. Drawn inside the navigator's sheet, like settling up. */
-export function HistoryEntrySheet({ entry, members, currency, onClose }: HistoryEntrySheetProps) {
+export function HistoryEntrySheet({ entry, members, currency, edit, onEdit, onClose }: HistoryEntrySheetProps) {
   useScreenView('History entry', { kind: entry.kind });
   const s = useStyles();
   const { height } = useWindowDimensions();
@@ -267,6 +307,17 @@ export function HistoryEntrySheet({ entry, members, currency, onClose }: History
         <Text style={s.rowMeta}>{exactly(entry.at)}</Text>
       ) : (
         <ExpenseDetail entry={entry} by={by} nameOf={nameOf} currency={currency} />
+      )}
+      {edit && 'expense' in edit && onEdit ? (
+        <>
+          {/* An older entry: the form opens on how it reads now, which isn't what's above. */}
+          {(entry.kind === 'expense_added' || entry.kind === 'expense_changed') && !sameExpense(entry.expense, edit.expense) && (
+            <Text style={s.note}>It has changed since. Edit opens it as it reads now.</Text>
+          )}
+          <Button label="Edit expense" variant="primary" onPress={() => onEdit(edit)} />
+        </>
+      ) : (
+        edit && 'why' in edit && <Text style={s.note}>{edit.why}</Text>
       )}
       <Button label="Close" variant="quiet" onPress={onClose} />
     </ScrollView>

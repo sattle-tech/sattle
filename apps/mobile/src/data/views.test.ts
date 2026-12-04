@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { Expense, GroupLogEntry, GroupSnapshot, Member, Settlement, SyncView } from '@sattle/core';
+import type { Expense, ExpenseChange, GroupLogEntry, GroupSnapshot, Member, Settlement, SyncView } from '@sattle/core';
 
 import { activityOf } from './views';
 
@@ -45,7 +45,8 @@ function snapshot(
   members: Member[],
   expenses: Expense[],
   settlements: Settlement[] = [],
-  log: GroupLogEntry[] = []
+  log: GroupLogEntry[] = [],
+  changes: ExpenseChange[] = []
 ): GroupSnapshot {
   return {
     group: {
@@ -63,6 +64,7 @@ function snapshot(
     upiClaims: [],
     pendingJoins: [],
     log,
+    changes,
   };
 }
 
@@ -164,6 +166,35 @@ describe('activityOf', () => {
     ]);
     const items = activityOf(view([old as GroupSnapshot]));
     expect(items.map((i) => i.title)).toEqual(['Rent']);
+  });
+
+  it('lists an edit and a removal as lines of their own, saying who did it, with the expense as it was added', () => {
+    const dinner = { ...expense('Dinner', 'g-goa', 30_000, 'm-riya', ['m-riya', 'm-om'], '2026-11-02T10:00:00.000Z'), addedByMemberId: 'm-riya' };
+    const supper = { ...dinner, description: 'Supper', amount: 45_000 };
+    const cab = { ...expense('Cab', 'g-goa', 20_000, 'm-om', ['m-riya', 'm-om'], '2026-11-02T11:00:00.000Z'), addedByMemberId: 'm-om' };
+    const changes: ExpenseChange[] = [
+      { id: '1', expenseId: dinner.id, before: dinner, after: supper, byMemberId: 'm-riya', at: '2026-11-03T10:00:00.000Z' },
+      // Renamed only: the amount it shows says nothing changed there, so the line doesn't either.
+      { id: '2', expenseId: dinner.id, before: supper, after: { ...supper, description: 'Late supper' }, byMemberId: 'm-om', at: '2026-11-03T10:30:00.000Z' },
+      { id: '3', expenseId: cab.id, before: cab, byMemberId: 'm-om', at: '2026-11-03T11:00:00.000Z' },
+    ];
+    const items = activityOf(view([snapshot('g-goa', 'Goa', goaMembers, [{ ...supper, description: 'Late supper' }], [], [], changes)]));
+    expect(items.map((i) => [i.kind, i.title, i.detail, i.amount, i.mine])).toEqual([
+      ['removed', 'Cab', 'Removed by Om', 20_000, null],
+      ['edited', 'Late supper', 'Edited by Om', 45_000, null],
+      ['edited', 'Supper', 'Edited by you · was ₹300', 45_000, null],
+      // As each was first added, and what that did for the user then.
+      ['expense', 'Cab', 'Added by Om', 20_000, -10_000],
+      ['expense', 'Dinner', 'Added by you', 30_000, 15_000],
+    ]);
+    expect(new Set(items.map((i) => i.id)).size).toBe(items.length);
+  });
+
+  it('reads a group kept from before sync carried edits as one with none', () => {
+    const { changes: _none, ...old } = snapshot('g-flat', 'Flat', flatMembers, [
+      expense('Rent', 'g-flat', 2000, 'm-yash', ['m-riya2', 'm-yash'], '2026-11-03T10:00:00.000Z'),
+    ]);
+    expect(activityOf(view([old as GroupSnapshot])).map((i) => i.title)).toEqual(['Rent']);
   });
 
   it('leaves out payments that didn’t go through, and keeps to the limit', () => {

@@ -9,6 +9,7 @@ import {
   buildHistory,
   computeBalances,
   describeGroupChange,
+  formatAmount,
   groupDebts,
   isHeldBy,
   type Debt,
@@ -46,7 +47,10 @@ export function groupRowsOf(view: SyncView): GroupRow[] {
   });
 }
 
-/** One line of the Activity tab: an expense added, a debt settled, or a change to one of the user's groups. */
+/**
+ * One line of the Activity tab: an expense added, edited or removed, a debt
+ * settled, or a change to one of the user's groups.
+ */
 export interface ActivityItem {
   /** Unique across groups. */
   id: string;
@@ -54,45 +58,51 @@ export interface ActivityItem {
   groupName: string;
   currency: string;
   at: string;
-  kind: 'expense' | 'payment' | 'change';
+  /** `edited` and `removed` are an expense that was changed or taken out after it was added. */
+  kind: 'expense' | 'edited' | 'removed' | 'payment' | 'change';
   /**
    * The expense's description, who paid whom, or what changed and who changed
    * it ("Om turned on Simplify debts"), with "You" for the user.
    */
   title: string;
   /**
-   * Who did it, where the title doesn't say: who added an expense (and who
-   * paid it, if someone else), who marked a debt settled or confirmed a UPI
+   * Who did it, where the title doesn't say: who added, edited or removed an
+   * expense (and who paid it, if someone else; what it was, if an edit
+   * changed the amount), who marked a debt settled or confirmed a UPI
    * payment. Empty for a change, whose title says it all.
    */
   detail: string;
-  /** 0 for a change. */
+  /** 0 for a change. For an edit, the amount after it; for a removal, the amount that was taken out. */
   amount: number;
   /**
    * What it did for the user, signed as a balance is: more than 0 they're owed
    * it, or it came to them; less than 0 they owe it, or they paid it. 0 for
    * an expense that was only theirs: they paid it and all of it was their
-   * part. Null when they weren't in it, and for a change.
+   * part. Null when they weren't in it, and for a change, an edit or a
+   * removal: those say what changed, not where anyone stands.
    */
   mine: number | null;
 }
 
 /**
- * Every group's expenses, settled debts and changes to the group itself
- * (its log), newest first, as one list, each saying who did it. Read from
- * what the app already has from sync, so it needs nothing of its own from the
- * server. Edits and removals of expenses are each group's History; this is
- * what was spent, what was paid, and what changed about the groups.
+ * Every group's expenses, their edits and removals, settled debts and changes
+ * to the group itself (its log), newest first, as one list, each saying who
+ * did it. Read from what the app already has from sync, so it needs nothing
+ * of its own from the server. It is each group's History run together, so an
+ * expense that was edited shows as it was added, and the edit as a line of
+ * its own.
  */
 export function activityOf(view: SyncView, limit = 200): ActivityItem[] {
   const items: ActivityItem[] = [];
-  // A server from before group logs (027) sends none, and that answer can be kept: read it as empty.
-  for (const { group, members, expenses, settlements, log = [] } of view.groups) {
+  // A server from before group logs (027) sends none, and that answer can be kept: read it as
+  // empty. A copy kept from before sync carried expense changes has none either.
+  for (const { group, members, expenses, settlements, log = [], changes = [] } of view.groups) {
     const me = members.find((m) => isHeldBy(m, view.user.id))?.id;
     /** "You" for the user, at the start of a line; "you" further in. */
     const name = (id: string | undefined, start = true) =>
       id === undefined ? undefined : id === me ? (start ? 'You' : 'you') : (members.find((m) => m.id === id)?.displayName ?? 'Someone');
-    for (const entry of buildHistory(expenses, [], settlements, log)) {
+    const money = (minor: number) => formatAmount(minor, group.currency);
+    for (const entry of buildHistory(expenses, changes, settlements, log)) {
       const base = { id: `${group.id}:${entry.id}`, groupId: group.id, groupName: group.name, currency: group.currency, at: entry.at };
       if (entry.kind === 'expense_added') {
         const e = entry.expense;
@@ -109,6 +119,28 @@ export function activityOf(view: SyncView, limit = 200): ActivityItem[] {
             : `${name(e.paidByMemberId)} paid`,
           amount: e.amount,
           mine: paid ? e.amount - part : part > 0 ? -part : null,
+        });
+      } else if (entry.kind === 'expense_changed') {
+        const { expense: e, before } = entry;
+        const by = name(entry.byMemberId, false);
+        items.push({
+          ...base,
+          kind: 'edited',
+          title: e.description,
+          // What it was, when that's what changed: the one thing the new amount can't say.
+          detail: `${by ? `Edited by ${by}` : 'Edited'}${before && before.amount !== e.amount ? ` · was ${money(before.amount)}` : ''}`,
+          amount: e.amount,
+          mine: null,
+        });
+      } else if (entry.kind === 'expense_removed') {
+        const by = name(entry.byMemberId, false);
+        items.push({
+          ...base,
+          kind: 'removed',
+          title: entry.before?.description ?? 'An expense',
+          detail: by ? `Removed by ${by}` : 'Removed',
+          amount: entry.before?.amount ?? 0,
+          mine: null,
         });
       } else if (entry.kind === 'settled') {
         const st = entry.settlement;

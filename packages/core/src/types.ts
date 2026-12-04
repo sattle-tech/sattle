@@ -702,6 +702,11 @@ export interface GroupSnapshot {
   pendingJoins: PendingJoin[];
   /** What's changed about the group, and who changed it, oldest first (GET /groups/:id/log). */
   log: GroupLogEntry[];
+  /**
+   * Every expense changed or removed, with how it read before and who did it,
+   * oldest first: what History and Activity show of edits (buildHistory).
+   */
+  changes: ExpenseChange[];
 }
 
 /**

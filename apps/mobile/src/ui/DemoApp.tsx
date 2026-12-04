@@ -32,7 +32,7 @@ import { GroupGuestScreen } from './GroupGuestScreen';
 import { GroupSettingsScreen } from './GroupSettingsScreen';
 import { GroupsListScreen } from './GroupsListScreen';
 import { GuestPayScreen } from './GuestPayScreen';
-import { HistoryEntrySheet, HistoryScreen } from './HistoryScreen';
+import { HistoryEntrySheet, HistoryScreen, type EditOffer } from './HistoryScreen';
 import { JoinScreen } from './JoinScreen';
 import { NewGroupScreen } from './NewGroupScreen';
 import { AboveBottomBar, Loading, Screen, Sheet, Toast, useKeyboardUp, useToast } from './primitives';
@@ -67,6 +67,8 @@ type Route =
       currency: string;
       expense: Expense;
       userId: string;
+      /** Opened from the group's History, which is where saving and back go. Otherwise the group. */
+      from?: 'history';
     }
   | { name: 'groupSettings'; groupId: string }
   | { name: 'history'; groupId: string }
@@ -161,7 +163,13 @@ function Navigator({
     currency: string;
   } | null>(null);
   // The entry of a group's history that is open in full, over the list it was tapped in.
-  const [viewing, setViewing] = useState<{ entry: HistoryEntry; members: Member[]; currency: string } | null>(null);
+  const [viewing, setViewing] = useState<{
+    groupId: string;
+    entry: HistoryEntry;
+    members: Member[];
+    currency: string;
+    edit?: EditOffer;
+  } | null>(null);
   const appData = useAppData();
   // Which payments the server makes decides who has a Pay button and what the sheet behind it
   // offers: asked now, so the first group opened is drawn on the answer.
@@ -297,12 +305,12 @@ function Navigator({
             userId={route.userId}
             onBack={() => {
               guard();
-              setRoute({ name: 'group', groupId: route.groupId });
+              setRoute(route.from === 'history' ? { name: 'history', groupId: route.groupId } : { name: 'group', groupId: route.groupId });
             }}
             // Already on the group: AppData shows the change at once and sends it behind.
             onAdded={() => {
               guard();
-              setRoute({ name: 'group', groupId: route.groupId });
+              setRoute(route.from === 'history' ? { name: 'history', groupId: route.groupId } : { name: 'group', groupId: route.groupId });
             }}
           />
         );
@@ -331,7 +339,7 @@ function Navigator({
           <HistoryScreen
             groupId={route.groupId}
             onBack={() => setRoute({ name: 'group', groupId: route.groupId })}
-            onOpen={(entry, members, currency) => setViewing({ entry, members, currency })}
+            onOpen={(entry, members, currency, edit) => setViewing({ groupId: route.groupId, entry, members, currency, edit })}
           />
         );
 
@@ -419,6 +427,12 @@ function Navigator({
             entry={viewing.entry}
             members={viewing.members}
             currency={viewing.currency}
+            edit={viewing.edit}
+            onEdit={({ expense, groupName, userId }) => {
+              const { groupId, members, currency } = viewing;
+              setViewing(null);
+              setRoute({ name: 'editExpense', groupId, groupName, members, currency, expense, userId, from: 'history' });
+            }}
             onClose={() => setViewing(null)}
           />
         )}
@@ -583,8 +597,10 @@ function depthOf(route: Route): number {
     case 'groups':
     case 'guest':
       return 0;
-    case 'addExpense':
     case 'editExpense':
+      // From History it's a step further in: groups, the group, its history.
+      return route.from === 'history' ? 3 : 2;
+    case 'addExpense':
     case 'groupSettings':
     case 'history':
     case 'faq':

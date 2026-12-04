@@ -262,6 +262,7 @@ export class MockClient implements SattleClient {
             upiClaims: this.claimsOf(group.id),
             pendingJoins: this.pendingJoinsOf(group.id),
             log: this.groupLog.filter((l) => l.groupId === group.id),
+            changes: this.expenseChanges.filter((c) => c.groupId === group.id).map(({ groupId: _, ...c }) => c),
           })),
         joinRequests: this.myJoinRequests(),
         upiProfile: this.upiProfile(),

@@ -4,12 +4,13 @@
  * group, who did it, and for money what it did for them: lent, borrowed,
  * paid or got. One that was only theirs (they paid it, and all of it was their
  * part) shows what it cost and says "just you", as the group does. A line that
- * didn't involve them shows its amount, quietly. A
- * change to a group ("Om turned on Simplify debts") has no amount. Tapping
- * one opens its group.
+ * didn't involve them shows its amount, quietly. An expense edited or
+ * removed is a line of its own, saying who did it, with the amount after the
+ * edit, or the one taken out struck through. A change to a group ("Om turned
+ * on Simplify debts") has no amount. Tapping one opens its group.
  *
  * It's drawn from what the app already has, so it opens at once and follows
- * the groups as they change. Edits and removals stay in each group's History.
+ * the groups as they change.
  */
 
 import React, { useMemo } from 'react';
@@ -73,7 +74,13 @@ function Row({ item, onPress }: { item: ActivityItem; onPress: () => void }) {
           {item.detail ? `${item.groupName} · ${item.detail}` : item.groupName}
         </Text>
       </View>
-      {item.kind === 'change' ? null : mine === null ? (
+      {item.kind === 'change' ? null : item.kind === 'edited' || item.kind === 'removed' ? (
+        // What it says changed, not where anyone stands: the group shows that.
+        <View style={s.mine}>
+          <Text style={[s.quiet, item.kind === 'removed' && s.gone]}>{formatAmount(item.amount, item.currency)}</Text>
+          <Text style={s.effect}>{item.kind}</Text>
+        </View>
+      ) : mine === null ? (
         <Text style={s.quiet}>{formatAmount(item.amount, item.currency)}</Text>
       ) : mine === 0 ? (
         // Theirs alone: nothing lent or borrowed, so it says what it cost, in plain ink.
@@ -135,4 +142,6 @@ const useStyles = makeStyles((color) => ({
   amount: { ...type.amountMd, fontWeight: '700' },
   effect: { ...type.caption, color: color.inkFaint, marginTop: 1 },
   quiet: { ...type.amountSm, color: color.inkFaint },
+  // Taken out: it no longer counts towards what anyone owes, as History shows it.
+  gone: { textDecorationLine: 'line-through' },
 }));
