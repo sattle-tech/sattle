@@ -14,8 +14,9 @@
  * of it.
  *
  * An expense's sheet has Edit expense, which opens it in the form as it
- * reads now, for whoever may change it: its payer, or anyone when the payer
- * hasn't joined (canChangeExpense, which the server holds to as well).
+ * reads now, for whoever may change it: its payer or whoever added it, or
+ * anyone when the payer hasn't joined (canChangeExpense, which the server
+ * holds to as well).
  * Anyone else is told who can. Saving the edit comes back here, where it
  * shows as a change of its own. Payments and changes to the group can't be
  * edited.
@@ -26,6 +27,7 @@ import { Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-na
 
 import {
   canChangeExpense,
+  whoCanChangeExpense,
   dateFormat,
   describeGroupChange,
   formatAmount,
@@ -137,9 +139,8 @@ export function HistoryScreen({ groupId, onBack, onOpen }: HistoryScreenProps) {
       return { why: 'A change to it is still saving. Try again in a moment.' };
     }
     const payer = snap.members.find((m) => m.id === now.paidByMemberId);
-    if (!userId || !canChangeExpense(payer, userId)) {
-      return { why: `Only ${payer?.displayName ?? 'whoever paid it'} can edit this, because they paid it.` };
-    }
+    const adder = snap.members.find((m) => m.id === now.addedByMemberId);
+    if (!userId || !canChangeExpense(payer, userId, adder)) return { why: whoCanChangeExpense(payer, adder, 'edit') };
     return { expense: now, groupName: snap.group.name, userId };
   };
 

@@ -105,11 +105,46 @@ test.describe('Activity', () => {
     await expenseForm.description(page).fill('Late supper');
     await saveExpense(page, 'Save changes');
     await expect(groupHeader(page)).toBeVisible();
+    // The group came from Activity, and the edit doesn't change that: Back goes there.
     await back(page);
-    await tab(page, 'Activity');
+    await expect(page.getByRole('tab', { name: 'Activity', exact: true })).toHaveAttribute('aria-selected', 'true');
     await expect(ancestor(page.getByText('Late supper', { exact: true }).first(), 2).getByText('Goa trip · Edited by you')).toBeVisible({
       timeout: 15_000,
     });
+  });
+
+  test('a group opened from here keeps Back coming here, after any of its own screens', async ({ person }) => {
+    const { page, api } = await person('Yash');
+    await api.seedGroup({ name: 'Goa trip', people: ['Om'], spends: [{ description: 'Dinner', amount: 60_000, paidBy: 'Yash' }] });
+    await page.reload();
+    const fromActivity = async () => {
+      await tab(page, 'Activity');
+      await page.getByText('Dinner', { exact: true }).click();
+      await expect(groupHeader(page)).toBeVisible();
+    };
+    const backToActivity = async () => {
+      await back(page);
+      await expect(page.getByRole('tab', { name: 'Activity', exact: true })).toHaveAttribute('aria-selected', 'true');
+    };
+
+    // An expense, opened and closed.
+    await fromActivity();
+    await page.getByText('Dinner', { exact: true }).click();
+    await expect(page.getByText('Edit expense in', { exact: true })).toBeVisible();
+    await back(page);
+    await expect(groupHeader(page)).toBeVisible();
+    await backToActivity();
+
+    // History, and Manage.
+    await fromActivity();
+    await button(page, 'See all').click();
+    await expect(page.getByText('History', { exact: true }).first()).toBeVisible();
+    await back(page);
+    await groupHeader(page).click();
+    await expect(page.getByRole('switch', { name: 'Simplify debts' })).toBeVisible();
+    await back(page);
+    await expect(groupHeader(page)).toBeVisible();
+    await backToActivity();
   });
 
   test('changes to a group say who made them, here and in the group’s History', async ({ person }) => {

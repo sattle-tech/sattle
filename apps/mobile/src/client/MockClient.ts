@@ -16,6 +16,7 @@ import {
   buildQuote,
   accountsOf,
   canChangeExpense,
+  whoCanChangeExpense,
   canDeleteGroup,
   isHeldBy,
   isSettledUp,
@@ -1170,8 +1171,9 @@ export class MockClient implements SattleClient {
 
   private checkExpenseOwner(expense: Expense) {
     const payer = this.members.find((m) => m.id === expense.paidByMemberId);
-    if (!canChangeExpense(payer, fixtures.currentUser.id)) {
-      throw new SattleError('invalid_input', `Only ${payer!.displayName} can change this, because they paid it.`);
+    const adder = this.members.find((m) => m.id === expense.addedByMemberId);
+    if (!canChangeExpense(payer, fixtures.currentUser.id, adder)) {
+      throw new SattleError('invalid_input', whoCanChangeExpense(payer, adder));
     }
   }
 

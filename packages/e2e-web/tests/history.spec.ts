@@ -237,11 +237,29 @@ test.describe('Editing from History', () => {
     await expect(page.getByText(/^Changed by Yash · /)).toBeVisible();
   });
 
-  test('says who can edit an expense someone else paid, and has no button', async ({ api, device }) => {
-    const { a, groupName } = await duo(api, device, { spends: [{ description: 'Villa', amount: 60_000, paidBy: 'Priya' }] });
+  test('whoever added an expense can edit it, whoever paid; someone else is told who can', async ({ api, device }) => {
+    // Yash puts in the villa Priya paid for, so it's his to edit as well as hers.
+    const { a, b, group, idOf, groupName } = await duo(api, device, { spends: [{ description: 'Villa', amount: 60_000, paidBy: 'Priya' }] });
+    // Priya puts in her own groceries: those are hers alone.
+    await b.api.addExpense({
+      groupId: group.id,
+      description: 'Groceries',
+      amount: 9_000,
+      paidByMemberId: idOf('Priya'),
+      splitMode: 'equal',
+      parts: [{ memberId: idOf('Yash') }, { memberId: idOf('Priya') }],
+    });
     await goToGroup(a.page, groupName);
     await openHistory(a.page);
+
     await a.page.getByRole('button', { name: /^Villa/ }).click();
+    await expect(sheet(a.page).getByText(/can edit this/)).toHaveCount(0);
+    await button(sheet(a.page), 'Edit expense').click();
+    await expect(expenseForm.description(a.page)).toHaveValue('Villa');
+    await expect(button(a.page, 'Save changes')).toBeVisible();
+    await back(a.page);
+
+    await a.page.getByRole('button', { name: /^Groceries/ }).click();
     const s = sheet(a.page);
     await expect(s.getByText('Only Priya can edit this, because they paid it.')).toBeVisible();
     await expect(button(s, 'Edit expense')).toHaveCount(0);

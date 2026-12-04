@@ -195,6 +195,15 @@ function Navigator({
 
   const openGroup = (groupId: string) => setRoute({ name: 'group', groupId });
 
+  // Where the open group was reached from. Its own screens (an expense, History, Manage) lead back
+  // to it, and from there Back still goes where it came from: Activity, or the groups list.
+  const groupFrom = useRef<{ groupId: string; from?: 'activity' } | null>(null);
+  useEffect(() => {
+    if (route.name === 'group') groupFrom.current = { groupId: route.groupId, from: route.from };
+  }, [route]);
+  const backToGroup = (groupId: string) =>
+    setRoute({ name: 'group', groupId, from: groupFrom.current?.groupId === groupId ? groupFrom.current.from : undefined });
+
   const body = (() => {
     switch (route.name) {
       case 'groups':
@@ -305,12 +314,14 @@ function Navigator({
             userId={route.userId}
             onBack={() => {
               guard();
-              setRoute(route.from === 'history' ? { name: 'history', groupId: route.groupId } : { name: 'group', groupId: route.groupId });
+              if (route.from === 'history') setRoute({ name: 'history', groupId: route.groupId });
+              else backToGroup(route.groupId);
             }}
             // Already on the group: AppData shows the change at once and sends it behind.
             onAdded={() => {
               guard();
-              setRoute(route.from === 'history' ? { name: 'history', groupId: route.groupId } : { name: 'group', groupId: route.groupId });
+              if (route.from === 'history') setRoute({ name: 'history', groupId: route.groupId });
+              else backToGroup(route.groupId);
             }}
           />
         );
@@ -321,7 +332,7 @@ function Navigator({
             groupId={route.groupId}
             onBack={() => {
               refresh();
-              setRoute({ name: 'group', groupId: route.groupId });
+              backToGroup(route.groupId);
             }}
             onGone={() => {
               refresh();
@@ -338,7 +349,7 @@ function Navigator({
         return (
           <HistoryScreen
             groupId={route.groupId}
-            onBack={() => setRoute({ name: 'group', groupId: route.groupId })}
+            onBack={() => backToGroup(route.groupId)}
             onOpen={(entry, members, currency, edit) => setViewing({ groupId: route.groupId, entry, members, currency, edit })}
           />
         );
@@ -356,11 +367,11 @@ function Navigator({
             draft={route.draft}
             onBack={() => {
               guard();
-              setRoute({ name: 'group', groupId: route.groupId });
+              backToGroup(route.groupId);
             }}
             onAdded={() => {
               guard();
-              openGroup(route.groupId);
+              backToGroup(route.groupId);
             }}
           />
         );

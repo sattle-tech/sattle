@@ -260,9 +260,9 @@ export function groupRoutes({ db, repo, wallets, payments }: Ctx) {
 
   /**
    * Replaces what an expense says: what it was, how much, who paid, who it's
-   * split between. Only the person who paid may (400 invalid_input for anyone
-   * else), since it's their money the expense says is owed back; what a ghost
-   * paid, anyone in the group may change. Returns the Expense. Saving one as
+   * split between. Only the person who paid may, since it's their money the
+   * expense says is owed back, and whoever added it (400 invalid_input for
+   * anyone else); what a ghost paid, anyone in the group may change. Returns the Expense. Saving one as
    * it already stood changes nothing, so nothing is noted for it.
    */
   r.put('/groups/:id/expenses/:expenseId', once, async (c) => {

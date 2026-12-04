@@ -190,13 +190,6 @@ describe('activityOf', () => {
     expect(new Set(items.map((i) => i.id)).size).toBe(items.length);
   });
 
-  it('reads a group kept from before sync carried edits as one with none', () => {
-    const { changes: _none, ...old } = snapshot('g-flat', 'Flat', flatMembers, [
-      expense('Rent', 'g-flat', 2000, 'm-yash', ['m-riya2', 'm-yash'], '2026-11-03T10:00:00.000Z'),
-    ]);
-    expect(activityOf(view([old as GroupSnapshot])).map((i) => i.title)).toEqual(['Rent']);
-  });
-
   it('leaves out payments that didn’t go through, and keeps to the limit', () => {
     const items = activityOf(
       view([

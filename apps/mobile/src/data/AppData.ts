@@ -90,9 +90,10 @@ export interface AppDataOptions {
 
 /**
  * Bump when the kept copy of the server's answer changes shape. An older copy
- * is dropped, and the app reads afresh. 2: each group has its `log`.
+ * is dropped, and the app reads afresh. 2: each group has its `log`. 3: and
+ * its expense `changes`.
  */
-const COPY_VERSION = 2;
+const COPY_VERSION = 3;
 /**
  * Bump when the kept changes change shape. Apart from the copy's, so a new
  * field in what the server answers never costs anyone a change not yet sent.
