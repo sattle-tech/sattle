@@ -81,17 +81,19 @@ const EVERY_WAY: PayWays = { lightning: true, upi: true };
  *
  * A group's own currency is the exception. One kept in bitcoin can only be
  * settled over Lightning, so there it shows whatever they chose: hiding it
- * would leave them a debt with no way to pay it. UPI moves only rupees, so in
- * any other group it is hidden from everyone. A group kept in dollars is only
+ * would leave them a debt with no way to pay it. For the same reason a group
+ * kept in rupees shows UPI to someone who uses neither rupees nor bitcoin,
+ * who would otherwise be shown no way at all. UPI moves only rupees, so in any
+ * other group it is hidden from everyone. A group kept in dollars is only
  * ever marked settled, so it shows neither. `groupCurrency` is left out for a
  * screen that isn't about one group.
  */
 export function payWays(uses: readonly string[], groupCurrency?: string): PayWays {
   if (groupCurrency !== undefined && settledByMarking(groupCurrency)) return { lightning: false, upi: false };
-  return {
-    lightning: uses.includes(BITCOIN) || groupCurrency === BITCOIN,
-    upi: uses.includes(UPI_CURRENCY) && (groupCurrency === undefined || groupCurrency === UPI_CURRENCY),
-  };
+  const lightning = uses.includes(BITCOIN) || groupCurrency === BITCOIN;
+  const rupeeGroup = groupCurrency === UPI_CURRENCY;
+  const upi = (groupCurrency === undefined || rupeeGroup) && (uses.includes(UPI_CURRENCY) || (rupeeGroup && !lightning));
+  return { lightning, upi };
 }
 
 export function resolveSettlementOptions({

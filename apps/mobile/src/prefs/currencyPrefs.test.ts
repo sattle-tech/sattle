@@ -9,6 +9,7 @@ import {
   showsNostr,
   startNewGroupsIn,
   toggleCurrency,
+  turnsOnToGetPaid,
   type CurrencyPrefs,
 } from './currencyPrefs';
 
@@ -79,6 +80,26 @@ describe('toggleCurrency', () => {
     expect(toggleCurrency(rupees, 'INR')).toEqual(rupees);
     expect(toggleCurrency(dollars, 'USD')).toEqual(dollars);
     expect(toggleCurrency(bitcoin, 'BTC')).toEqual(bitcoin);
+  });
+});
+
+describe('turnsOnToGetPaid', () => {
+  it('turns bitcoin on in a group kept in it, for someone who doesn’t use it', () => {
+    expect(turnsOnToGetPaid('BTC', rupees)).toBe('BTC');
+    expect(turnsOnToGetPaid('BTC', dollars)).toBe('BTC');
+    expect(turnsOnToGetPaid('BTC', bitcoin)).toBeNull();
+  });
+
+  it('turns rupees on in a rupee group for someone who uses neither rupees nor bitcoin', () => {
+    expect(turnsOnToGetPaid('INR', dollars)).toBe('INR');
+    // Bitcoin already pays them there, over Lightning, and rupees already show UPI.
+    expect(turnsOnToGetPaid('INR', { uses: ['USD', 'BTC'], newGroups: 'USD' })).toBeNull();
+    expect(turnsOnToGetPaid('INR', rupees)).toBeNull();
+  });
+
+  it('turns nothing on in a dollar group: there is nothing to set up', () => {
+    expect(turnsOnToGetPaid('USD', rupees)).toBeNull();
+    expect(turnsOnToGetPaid('USD', bitcoin)).toBeNull();
   });
 });
 

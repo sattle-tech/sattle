@@ -29,7 +29,9 @@
  * It only talks about the ways to pay the person looking uses (payWays).
  * Someone who chose rupees alone sees no Lightning here, and someone who
  * chose bitcoin alone sees no UPI, except in a group kept in bitcoin, where
- * Lightning is the only way there is.
+ * Lightning is the only way there is. A group kept in rupees, likewise,
+ * shows UPI to someone who chose neither (dollars alone), and setting up
+ * getting paid there turns rupees on for them.
  *
  * A group kept in dollars has no way to pay in it (settledByMarking). What
  * the user owes has Settle, which opens the sheet with Mark as settled alone;
@@ -59,7 +61,6 @@ import {
   canReceive,
   dateFormat,
   formatAmount,
-  isBitcoin,
   settledByMarking,
   UPI_CURRENCY,
   type Debt,
@@ -69,12 +70,13 @@ import {
   type PayWays,
   type PendingJoin,
   type Settlement,
+  type SupportedCurrency,
   type UpiClaim,
   type UpiProfile,
 } from '@sattle/core';
 import { analytics } from '../analytics/analytics';
 import { useScreenView } from '../analytics/useScreenView';
-import { toggleCurrency } from '../prefs/currencyPrefs';
+import { toggleCurrency, turnsOnToGetPaid } from '../prefs/currencyPrefs';
 import { chooseCurrencies, useCurrencyPrefs, usePayWays, useShowsNostr } from '../prefs/useCurrencyPrefs';
 import { isLocalId, isUnconfirmed, marksFor, unsavedIn, type ExpenseMark, type Unsaved as UnsavedExpense } from '../data/changes';
 import { reads, recent } from '../data/reads';
@@ -111,6 +113,7 @@ import {
 } from './primitives';
 import { useBack } from './backNavigation';
 import { CoverArt } from './CoverArt';
+import { currencyName } from './CurrencyPicker';
 import { QrCode } from './QrCode';
 import { ShareVia } from './ShareVia';
 import { coverFor, initialOf, makeStyles, radius, shadow, space, type, useColorMode, useColors, wash } from './theme';
@@ -317,11 +320,11 @@ export function GroupDetailScreen({
   // there's nothing to remind anyone about until it's set up. A dollar debt is paid outside
   // Sattle, so there is nothing to set up.
   const canBePaid = settledByMarking(data.currency) || iCanReceive || Boolean(rupees && data.upi.upiId);
-  // A group kept in bitcoin, joined by someone who said they don't use it. Getting paid here takes
-  // Lightning, and Account only shows that to someone who uses bitcoin, so setting it up turns it on.
-  const turnsOnBitcoin = isBitcoin(data.currency) && !prefs.uses.includes('BTC');
+  // A group paid in a currency they don't use: bitcoin, or rupees shown to someone who uses
+  // neither. Account only offers a way to be paid in what they use, so setting it up turns it on.
+  const turnsOn = turnsOnToGetPaid(data.currency, prefs);
   const setUpGettingPaid = () => {
-    if (turnsOnBitcoin) chooseCurrencies(toggleCurrency(prefs, 'BTC'));
+    if (turnsOn) chooseCurrencies(toggleCurrency(prefs, turnsOn));
     onOpenWallet();
   };
 
@@ -383,7 +386,7 @@ export function GroupDetailScreen({
           </View>
 
           {owingMe.length > 0 && !canBePaid && (
-            <GetPaidCard names={owingMe} ways={ways} turnsOnBitcoin={turnsOnBitcoin} onSetUp={setUpGettingPaid} />
+            <GetPaidCard names={owingMe} ways={ways} turnsOn={turnsOn} onSetUp={setUpGettingPaid} />
           )}
 
           {data.expenses.length > 0 && (
@@ -1032,13 +1035,16 @@ function WhyPayments({
 function GetPaidCard({
   names,
   ways,
-  turnsOnBitcoin,
+  turnsOn,
   onSetUp,
 }: {
   names: string[];
   ways: PayWays;
-  /** The group is kept in bitcoin and they don't use it yet: setting up is what starts them using it. */
-  turnsOnBitcoin: boolean;
+  /**
+   * The currency this group is paid in that they don't use yet, bitcoin or rupees: setting up is
+   * what starts them using it.
+   */
+  turnsOn: SupportedCurrency | null;
   onSetUp: () => void;
 }) {
   const s = useStyles();
@@ -1049,7 +1055,7 @@ function GetPaidCard({
       <Text style={s.getPaidBody}>
         {!ways.lightning ? 'Add your UPI ID so they can pay you.' : 'Add a way to get paid so they can pay you.'}
       </Text>
-      {turnsOnBitcoin && <Text style={s.note}>This also turns on Bitcoin for you.</Text>}
+      {turnsOn && <Text style={s.note}>This also turns on {currencyName(turnsOn)} for you.</Text>}
       <Button label="Set up getting paid" variant="primary" onPress={onSetUp} />
     </View>
   );
@@ -1201,9 +1207,13 @@ function AddPeopleSheet({
   const here = new Set(data.members.map((m) => m.displayName.toLowerCase()));
   const shown = suggest.filter((x) => !here.has(x.name.toLowerCase())).slice(0, 6);
 
+  // A dollar group's page can't take a payment, only be told one was made.
+  const see = settledByMarking(data.currency)
+    ? 'See what you owe, and mark it paid once you have, no app needed.'
+    : 'See what you owe and pay it, no app needed.';
   const message =
     link && 'url' in link
-      ? `Here’s what we’ve split in "${data.name}". See what you owe and pay it, no app needed. To join the group, tap Join there and ${
+      ? `Here’s what we’ve split in "${data.name}". ${see} To join the group, tap Join there and ${
           data.approveJoins ? 'I’ll let you in' : 'pick your name'
         }: ${link.url}`
       : '';

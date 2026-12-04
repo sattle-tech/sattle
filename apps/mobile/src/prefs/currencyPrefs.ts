@@ -18,7 +18,14 @@
  * Nothing here imports React Native, so it runs under vitest.
  */
 
-import { BITCOIN, SUPPORTED_CURRENCIES, isSupportedCurrency, type SupportedCurrency } from '@sattle/core';
+import {
+  BITCOIN,
+  SUPPORTED_CURRENCIES,
+  UPI_CURRENCY,
+  isSupportedCurrency,
+  payWays,
+  type SupportedCurrency,
+} from '@sattle/core';
 
 export interface CurrencyPrefs {
   /** In the order the app lists them. Never empty. */
@@ -62,6 +69,20 @@ export function toggleCurrency(prefs: CurrencyPrefs, currency: SupportedCurrency
   const uses = SUPPORTED_CURRENCIES.filter((c) => (c === currency ? on : prefs.uses.includes(c)));
   if (uses.length === 0) return prefs;
   return { uses, newGroups: uses.includes(prefs.newGroups) ? prefs.newGroups : uses[0] };
+}
+
+/**
+ * The currency that setting up getting paid in a group turns on, when the
+ * group is paid in one they don't use, or null. Account shows a way to be
+ * paid only to someone who uses its currency, so without this the button would
+ * open on nothing to set up. Bitcoin, for a group kept in it. Rupees, for a
+ * rupee group that shows UPI to someone who uses neither rupees nor bitcoin
+ * (payWays): someone who uses bitcoin is paid there over Lightning already.
+ */
+export function turnsOnToGetPaid(groupCurrency: string, prefs: CurrencyPrefs): SupportedCurrency | null {
+  if (groupCurrency === BITCOIN) return prefs.uses.includes(BITCOIN) ? null : BITCOIN;
+  const showsUpi = groupCurrency === UPI_CURRENCY && payWays(prefs.uses, groupCurrency).upi;
+  return showsUpi && !prefs.uses.includes(UPI_CURRENCY) ? UPI_CURRENCY : null;
 }
 
 /** Sets what new groups start in. Ignored for a currency they don't use. */

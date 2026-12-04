@@ -128,9 +128,36 @@ describe('payWays', () => {
     expect(payWays(['USD', 'BTC'])).toEqual({ lightning: true, upi: false });
   });
 
+  it('shows UPI in a rupee group to someone who uses neither rupees nor bitcoin: nothing else would be left', () => {
+    expect(payWays(['USD'], 'INR')).toEqual({ lightning: false, upi: true });
+    // Bitcoin is a way to pay a rupee debt already, so they're shown that and not UPI, as before.
+    expect(payWays(['USD', 'BTC'], 'INR')).toEqual({ lightning: true, upi: false });
+    // Away from a group, and in another group, it stays hidden.
+    expect(payWays(['USD'])).toEqual({ lightning: false, upi: false });
+    expect(payWays(['USD'], 'BTC')).toEqual({ lightning: true, upi: false });
+  });
+
   it('shows nothing in a group kept in dollars, whatever they use: it is only marked settled', () => {
     expect(payWays(['INR', 'USD', 'BTC'], 'USD')).toEqual({ lightning: false, upi: false });
     expect(payWays(['BTC'], 'USD')).toEqual({ lightning: false, upi: false });
+  });
+});
+
+describe('resolveSettlementOptions for someone who uses dollars alone, in a rupee group', () => {
+  const options = (recipient: Member) =>
+    resolveSettlementOptions({ recipient, walletAvailable: false, mode: 'real', currency: 'INR', ways: payWays(['USD'], 'INR') });
+
+  it('offers UPI to someone who has a UPI ID, rather than saying they haven’t added one', () => {
+    const o = options(member({ status: 'joined', claimedByUserId: 'u-aman', upi: true }));
+    expect(o.blocked).toBeUndefined();
+    expect(o.rails.map((r) => r.rail)).toEqual(['upi', 'manual']);
+  });
+
+  it('asks for a UPI ID, never a wallet, from someone who has none', () => {
+    const o = options(member({ status: 'nwc_linked', claimedByUserId: 'u-aman', receivable: true }));
+    expect(o.rails.map((r) => r.rail)).toEqual(['manual']);
+    expect(o.blocked?.message).toContain('UPI ID');
+    expect(o.blocked?.message).not.toMatch(/wallet|Lightning/);
   });
 });
 

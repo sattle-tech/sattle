@@ -90,6 +90,25 @@ test.describe('a group kept in dollars', () => {
     expect(settlement).toMatchObject({ currency: 'USD', amount: 4_000, rail: 'manual', status: 'manually_confirmed' });
   });
 
+  test('someone who uses dollars alone is still shown UPI in a rupee group, not told there is no UPI ID', async ({
+    api,
+    device,
+  }) => {
+    const { a, b, groupName } = await duo(api, device, {
+      a: { currencies: ['USD'] },
+      spends: [{ description: 'Villa', amount: 60_000, paidBy: 'Priya' }],
+    });
+    await b.api.setUpiId('priya@okaxis');
+    await intoGroup(a, groupName, 'Settle up');
+    const owe = debtCard(a.page, 'You pay Priya');
+    await expect(owe.getByText('₹300')).toBeVisible();
+    await expect(a.page.getByText(/hasn’t added a UPI ID/)).toHaveCount(0);
+    await button(owe, 'Pay').click();
+    await expect(button(a.page, 'Pay by UPI')).toBeVisible();
+    // Bitcoin stays out of their way.
+    await expect(button(a.page, 'Pay with Lightning')).toHaveCount(0);
+  });
+
   test('the group’s page offers only Mark as paid, which the person owed confirms', async ({ person, device }) => {
     test.slow();
     const yash = await person('Yash');
