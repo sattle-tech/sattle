@@ -170,7 +170,8 @@ function Root() {
     return <DemoApp joining={joining} onJoinDone={joinDone} shared={shared} onSharedDone={sharedDone} />;
   }
   return (
-    <>
+    // What the admin site has to say to everyone using the app, from the welcome screen on.
+    <MessageHost>
       <AccountGate
         toured={toured}
         onToured={endTour}
@@ -184,9 +185,7 @@ function Root() {
           setJoining(token);
         }}
       />
-      {/* What the admin site has to say to everyone using the app, from the welcome screen on. */}
-      <MessageHost />
-    </>
+    </MessageHost>
   );
 }
 

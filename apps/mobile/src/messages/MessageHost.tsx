@@ -1,7 +1,7 @@
 /**
- * The admin site's messages, put on screen (messages.ts). Mounted once,
- * around the app proper (App.tsx): over the welcome screen and everything
- * after it, never over a guest's pay or group page, which aren't the app.
+ * The admin site's messages, put on screen (messages.ts). Wrapped once
+ * around the app proper (App.tsx): the welcome screen and everything after
+ * it, never a guest's pay or group page, which aren't the app.
  *
  * At each open, the app starting or coming back after OPEN_AFTER_AWAY_MS, it
  * asks for what's due: one popup and one banner at most. A popup is a card
@@ -10,9 +10,11 @@
  * a button that closes it. One that can't be closed has no such button, and
  * neither the backdrop nor Android's back button closes it: only its own
  * button, which leads where it says and leaves the popup up, since an update
- * that has to be made is made in the store, not here. A banner is a strip
- * along the top, over the screen and under any sheet, with its button and
- * an ×.
+ * that has to be made is made in the store, not here. A banner is a card
+ * along the top, with its button and an ×. The app moves down to make room
+ * for it rather than go under it: everything below is told the top of the
+ * screen is clear (its safe area's top inset is 0), so no header, back
+ * button or Skip is ever covered.
  *
  * Shown, tapped and closed go to the usage record ("message shown" and so
  * on, with the message's id), which is how the admin site counts them.
@@ -20,7 +22,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { AppState, Image, Linking, Modal, Platform, Pressable, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { OPEN_AFTER_AWAY_MS, type AppMessageView } from '@sattle/core';
 
@@ -51,7 +53,8 @@ function openLink(url: string) {
 const record = (event: 'message shown' | 'message tapped' | 'message closed', m: AppMessageView) =>
   analytics.action(event, { messageId: m.id, style: m.style });
 
-export function MessageHost() {
+export function MessageHost({ children }: { children: React.ReactNode }) {
+  const insets = useSafeAreaInsets();
   const [popup, setPopup] = useState<AppMessageView | null>(null);
   const [banner, setBanner] = useState<AppMessageView | null>(null);
 
@@ -110,7 +113,8 @@ export function MessageHost() {
   };
 
   return (
-    <>
+    // The app keeps its place in this tree whether a banner is up or not, so it's never drawn again from scratch.
+    <View style={{ flex: 1 }}>
       {banner && (
         <Banner
           message={banner}
@@ -118,6 +122,9 @@ export function MessageHost() {
           onClose={() => dismiss(banner, () => setBanner(null))}
         />
       )}
+      <SafeAreaInsetsContext.Provider value={banner ? { ...insets, top: 0 } : insets}>
+        <View style={{ flex: 1 }}>{children}</View>
+      </SafeAreaInsetsContext.Provider>
       {popup && (
         <Popup
           message={popup}
@@ -125,7 +132,7 @@ export function MessageHost() {
           onClose={popup.dismissible ? () => dismiss(popup, () => setPopup(null)) : undefined}
         />
       )}
-    </>
+    </View>
   );
 }
 
@@ -198,7 +205,7 @@ function Banner({ message, onAct, onClose }: { message: AppMessageView; onAct: (
   const insets = useSafeAreaInsets();
   const accent = message.accent ?? color.accent;
   return (
-    <View style={[s.bannerWrap, { top: insets.top + space.sm }]} pointerEvents="box-none">
+    <View style={[s.bannerWrap, { paddingTop: insets.top + space.sm }]}>
       <View style={s.banner} accessibilityRole="summary">
         <View style={[s.stripe, { backgroundColor: accent }]} />
         <View style={{ flex: 1, gap: 2 }}>
@@ -243,7 +250,8 @@ const useStyles = makeStyles((color) => ({
   later: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   laterText: { ...type.body, fontWeight: '500', color: color.inkMuted },
 
-  bannerWrap: { position: 'absolute', left: space.md, right: space.md, zIndex: 1000, elevation: 12 },
+  // In the layout, above the app, which starts where it ends.
+  bannerWrap: { paddingHorizontal: space.md, paddingBottom: space.sm },
   banner: {
     flexDirection: 'row',
     alignItems: 'flex-start',
