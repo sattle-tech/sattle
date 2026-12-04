@@ -1,11 +1,11 @@
 /**
  * Messages to everyone using the app (messages.ts in @sattle/core).
  *
- * GET /messages is public: the app asks for it at every open, signed in or
- * not, so an update can reach someone still on the welcome screen. It
- * answers with the live messages for the platform and version the app says
- * it is, inside their times (showsFor); how often each shows is the device's
- * business.
+ * GET /messages is public, as there's nothing in a message for anyone to
+ * keep from anyone: the app asks for it at every open. It answers with the
+ * live messages for the platform and version the app says it is, inside
+ * their times (showsFor); how often each shows, and only once someone is in
+ * the app, is the app's business.
  *
  * /admin/messages is the admin site's: list, make, change and delete them.
  * It needs ADMIN_TOKEN (AppDeps.adminToken), sent as a bearer token by the
@@ -73,7 +73,6 @@ export const MessageBody = z
     action: z.object({ label: text(MESSAGE_LIMITS.label), url: link }).optional(),
     dismissible: z.boolean(),
     dismissLabel: text(MESSAGE_LIMITS.label).optional(),
-    accent: z.string().regex(/^#[0-9a-f]{6}$/i, 'expected a colour like #0B57D0').optional(),
     platforms: z.array(z.enum(MESSAGE_PLATFORMS)).min(1, 'pick at least one platform').transform((p) => [...new Set(p)]),
     versionFrom: version.optional(),
     versionBelow: version.optional(),

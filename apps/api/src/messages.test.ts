@@ -89,7 +89,6 @@ describe('/admin/messages', () => {
     ['an end before the start', { startsAt: '2026-12-10T00:00:00Z', endsAt: '2026-12-01T00:00:00Z' }, 'endsAt'],
     ['a button that runs a script', { action: { label: 'Go', url: 'javascript:alert(1)' } }, 'action.url'],
     ['an image over plain http', { imageUrl: 'http://example.com/a.png' }, 'imageUrl'],
-    ['a colour that isn’t one', { accent: 'blue' }, 'accent'],
     ['no title', { title: '  ' }, 'title'],
   ])('refuses %s', async (_, over, path) => {
     const { call } = setup();

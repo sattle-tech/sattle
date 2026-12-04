@@ -64,14 +64,16 @@ export interface MessageInput {
   body: string;
   /** https only. Drawn across the top of a popup; a banner has none. */
   imageUrl?: string;
-  /** The button that does something, and the link it opens: a store page, a web page, anything a phone can open. */
+  /**
+   * The button that does something, and the link it opens: a store page, a web page, anything a
+   * phone can open. Drawn as the app's own primary button: a message's words are its own, its
+   * look is the app's.
+   */
   action?: { label: string; url: string };
   /** Whether it can be closed without tapping its action: off for an update that has to be made. */
   dismissible: boolean;
   /** The words on the button that closes a popup ("Later", "Got it"). A banner closes with an ×. */
   dismissLabel?: string;
-  /** The action button's colour, as #rrggbb. The app's own blue without it. */
-  accent?: string;
   /** Never empty. */
   platforms: MessagePlatform[];
   /** Shows on this version and later. */

@@ -10,7 +10,6 @@ import { clearToken, readToken } from './src/account/tokenStore';
 import { startReporting } from './src/analytics/analytics';
 import type { SattleClient } from './src/client/SattleClient';
 import { tokenFingerprint, type AppData } from './src/data/AppData';
-import { MessageHost } from './src/messages/MessageHost';
 import { useCurrenciesRead } from './src/prefs/useCurrencyPrefs';
 import { SattleProvider, buildAppData, buildClient, forgetSavedData, isMock } from './src/react/SattleProvider';
 import { watchForUpdates } from './src/react/useAppUpdate';
@@ -170,22 +169,19 @@ function Root() {
     return <DemoApp joining={joining} onJoinDone={joinDone} shared={shared} onSharedDone={sharedDone} />;
   }
   return (
-    // What the admin site has to say to everyone using the app, from the welcome screen on.
-    <MessageHost>
-      <AccountGate
-        toured={toured}
-        onToured={endTour}
-        joining={joining}
-        onJoinDone={joinDone}
-        shared={shared}
-        onSharedDone={sharedDone}
-        // Join on the group's page, for someone with no account yet: on to saying who they are.
-        onJoinShared={(token) => {
-          setShared(null);
-          setJoining(token);
-        }}
-      />
-    </MessageHost>
+    <AccountGate
+      toured={toured}
+      onToured={endTour}
+      joining={joining}
+      onJoinDone={joinDone}
+      shared={shared}
+      onSharedDone={sharedDone}
+      // Join on the group's page, for someone with no account yet: on to saying who they are.
+      onJoinShared={(token) => {
+        setShared(null);
+        setJoining(token);
+      }}
+    />
   );
 }
 

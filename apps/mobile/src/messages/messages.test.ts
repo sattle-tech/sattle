@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { AppMessageView } from '@sattle/core';
 
-import { MessageBook, fetchMessages, inkOn, parseSaved, serializeSaved } from './messages';
+import { MessageBook, fetchMessages, parseSaved, serializeSaved } from './messages';
 
 const NOW = Date.parse('2026-12-04T12:00:00.000Z');
 
@@ -109,14 +109,5 @@ describe('fetchMessages', () => {
 
     const down = (async () => new Response('{}', { status: 503 })) as unknown as typeof fetch;
     await expect(fetchMessages('https://api.example', { platform: 'web' }, down)).rejects.toThrow('503');
-  });
-});
-
-describe('inkOn', () => {
-  it('puts white on a dark colour and dark on a light one', () => {
-    expect(inkOn('#0B57D0')).toBe('light');
-    expect(inkOn('#111111')).toBe('light');
-    expect(inkOn('#FFD600')).toBe('dark');
-    expect(inkOn('#FFFFFF')).toBe('dark');
   });
 });

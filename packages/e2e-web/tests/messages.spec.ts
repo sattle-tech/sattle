@@ -1,12 +1,13 @@
 /**
  * The admin site's messages, in the web app: a popup or a banner when the
- * app opens, for the platforms, versions and times it was given, as often as
- * it was meant to show. A message goes to everyone using the app, so this
- * file runs alone, after the rest (playwright.config.ts), one test at a
- * time, and each leaves no message behind.
+ * app opens, once someone is in it, for the platforms, versions and times it
+ * was given, as often as it was meant to show. A message goes to everyone
+ * using the app, so this file runs alone, after the rest
+ * (playwright.config.ts), one test at a time, and each leaves no message
+ * behind.
  */
 
-import { button } from '../src/actions';
+import { button, makeAccount } from '../src/actions';
 import { expect, test } from '../src/fixtures';
 import { clearMessages, makeMessage } from '../src/messages.helpers';
 
@@ -76,12 +77,36 @@ test.describe('a message from the admin site', () => {
     await expect(page.getByText('Settle up by UPI')).toHaveCount(0);
   });
 
-  test('reaches the welcome screen too, before anyone has an account', async ({ api, device }) => {
+  test('isn’t shown on the welcome screen, only once someone is in the app', async ({ api, device }) => {
     await makeMessage(api, { title: 'Hello from Sattle' });
+    await makeMessage(api, { name: 'Banner', style: 'banner', title: 'A banner too', action: undefined, frequency: 'every_open' });
     const { page } = await device({ toured: false });
     await page.goto('/');
     await expect(page.getByText('Hi there.')).toBeVisible();
+    // Long enough for an ask at open to have come back, had there been one.
+    await page.waitForTimeout(1500);
+    await expect(popup(page)).toHaveCount(0);
+    await expect(page.getByText('A banner too')).toHaveCount(0);
+
+    await makeAccount(page, 'Riya', { currencies: ['INR'], toured: false });
+    // Nor over the first-launch tour.
+    await expect(page.getByText('Split bills without the maths')).toBeVisible();
+    await expect(popup(page)).toHaveCount(0);
+    await button(page, 'Skip').click();
     await expect(popup(page).getByText('Hello from Sattle')).toBeVisible();
+    await expect(page.getByText('A banner too')).toBeVisible();
+  });
+
+  test('waits while the launch’s own question about getting paid is up', async ({ api, person }) => {
+    await makeMessage(api, { title: 'After that' });
+    const { page } = await person('Yash', { getPaidDone: false });
+    const ask = page.getByText('How should people pay you?');
+    await expect(ask).toBeVisible();
+    await page.waitForTimeout(1500);
+    await expect(popup(page)).toHaveCount(0);
+    await button(page, 'Skip').click();
+    await expect(ask).toHaveCount(0);
+    await expect(popup(page).getByText('After that')).toBeVisible();
   });
 
   test('isn’t sent where it isn’t meant to go: another platform, a version, paused, or not yet', async ({ api, person }) => {

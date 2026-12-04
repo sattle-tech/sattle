@@ -1,20 +1,24 @@
 /**
- * The admin site's messages, put on screen (messages.ts). Wrapped once
- * around the app proper (App.tsx): the welcome screen and everything after
- * it, never a guest's pay or group page, which aren't the app.
+ * The admin site's messages, put on screen (messages.ts). Wrapped around the
+ * app once someone is in it (Navigator in DemoApp.tsx): never the welcome
+ * screen, signing in, the UPI step or the first-launch tour, and never a
+ * guest's pay or group page, which aren't the app. While another prompt is
+ * up, like the launch's "How should people pay you?" (`held`), what's due
+ * waits for it, so two never stack.
  *
  * At each open, the app starting or coming back after OPEN_AFTER_AWAY_MS, it
- * asks for what's due: one popup and one banner at most. A popup is a card
- * in the middle of the screen over a dimmed app: an image across its top if
- * it has one, the title, the words, its button in the message's colour, and
- * a button that closes it. One that can't be closed has no such button, and
+ * asks for what's due: one popup and one banner at most. Both are drawn in
+ * the app's own theme, whatever a message says: a popup is the app's dialog
+ * (Dialog in primitives.tsx), with an image across its top if it has one,
+ * the title, the words, its button as the app's primary Button and a quiet
+ * one that closes it. One that can't be closed has no such button, and
  * neither the backdrop nor Android's back button closes it: only its own
  * button, which leads where it says and leaves the popup up, since an update
  * that has to be made is made in the store, not here. A banner is a card
- * along the top, with its button and an ×. The app moves down to make room
- * for it rather than go under it: everything below is told the top of the
- * screen is clear (its safe area's top inset is 0), so no header, back
- * button or Skip is ever covered.
+ * along the top, with its button as a link in the app's blue and an ×. The
+ * app moves down to make room for it rather than go under it: everything
+ * below is told the top of the screen is clear (its safe area's top inset
+ * is 0), so no header, back button or Skip is ever covered.
  *
  * Shown, tapped and closed go to the usage record ("message shown" and so
  * on, with the message's id), which is how the admin site counts them.
@@ -29,9 +33,9 @@ import { OPEN_AFTER_AWAY_MS, type AppMessageView } from '@sattle/core';
 import { analytics } from '../analytics/analytics';
 import { appPlatform, appVersion } from '../appInfo';
 import { API_URL, isMock } from '../react/SattleProvider';
-import { Glyph } from '../ui/primitives';
-import { makeStyles, radius, shadow, space, type, useColors } from '../ui/theme';
-import { MessageBook, fetchMessages, inkOn } from './messages';
+import { Button, Glyph } from '../ui/primitives';
+import { layout, makeStyles, radius, shadow, space, type, useColors } from '../ui/theme';
+import { MessageBook, fetchMessages } from './messages';
 import { readMessages, writeMessages } from './messageStore';
 
 let book: MessageBook | null = null;
@@ -53,10 +57,13 @@ function openLink(url: string) {
 const record = (event: 'message shown' | 'message tapped' | 'message closed', m: AppMessageView) =>
   analytics.action(event, { messageId: m.id, style: m.style });
 
-export function MessageHost({ children }: { children: React.ReactNode }) {
+export function MessageHost({ children, held = false }: { children: React.ReactNode; held?: boolean }) {
   const insets = useSafeAreaInsets();
-  const [popup, setPopup] = useState<AppMessageView | null>(null);
-  const [banner, setBanner] = useState<AppMessageView | null>(null);
+  // What's due, kept while `held`, and on screen otherwise.
+  const [popupDue, setPopup] = useState<AppMessageView | null>(null);
+  const [bannerDue, setBanner] = useState<AppMessageView | null>(null);
+  const popup = held ? null : popupDue;
+  const banner = held ? null : bannerDue;
 
   useEffect(() => {
     // The demo has no server to ask.
@@ -136,24 +143,6 @@ export function MessageHost({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** The message's button: in its colour, with words that read on it, or the app's own blue. */
-function ActionButton({ message, onPress }: { message: AppMessageView; onPress: () => void }) {
-  const color = useColors();
-  const s = useStyles();
-  const background = message.accent ?? color.accent;
-  const ink = message.accent ? (inkOn(message.accent) === 'light' ? '#FFFFFF' : '#111418') : color.onAccent;
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={message.action!.label}
-      style={({ pressed }) => [s.action, { backgroundColor: background }, pressed && { opacity: 0.85 }]}
-    >
-      <Text style={[s.actionText, { color: ink }]}>{message.action!.label}</Text>
-    </Pressable>
-  );
-}
-
 function Popup({ message, onAct, onClose }: { message: AppMessageView; onAct: () => void; onClose?: () => void }) {
   const s = useStyles();
   return (
@@ -181,16 +170,9 @@ function Popup({ message, onAct, onClose }: { message: AppMessageView; onAct: ()
             <Text style={s.title}>{message.title}</Text>
             {!!message.body && <Text style={s.body}>{message.body}</Text>}
             <View style={s.buttons}>
-              {message.action && <ActionButton message={message} onPress={onAct} />}
-              {onClose && (
-                <Pressable
-                  onPress={onClose}
-                  accessibilityRole="button"
-                  style={({ pressed }) => [s.later, pressed && { opacity: 0.6 }]}
-                >
-                  <Text style={s.laterText}>{message.dismissLabel ?? 'Not now'}</Text>
-                </Pressable>
-              )}
+              {/* Recorded as what they are, not as the words the admin site gave them. */}
+              {message.action && <Button label={message.action.label} track="Message button" variant="primary" onPress={onAct} />}
+              {onClose && <Button label={message.dismissLabel ?? 'Not now'} track="Message close" variant="quiet" onPress={onClose} />}
             </View>
           </View>
         </View>
@@ -203,11 +185,9 @@ function Banner({ message, onAct, onClose }: { message: AppMessageView; onAct: (
   const color = useColors();
   const s = useStyles();
   const insets = useSafeAreaInsets();
-  const accent = message.accent ?? color.accent;
   return (
     <View style={[s.bannerWrap, { paddingTop: insets.top + space.sm }]}>
       <View style={s.banner} accessibilityRole="summary">
-        <View style={[s.stripe, { backgroundColor: accent }]} />
         <View style={{ flex: 1, gap: 2 }}>
           <Text style={s.bannerTitle} numberOfLines={1}>
             {message.title}
@@ -219,7 +199,7 @@ function Banner({ message, onAct, onClose }: { message: AppMessageView; onAct: (
           )}
           {message.action && (
             <Pressable onPress={onAct} accessibilityRole="link" style={s.bannerAction}>
-              <Text style={[s.bannerActionText, { color: accent }]}>{message.action.label}</Text>
+              <Text style={s.bannerActionText}>{message.action.label}</Text>
             </Pressable>
           )}
         </View>
@@ -229,26 +209,24 @@ function Banner({ message, onAct, onClose }: { message: AppMessageView; onAct: (
   );
 }
 
+/** The app's dialog (Dialog in primitives.tsx), with room for an image across its top. */
 const useStyles = makeStyles((color) => ({
-  backdrop: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(10, 14, 22, 0.5)' },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: space.xl },
+  backdrop: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: color.scrim },
+  center: { flex: 1, justifyContent: 'center', padding: space.xl },
   card: {
     width: '100%',
-    maxWidth: 400,
+    maxWidth: layout.dialogWidth,
+    alignSelf: 'center',
     backgroundColor: color.surface,
-    borderRadius: radius.lg + 4,
+    borderRadius: radius.lg,
     overflow: 'hidden',
     ...shadow,
   },
   image: { width: '100%', aspectRatio: 16 / 9, backgroundColor: color.surfaceSunken },
   content: { padding: space.xl, gap: space.sm },
-  title: { ...type.title, fontSize: 21, color: color.ink },
+  title: { ...type.title, color: color.ink, marginBottom: space.xs },
   body: { ...type.body, color: color.inkMuted },
   buttons: { gap: space.xs, marginTop: space.md },
-  action: { minHeight: 48, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space.lg },
-  actionText: { fontSize: 16, fontWeight: '600' },
-  later: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  laterText: { ...type.body, fontWeight: '500', color: color.inkMuted },
 
   // In the layout, above the app, which starts where it ends.
   bannerWrap: { paddingHorizontal: space.md, paddingBottom: space.sm },
@@ -257,15 +235,13 @@ const useStyles = makeStyles((color) => ({
     alignItems: 'flex-start',
     gap: space.md,
     padding: space.md,
-    paddingLeft: space.md + 2,
+    paddingLeft: space.lg,
     borderRadius: radius.lg,
     backgroundColor: color.surface,
-    overflow: 'hidden',
     ...shadow,
   },
-  stripe: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 4 },
   bannerTitle: { ...type.heading, color: color.ink },
   bannerBody: { ...type.caption, fontSize: 13, lineHeight: 18, color: color.inkMuted },
   bannerAction: { alignSelf: 'flex-start', marginTop: space.xs, paddingVertical: 2 },
-  bannerActionText: { ...type.label, fontSize: 14, fontWeight: '600' },
+  bannerActionText: { ...type.label, fontSize: 14, fontWeight: '600', color: color.accent },
 }));

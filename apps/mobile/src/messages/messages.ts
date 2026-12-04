@@ -3,12 +3,11 @@
  * what's been shown (messages.ts in @sattle/core has the rules).
  *
  * At each open the app asks the server for what's meant for it now
- * (GET /messages, public, so an update reaches someone still on the welcome
- * screen). Offline, or with the server down, it goes by the last list it was
- * sent, checked again here against its times and this version: an app just
- * updated isn't shown the update it has made. What each message has done on
- * this device stays here and never reaches the server, beyond the usage
- * record's "message shown" and "message tapped".
+ * (GET /messages). Offline, or with the server down, it goes by the last
+ * list it was sent, checked again here against its times and this version:
+ * an app just updated isn't shown the update it has made. What each message
+ * has done on this device stays here and never reaches the server, beyond
+ * the usage record's "message shown", "message tapped" and "message closed".
  *
  * Nothing here imports React Native, so it runs under vitest.
  */
@@ -136,16 +135,4 @@ export class MessageBook {
   private write() {
     this.store.write(serializeSaved(this.saved));
   }
-}
-
-/** Light or dark words, whichever reads on `hex` (#rrggbb): for an action button in the admin's colour. */
-export function inkOn(hex: string): 'light' | 'dark' {
-  const n = parseInt(hex.slice(1), 16);
-  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((c) => {
-    const v = c / 255;
-    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-  });
-  const luminance = 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
-  // White on it reads at 4.5:1 or better below this; dark ink above.
-  return luminance < 0.179 ? 'light' : 'dark';
 }
