@@ -46,7 +46,7 @@ import {
 import type { AppEnv, Ctx } from '../context';
 import { transaction } from '../db';
 import { parse } from '../http';
-import { receivable } from '../payments';
+import { payableIn } from '../payments';
 import { idempotency } from '../middleware';
 import { applyProof, hashOfPreimage, ProofBody, readPreimage } from '../proof';
 import { newId, nowIso } from '../repo';
@@ -103,7 +103,7 @@ export function payLinkRoutes({ db, repo, payments, wallets }: Ctx) {
       reason: g.name,
       amount: link.amount,
       currency: g.currency,
-      payable: receivable(payments, payee),
+      payable: payableIn(payments, g, payee),
       ...(upiOnLink(wallets, g, payee) ? { upi: true } : {}),
       ...(claim ? { upiClaim: claim.status } : {}),
       ...(claim?.anotherWay ? { claimAnotherWay: true as const } : {}),
@@ -161,7 +161,7 @@ export function payLinkRoutes({ db, repo, payments, wallets }: Ctx) {
       if (settledElsewhere(link)) return undefined;
       if (!owed(link, g)) throw new SattleError('link_expired', 'This has already been settled.');
       const payee = repo.member(link.toMemberId)!;
-      const lightning = receivable(payments, payee);
+      const lightning = payableIn(payments, g, payee);
       const upi = upiOnLink(wallets, g, payee);
       if (!lightning && !upi) {
         throw new SattleError('member_cannot_receive', `${payee.displayName} has nowhere to receive this yet.`);

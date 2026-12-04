@@ -9,7 +9,15 @@
 
 import { randomBytes } from 'node:crypto';
 
-import { buildQuote, canReceive, type Member, type PaymentMode, type Settlement } from '@sattle/core';
+import {
+  buildQuote,
+  canReceive,
+  settledByMarking,
+  type Group,
+  type Member,
+  type PaymentMode,
+  type Settlement,
+} from '@sattle/core';
 
 import type { Repo } from './repo';
 
@@ -29,6 +37,14 @@ export interface PaymentBackend {
 /** Whether `payments` can pay this member now. Every route asks this before it starts a payment. */
 export function receivable(payments: PaymentBackend, member: Member): boolean {
   return payments.canReceive ? payments.canReceive(member) : canReceive(member, payments.mode);
+}
+
+/**
+ * Whether a debt to this member in `g` can be paid over Lightning now. Never
+ * in a group kept in dollars: those are only marked settled (settledByMarking).
+ */
+export function payableIn(payments: PaymentBackend, g: Group, member: Member): boolean {
+  return !settledByMarking(g.currency) && receivable(payments, member);
 }
 
 export interface SimulatedOptions {

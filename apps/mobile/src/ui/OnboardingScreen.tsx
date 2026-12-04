@@ -9,7 +9,10 @@
  * someone reaches it: splitting, that only one of them needs the app, and the
  * ways to settle up. It asks nothing and changes nothing. The ways to settle
  * up are only those that go with the currencies they use (payWays): someone
- * who only uses rupees never reads about Lightning here either.
+ * who only uses rupees never reads about Lightning here either, and someone
+ * who only uses dollars reads that a debt is marked settled, since nothing
+ * is paid in the app. Its example amounts are in dollars for someone whose
+ * new groups start in dollars, and in rupees otherwise.
  *
  * It is shown once. Reaching the end or skipping is what the device
  * remembers (tourStore); someone who closes the app halfway gets it again.
@@ -19,7 +22,7 @@ import React, { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { useScreenView } from '../analytics/useScreenView';
-import { usePayWays } from '../prefs/useCurrencyPrefs';
+import { useCurrencyPrefs, usePayWays } from '../prefs/useCurrencyPrefs';
 import { Amount, Avatar, Badge, Button, Card, Divider, Screen } from './primitives';
 import { makeStyles, radius, space, type } from './theme';
 
@@ -83,24 +86,36 @@ function Step({ title, body, children }: { title: string; body: string; children
 }
 
 /**
+ * The tour's money: in dollars for someone whose new groups start in them, a
+ * tenth as many so a dinner costs what one does, and in rupees otherwise.
+ */
+function useTourMoney(): { currency: string; scale: number } {
+  const { newGroups } = useCurrencyPrefs();
+  return newGroups === 'USD' ? { currency: 'USD', scale: 0.1 } : { currency: 'INR', scale: 1 };
+}
+
+/**
  * Two spends between three people, and what they come to. The amounts are
  * what the ledger gives: ₹3,000 in all is ₹1,000 each, so you, having paid
- * ₹2,400, are owed ₹1,400, and Riya, having paid ₹600, owes ₹400.
+ * ₹2,400, are owed ₹1,400, and Riya, having paid ₹600, owes ₹400. In dollars,
+ * each is a tenth of that.
  */
 function Split() {
   const s = useStyles();
+  const { currency, scale } = useTourMoney();
+  const money = (paise: number) => ({ amount: paise * scale, currency });
   return (
     <Step
       title="Split bills without the maths"
       body="Start a group for a trip, a flat or a night out. Add what each of you paid, and Sattle works out who owes whom."
     >
       <Card style={{ padding: 0 }}>
-        <Spend name="Dinner" meta="You paid · split 3 ways" amount={240_000} />
+        <Spend name="Dinner" meta="You paid · split 3 ways" {...money(240_000)} />
         <Divider />
-        <Spend name="Cab" meta="Riya paid · split 3 ways" amount={60_000} />
+        <Spend name="Cab" meta="Riya paid · split 3 ways" {...money(60_000)} />
         <View style={s.result}>
-          <Owes name="Kabir" amount={100_000} />
-          <Owes name="Riya" amount={40_000} />
+          <Owes name="Kabir" {...money(100_000)} />
+          <Owes name="Riya" {...money(40_000)} />
         </View>
       </Card>
       <Text style={s.note}>Split equally, by amount, by parts, by percent or by item. Every split shows each person’s part before you save it.</Text>
@@ -110,10 +125,13 @@ function Split() {
 
 function NoApp() {
   const s = useStyles();
+  const { lightning, upi } = usePayWays();
+  // Dollars alone: nothing is paid from the link, only marked paid once it has been.
+  const fromLink = lightning || upi ? 'pay it from their browser' : 'mark it paid from their browser once they have';
   return (
     <Step
       title="Only one of you needs the app"
-      body="Add your friends by name. Send the group’s link to your chat, and they see what they owe and pay it from their browser. Nothing to install, nothing to sign up for."
+      body={`Add your friends by name. Send the group’s link to your chat, and they see what they owe and ${fromLink}. Nothing to install, nothing to sign up for.`}
     >
       <Card style={{ padding: 0 }}>
         <Person name="You" meta="In app" />
@@ -133,8 +151,28 @@ function NoApp() {
 function Settle() {
   const s = useStyles();
   const { lightning, upi } = usePayWays();
+  const dollars = useCurrencyPrefs().uses.includes('USD');
   // What they could add under Account to be paid, in the ways they use.
   const getPaid = [upi && 'a UPI ID', lightning && 'a Lightning wallet or a Lightning address'].filter(Boolean).join(', ');
+  // Dollars alone: nothing is paid in the app, so there is nothing to offer and nothing to set up.
+  if (!getPaid) {
+    return (
+      <Step
+        title="Settle up your way"
+        body="Pay what you owe however you like. The money goes straight from you to them: Sattle never holds it or moves it."
+      >
+        <Card style={{ gap: space.md }}>
+          <Way
+            title="Cash, a bank transfer, any app"
+            body="Once you’ve paid, tap Mark as settled on the debt. Anyone in the group can, and the history says who did."
+          />
+        </Card>
+        <Text style={s.note}>
+          Nothing settles by itself: a balance only moves when someone in the group marks the debt settled.
+        </Text>
+      </Step>
+    );
+  }
   return (
     <Step
       title="Settle up your way"
@@ -159,6 +197,15 @@ function Settle() {
             <Divider />
           </>
         )}
+        {dollars && (
+          <>
+            <Way
+              title="Dollars"
+              body="Pay however you like, then tap Mark as settled. Nothing in a dollar group settles by itself."
+            />
+            <Divider />
+          </>
+        )}
         <Way title="Cash, or anything else" body="The person who was paid marks it settled." />
       </Card>
       <Text style={s.note}>
@@ -169,7 +216,7 @@ function Settle() {
   );
 }
 
-function Spend({ name, meta, amount }: { name: string; meta: string; amount: number }) {
+function Spend({ name, meta, amount, currency }: { name: string; meta: string; amount: number; currency: string }) {
   const s = useStyles();
   return (
     <View style={s.row}>
@@ -177,18 +224,18 @@ function Spend({ name, meta, amount }: { name: string; meta: string; amount: num
         <Text style={s.rowName}>{name}</Text>
         <Text style={s.rowMeta}>{meta}</Text>
       </View>
-      <Amount minor={amount} size="md" />
+      <Amount minor={amount} currency={currency} size="md" />
     </View>
   );
 }
 
-function Owes({ name, amount }: { name: string; amount: number }) {
+function Owes({ name, amount, currency }: { name: string; amount: number; currency: string }) {
   const s = useStyles();
   return (
     <View style={s.owes}>
       <Avatar name={name} />
       <Text style={[s.rowText, { flex: 1 }]}>{name} owes you</Text>
-      <Amount minor={amount} size="md" net />
+      <Amount minor={amount} currency={currency} size="md" net />
     </View>
   );
 }

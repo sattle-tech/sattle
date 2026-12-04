@@ -19,7 +19,7 @@ import { test as base, expect, type BrowserContext, type Page } from '@playwrigh
 import { Api } from './api';
 import { API_URL, WEB_URL } from './env';
 
-export type Currency = 'INR' | 'BTC';
+export type Currency = 'INR' | 'USD' | 'BTC';
 
 /**
  * Every one-time tip seen, as the app keeps it once Skip or Got it ends the
@@ -41,7 +41,7 @@ export interface DeviceOptions {
   getPaidDone?: boolean;
   /** An account's token, as a device signed in with it holds it. */
   token?: string;
-  /** The currencies this device's owner uses, as the Account screen stores them. Default: both. */
+  /** The currencies this device's owner uses, as the Account screen stores them. Default: unset, which is all of them. */
   currencies?: Currency[];
   /** Light or dark, as Account stores it. */
   appearance?: 'system' | 'light' | 'dark';

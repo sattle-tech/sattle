@@ -58,7 +58,7 @@ export async function duo(
   device: DeviceFn,
   input: {
     group?: string;
-    currency?: 'INR' | 'BTC';
+    currency?: 'INR' | 'USD' | 'BTC';
     simplifyDebts?: boolean;
     others?: string[];
     spends?: Spend[];

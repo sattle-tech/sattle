@@ -8,12 +8,13 @@
  *   links between them: one person can join as the same member from more
  *   than one device, each an account of its own (members.ts).
  * - Debt is in the group's currency, in its smallest unit: paise for a group
- *   kept in rupees, sats for one kept in bitcoin (currency.ts). A rupee debt
- *   becomes sats only inside a Quote, pinned at quote time.
+ *   kept in rupees, cents for dollars, sats for one kept in bitcoin
+ *   (currency.ts). A rupee debt becomes sats only inside a Quote, pinned at
+ *   quote time. A dollar debt never does: it is only marked settled.
  */
 
-/** `INR`, or `BTC` for a group counted in sats. */
-export type Currency = 'INR' | 'BTC' | string;
+/** `INR`, `USD`, or `BTC` for a group counted in sats. */
+export type Currency = 'INR' | 'USD' | 'BTC' | string;
 
 export interface User {
   id: string;

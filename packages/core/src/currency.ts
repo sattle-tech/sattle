@@ -3,21 +3,40 @@
  * and shown.
  *
  * Every amount is a whole number of the currency's smallest unit: paise for
- * rupees, sats for bitcoin. A bitcoin group is counted in sats from end to
- * end. That is the unit people who use it think in, and whole coins would
- * put eight decimals on a dinner.
+ * rupees, cents for dollars, sats for bitcoin. A bitcoin group is counted in
+ * sats from end to end. That is the unit people who use it think in, and
+ * whole coins would put eight decimals on a dinner.
+ *
+ * A group kept in dollars is only counted here (settledByMarking): Sattle
+ * moves no dollars, so its debts are paid outside the app and marked settled.
  */
 
 import { numberFormat } from './formats';
 
-/** What the app offers. The first is what a group was kept in before there was a choice. */
-export const SUPPORTED_CURRENCIES = ['INR', 'BTC'] as const;
+/** What the app offers, in the order it lists them. The first is what a group was kept in before there was a choice. */
+export const SUPPORTED_CURRENCIES = ['INR', 'USD', 'BTC'] as const;
 
 export type SupportedCurrency = (typeof SUPPORTED_CURRENCIES)[number];
 
 export const BITCOIN = 'BTC';
 
+export const DOLLARS = 'USD';
+
 export const isBitcoin = (currency: string) => currency === BITCOIN;
+
+/**
+ * Whether a debt in this currency is only ever settled by someone marking it
+ * settled. Dollars are: Sattle moves no dollars, and doesn't turn a dollar
+ * debt into sats over Lightning either. Nothing in such a group settles by
+ * itself; a balance moves only when someone in the group says it was paid.
+ */
+export const settledByMarking = (currency: string) => currency === DOLLARS;
+
+/** The sign written before an amount typed in a currency kept in coins and notes. Sats are written after, as a word. */
+const SIGNS: Record<string, string> = { INR: '₹', USD: '$' };
+
+/** "₹", "$". The code itself for a currency without one here. */
+export const currencySign = (currency: string): string => SIGNS[currency] ?? currency;
 
 export const isSupportedCurrency = (value: unknown): value is SupportedCurrency =>
   SUPPORTED_CURRENCIES.includes(value as SupportedCurrency);

@@ -27,7 +27,7 @@
  * unevenly opens it as amounts.
  *
  * Amounts are typed in the group's currency: rupees with paise after the
- * point, or whole sats in a group kept in bitcoin.
+ * point, dollars with cents, or whole sats in a group kept in bitcoin.
  *
  * A new expense is split equally between everyone, and leaving someone out
  * is in the sheet, which people miss. So the first time a device adds one, a
@@ -46,6 +46,7 @@ import {
   amountAsTyped,
   dateFormat,
   canChangeExpense,
+  currencySign,
   whoCanChangeExpense,
   formatAmount,
   isBitcoin,
@@ -62,6 +63,7 @@ import { useScreenView } from '../analytics/useScreenView';
 import { useAppData, useGroupSnapshot } from '../data/useAppData';
 import { useBack } from './backNavigation';
 import { Coachmarks, type Coachmark } from './Coachmarks';
+import { currencyName } from './CurrencyPicker';
 import {
   Avatar,
   ConfirmButton,
@@ -505,7 +507,7 @@ export function AddExpenseScreen({
 
         <View pointerEvents={locked ? 'none' : 'auto'} style={[{ gap: space.md }, locked && { opacity: 0.55 }]}>
           <View style={s.amountRow}>
-            {!sats && <Text style={s.amountSymbol}>₹</Text>}
+            {!sats && <Text style={s.amountSymbol}>{currencySign(currency)}</Text>}
             <TextInput
               ref={amountField}
               style={s.amountInput}
@@ -514,7 +516,7 @@ export function AddExpenseScreen({
               placeholder="0"
               placeholderTextColor={color.inkFaint}
               keyboardType={keyboard}
-              accessibilityLabel={sats ? 'Amount in sats' : 'Amount in rupees'}
+              accessibilityLabel={`Amount in ${sats ? 'sats' : currencyName(currency).toLowerCase()}`}
               autoFocus={focusAtOnce}
               // Enter goes on to what it was for, with the keyboard still up.
               returnKeyType="next"
@@ -704,7 +706,7 @@ export function AddExpenseScreen({
                   </Pressable>
                   {field && (
                     <View style={s.fieldWrap}>
-                      {way === 'exact' && !sats && <Text style={s.fieldAffix}>₹</Text>}
+                      {way === 'exact' && !sats && <Text style={s.fieldAffix}>{currencySign(currency)}</Text>}
                       <TextInput
                         style={s.field}
                         value={raw(way, m.id)}
@@ -907,7 +909,7 @@ function ItemSplit({
                     accessibilityLabel={`Item ${n + 1}`}
                   />
                   <View style={s.fieldWrap}>
-                    {!sats && <Text style={s.fieldAffix}>₹</Text>}
+                    {!sats && <Text style={s.fieldAffix}>{currencySign(currency)}</Text>}
                     <TextInput
                       style={[s.field, { width: 88 }]}
                       value={it.price}

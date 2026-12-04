@@ -17,7 +17,8 @@
  * owed, only that they've joined, and it too is a word they confirm. Nothing
  * here can change the group, and the page can't tell who is looking, so
  * every debt gets the same buttons: paying someone else's is allowed and
- * harmless.
+ * harmless. In a group kept in dollars nothing can be paid from here
+ * (settledByMarking), so Mark as paid is all there is.
  *
  * It is also the way in. Join group, at the top beside the group's name,
  * opens /join/<token>, with the same token, where someone says which of the
@@ -38,6 +39,7 @@ import {
   SattleError,
   formatAmount,
   joinPath,
+  settledByMarking,
   upiPayUri,
   type GroupGuestDebt,
   type GroupGuestExpense,
@@ -317,8 +319,9 @@ export function GroupGuestScreen({ token, onBack, onJoin }: GroupGuestScreenProp
       </View>
 
       <Text style={s.note}>
-        You’re seeing this group through its shared link. You can pay what you owe from here, but only the people in
-        the group can change it.
+        {settledByMarking(data.currency)
+          ? 'You’re seeing this group through its shared link. Once you’ve paid what you owe, mark it as paid here. Only the people in the group can change it.'
+          : 'You’re seeing this group through its shared link. You can pay what you owe from here, but only the people in the group can change it.'}
       </Text>
     </Screen>
   );
@@ -372,6 +375,8 @@ function DebtCard({
   const claimed = debt.upiClaim === 'pending';
   const canPay = (debt.payable || debt.upi) && !claimed;
   const canMark = debt.markable && !claimed;
+  // Dollars are paid outside Sattle, every time: marking it paid isn't the other way, it's the way.
+  const byMarking = settledByMarking(currency);
   return (
     <Card style={{ padding: space.md, gap: space.sm }}>
       <View style={s.debtRow}>
@@ -385,7 +390,8 @@ function DebtCard({
       </View>
       {claimed && (
         <Text style={s.indented}>
-          Someone said this was {debt.claimAnotherWay ? 'paid another way' : 'paid by UPI'}. Waiting for {debt.to} to
+          Someone said this was {debt.claimAnotherWay ? (byMarking ? 'paid' : 'paid another way') : 'paid by UPI'}. Waiting
+          for {debt.to} to
           confirm it arrived.
         </Text>
       )}
@@ -397,9 +403,13 @@ function DebtCard({
       )}
       {!debt.payable && !debt.upi && !claimed && (
         <Text style={s.indented}>
-          {debt.markable
-            ? `${debt.to} can’t be paid here yet. If you’ve paid them another way, mark it as paid.`
-            : `${debt.to} can’t be paid here yet. Settle with them directly.`}
+          {byMarking
+            ? debt.markable
+              ? `Pay ${debt.to} however you like, then mark it as paid.`
+              : `Pay ${debt.to} however you like. Someone in the group marks it settled in the app.`
+            : debt.markable
+              ? `${debt.to} can’t be paid here yet. If you’ve paid them another way, mark it as paid.`
+              : `${debt.to} can’t be paid here yet. Settle with them directly.`}
         </Text>
       )}
       {(canPay || canMark) && (
@@ -464,9 +474,13 @@ function DebtCard({
       {marking && canMark && (
         // Their yes is only their word, as with UPI: the page has no login, and the person owed confirms.
         <View style={[s.indentedBlock, s.asked]}>
-          <Text style={s.askedTitle}>Paid {debt.to} another way?</Text>
+          <Text style={s.askedTitle}>
+            Paid {debt.to}
+            {byMarking ? '' : ' another way'}?
+          </Text>
           <Text style={s.caption}>
-            Cash, UPI to their number, anything outside Sattle. If you paid {debt.to} the{' '}
+            {byMarking ? 'Cash, a bank transfer, any app.' : 'Cash, UPI to their number, anything outside Sattle.'} If
+            you paid {debt.to} the{' '}
             {formatAmount(debt.amount, currency)}, say so here. {debt.to} confirms it arrived, and then it’s settled.
           </Text>
           <Button label="Yes, I’ve paid" variant="primary" busy={marking.saying} onPress={onMarkedPaid} />

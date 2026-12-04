@@ -14,7 +14,8 @@
  * `ways` is what Account shows: the ways to pay they use, and anything they
  * have set up. Someone who never chose bitcoin isn't given the Lightning
  * questions, nor someone who never chose rupees the UPI ones, and the
- * questions that remain are worded for what they do use. Nostr goes with
+ * questions that remain are worded for what they do use. Someone who uses
+ * dollars gets how a dollar group is settled: by marking it, and only that. Nostr goes with
  * bitcoin (showsNostr): without it, the account answers leave out signing in
  * with a Nostr key and the group's backup on relays.
  *
@@ -28,7 +29,7 @@ import { Platform, Pressable, Text, View } from 'react-native';
 import type { PayWays } from '@sattle/core';
 import { analytics } from '../analytics/analytics';
 import { useScreenView } from '../analytics/useScreenView';
-import { useShowsNostr } from '../prefs/useCurrencyPrefs';
+import { useCurrencyPrefs, useShowsNostr } from '../prefs/useCurrencyPrefs';
 import { Card, Divider, Screen, SectionLabel } from './primitives';
 import { makeStyles, space, type } from './theme';
 
@@ -162,13 +163,25 @@ const UPI_FAQS: Faq[] = [
   },
 ];
 
+const DOLLAR_FAQS: Faq[] = [
+  {
+    question: 'How do I settle up in a dollar group?',
+    answer: [
+      'Pay the person you owe however you both like: cash, a bank transfer, any payment app. Sattle keeps the count and moves no dollars. Then tap Settle on the debt, and Mark as settled. The balance moves at once.',
+      'Nothing in a dollar group settles by itself, and it’s never paid over Lightning or by UPI. A balance moves only when someone in the group marks a debt settled. Anyone in the group can, the person owed included, and the group’s history says who did.',
+    ],
+  },
+];
+
 function groupFaqs({ lightning, upi }: PayWays, nostr: boolean): Faq[] {
-  const pay = lightning && upi ? 'over Lightning or by UPI' : upi ? 'by UPI' : 'over Lightning';
+  const pay = lightning && upi ? 'over Lightning or by UPI' : upi ? 'by UPI' : lightning ? 'over Lightning' : null;
   return [
     {
       question: 'What can someone with the group’s link do?',
       answer: [
-        `A group has no link until someone in it makes one, from Add people on the group screen. Whoever opens it sees every expense, each person’s share, everyone’s name and who owes whom, and can pay a debt ${pay}, or mark it as paid if they paid another way, like cash. They can’t add or change anything, and a payment they say they made counts only once the person owed confirms it. They can join, or ask to, as the group chooses under Manage.`,
+        `A group has no link until someone in it makes one, from Add people on the group screen. Whoever opens it sees every expense, each person’s share, everyone’s name and who owes whom, and can ${
+          pay ? `pay a debt ${pay}, or mark it as paid if they paid another way, like cash` : 'mark a debt as paid once they’ve paid it'
+        }. They can’t add or change anything, and a payment they say they made counts only once the person owed confirms it. They can join, or ask to, as the group chooses under Manage.`,
         'Anyone in the group can replace the link or turn it off. It can’t be guessed, but it can be forwarded.',
         'A pay link, opened from there for one debt, shows less: who owes whom, the group’s name, the amount and whether it’s paid.',
       ],
@@ -185,7 +198,7 @@ function groupFaqs({ lightning, upi }: PayWays, nostr: boolean): Faq[] {
     {
       question: 'Who can mark a debt settled by hand?',
       answer: [
-        'Anyone in the group, in the app: the person owed, the person paying, or someone else. Mark as settled records it with no proof asked, and nothing undoes it. On a debt you owe, it’s in the sheet that Pay or Options opens. On any other debt it’s under the debt in Who pays whom, and on one between two other people it asks first.',
+        'Anyone in the group, in the app: the person owed, the person paying, or someone else. Mark as settled records it with no proof asked, and nothing undoes it. On a debt you owe, it’s in the sheet that Pay, Options or Settle opens. On any other debt it’s under the debt in Who pays whom, and on one between two other people it asks first.',
         'Someone paying from the group’s link who paid another way, in cash or by UPI to a phone number, can tap Mark as paid there. It needs nothing set up by the person owed, only that they’ve joined, and it counts once they confirm it in the app.',
         'Either way it shows in the group’s history as settled outside the app, with the name of whoever marked it.',
       ],
@@ -211,10 +224,12 @@ export function FaqScreen({ onBack, ways }: FaqScreenProps) {
   useScreenView('FAQ');
   const s = useStyles();
   const nostr = useShowsNostr();
+  const dollars = useCurrencyPrefs().uses.includes('USD');
   return (
     <Screen title="FAQ" onBack={onBack}>
       {ways.lightning && <Section title="Lightning" faqs={LIGHTNING_FAQS} />}
       {ways.upi && <Section title="UPI" faqs={UPI_FAQS} />}
+      {dollars && <Section title="Dollars" faqs={DOLLAR_FAQS} />}
       <Section title="Groups and your account" faqs={groupFaqs(ways, nostr)} />
       <Text style={s.footer}>Every answer says what Sattle does today. If that changes, this changes with it.</Text>
     </Screen>

@@ -4,8 +4,9 @@
  *
  * Each currency says what comes with it, because that is what is really
  * being chosen: rupees bring UPI and bitcoin brings Lightning, and whatever
- * isn't ticked the app stops showing (payWays). The last one left can't be
- * unticked.
+ * isn't ticked the app stops showing (payWays). Dollars bring no way to pay:
+ * people pay each other outside Sattle and mark it settled. The last one
+ * left can't be unticked.
  *
  * CurrencyChips asks the same on the first screen, in a line of chips under
  * the name.
@@ -24,12 +25,22 @@ import { makeStyles, radius, space, type, useColors } from './theme';
 
 const OPTIONS: Array<{ currency: SupportedCurrency; mark: string; name: string; chip: string; detail: string }> = [
   { currency: 'INR', mark: '₹', name: 'Rupees', chip: '₹ · INR', detail: 'Keep bills in rupees and settle up by UPI.' },
+  {
+    currency: 'USD',
+    mark: '$',
+    name: 'Dollars',
+    chip: '$ · USD',
+    detail: 'Keep bills in dollars. Pay each other however you like, then mark it settled.',
+  },
   { currency: 'BTC', mark: 'sats', name: 'Bitcoin', chip: '₿ · BTC', detail: 'Keep bills in sats and settle up over Lightning.' },
 ];
 
 /** The currencies someone uses, by name, for wherever they pick one of them: never one they don't use. */
 export const currencyNames = (uses: readonly SupportedCurrency[]) =>
   OPTIONS.filter((o) => uses.includes(o.currency)).map((o) => ({ value: o.currency, label: o.name }));
+
+/** "Rupees", "Dollars", "Bitcoin": a currency by the name the app gives it. The code for one it doesn't offer. */
+export const currencyName = (currency: string) => OPTIONS.find((o) => o.currency === currency)?.name ?? currency;
 
 export function CurrencyPicker({
   prefs,
@@ -187,14 +198,25 @@ function Chip({
   );
 }
 
-/** What the choice so far does to the app, in a line. */
-function outcome({ uses }: CurrencyPrefs): string {
+/** What the choice so far does to the app, in a line or two. */
+export function outcome({ uses }: Pick<CurrencyPrefs, 'uses'>): string {
   const rupees = uses.includes('INR');
+  const dollars = uses.includes('USD');
   const bitcoin = uses.includes('BTC');
-  if (rupees && bitcoin) {
-    return 'You pick the currency for each new group. A rupee group can be settled by UPI or over Lightning, a bitcoin group over Lightning.';
+  if (uses.length > 1) {
+    return [
+      'You pick the currency for each new group.',
+      rupees && (bitcoin ? 'A rupee group is settled by UPI or over Lightning.' : 'A rupee group is settled by UPI.'),
+      dollars && 'A dollar group is marked settled once you’ve paid each other.',
+      bitcoin && 'A bitcoin group is settled over Lightning.',
+    ]
+      .filter(Boolean)
+      .join(' ');
   }
   if (rupees) return 'Your groups are in rupees and settled by UPI. Sattle keeps everything to do with Bitcoin out of your way.';
+  if (dollars) {
+    return 'Your groups are in dollars. Pay each other however you like, then mark it settled: Sattle keeps the count and moves no money. UPI and Bitcoin stay out of your way.';
+  }
   return 'Your groups are in sats and settled over Lightning. Sattle keeps UPI out of your way.';
 }
 
@@ -233,14 +255,15 @@ const useStyles = makeStyles((color) => ({
   outcome: { ...type.caption, color: color.inkMuted, lineHeight: 18 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: space.sm },
   // The edge is there, clear, when it's off, so a chip doesn't move as it's ticked.
+  // Three to a line on a phone, ticked or not.
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     minHeight: 48,
-    minWidth: 112,
+    minWidth: 96,
     justifyContent: 'center',
-    paddingHorizontal: space.xl,
+    paddingHorizontal: space.lg,
     borderRadius: radius.pill,
     borderWidth: 2,
     borderColor: 'transparent',

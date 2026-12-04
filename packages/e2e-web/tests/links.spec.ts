@@ -36,6 +36,7 @@ import {
   JOIN_CODE,
   groupLinkToken,
   groupWhereGhostOwesMe,
+  historySettled,
   openGroupPage,
   who,
 } from '../src/links.helpers';
@@ -753,10 +754,12 @@ test.describe('A group that approves joins', () => {
     await expect(yash.page.getByText(/^Waiting to join/)).toBeHidden({ timeout: 15_000 });
 
     // Picked the wrong name: picking the right one leaves one request, not two.
+    await historySettled(guest.page);
     await guest.page.goto(`/join/${token}`);
     await who(guest.page, 'Priya').click();
     await button(guest.page, 'Ask to join as Priya').click();
     await expect(guest.page.getByText('as Priya')).toBeVisible();
+    await historySettled(guest.page);
     await guest.page.goto(`/join/${token}`);
     await who(guest.page, 'Om').click();
     await button(guest.page, 'Ask to join as Om').click();

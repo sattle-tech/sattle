@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import { amountAsTyped, formatAmount, formatFiat, formatSats, isSupportedCurrency, parseAmount } from './currency';
+import {
+  amountAsTyped,
+  currencySign,
+  formatAmount,
+  formatFiat,
+  formatSats,
+  isSupportedCurrency,
+  parseAmount,
+  settledByMarking,
+} from './currency';
 
 describe('formatFiat', () => {
   it('formats rupees in Indian grouping', () => {
@@ -13,6 +22,12 @@ describe('formatAmount', () => {
   it('shows a rupee group in rupees', () => {
     expect(formatAmount(120_000, 'INR')).toBe('₹1,200');
     expect(formatAmount(120_000)).toBe('₹1,200');
+  });
+
+  it('shows a dollar group in dollars, with cents only when there are some', () => {
+    expect(formatAmount(120_000, 'USD')).toBe('$1,200');
+    expect(formatAmount(4_050, 'USD')).toBe('$40.50');
+    expect(formatAmount(1_200_000_00, 'USD')).toBe('$1,200,000');
   });
 
   it('shows a bitcoin group in whole sats, never as a fraction of a coin', () => {
@@ -43,6 +58,11 @@ describe('parseAmount', () => {
     expect(parseAmount('₹1,200.75', 'INR')).toBe(120_075);
   });
 
+  it('reads dollars into cents', () => {
+    expect(parseAmount('40', 'USD')).toBe(4_000);
+    expect(parseAmount('$1,200.75', 'USD')).toBe(120_075);
+  });
+
   it('reads sats as they are', () => {
     expect(parseAmount('15000', 'BTC')).toBe(15_000);
     expect(parseAmount('15,000 sats', 'BTC')).toBe(15_000);
@@ -66,7 +86,7 @@ describe('parseAmount', () => {
   });
 
   it('reads back what amountAsTyped wrote, so an edit opens on the amount saved', () => {
-    for (const [minor, currency] of [[120_075, 'INR'], [120_000, 'INR'], [15_000, 'BTC']] as const) {
+    for (const [minor, currency] of [[120_075, 'INR'], [120_000, 'INR'], [4_050, 'USD'], [15_000, 'BTC']] as const) {
       expect(parseAmount(amountAsTyped(minor, currency), currency)).toBe(minor);
     }
     expect(amountAsTyped(120_000, 'INR')).toBe('1200');
@@ -75,10 +95,28 @@ describe('parseAmount', () => {
 });
 
 describe('isSupportedCurrency', () => {
-  it('knows rupees and bitcoin, and nothing else', () => {
+  it('knows rupees, dollars and bitcoin, and nothing else', () => {
     expect(isSupportedCurrency('INR')).toBe(true);
+    expect(isSupportedCurrency('USD')).toBe(true);
     expect(isSupportedCurrency('BTC')).toBe(true);
-    expect(isSupportedCurrency('USD')).toBe(false);
+    expect(isSupportedCurrency('EUR')).toBe(false);
+    expect(isSupportedCurrency('usd')).toBe(false);
     expect(isSupportedCurrency(undefined)).toBe(false);
+  });
+});
+
+describe('settledByMarking', () => {
+  it('is dollars alone: rupees and bitcoin have ways to pay in the app', () => {
+    expect(settledByMarking('USD')).toBe(true);
+    expect(settledByMarking('INR')).toBe(false);
+    expect(settledByMarking('BTC')).toBe(false);
+  });
+});
+
+describe('currencySign', () => {
+  it('gives the sign typed before an amount, and the code where there is none', () => {
+    expect(currencySign('INR')).toBe('₹');
+    expect(currencySign('USD')).toBe('$');
+    expect(currencySign('EUR')).toBe('EUR');
   });
 });
