@@ -1162,7 +1162,9 @@ const useStyles = makeStyles((color) => ({
     paddingVertical: space.xs,
   },
   breakdownLabel: { ...type.caption, color: color.inkFaint },
-  breakdownValue: { ...type.caption, color: color.inkMuted, flexShrink: 1, textAlign: 'right' },
+  // Grows into the room the label leaves: measured to its own width, Android rounds a pixel off and
+  // drops the last word ("A shared link" read "A shared").
+  breakdownValue: { ...type.caption, color: color.inkMuted, flexGrow: 1, flexShrink: 1, textAlign: 'right' },
   breakdownNumeric: { ...type.amountSm, fontSize: 12 },
 
   skeleton: {
