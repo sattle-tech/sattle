@@ -2,29 +2,25 @@
  * UPI: settling a rupee debt outside Lightning.
  *
  * Someone puts their UPI ID on their account. Whoever owes them is shown it,
- * pays from their own UPI app, and tells us they did: a claim. Sattle can't
- * see the payment, since no bank or app tells a third party that one person
- * paid another, so a claim moves nothing. The person owed confirms it, which
- * makes it a settlement like "mark as settled", or says it didn't arrive.
- * It is the payee's word to give: only they can see whether it arrived.
+ * pays from their own UPI app, and the debt is settled on their side's word
+ * (/upi-payments). Sattle can't see the payment, since no bank or app tells a
+ * third party that one person paid another, so nobody is asked to confirm
+ * it: the group trusts each other's word, and a payment that never arrived
+ * is undone (canUndo, POST /settlements/:id/undo).
  *
- * There is one case where nobody is asked. On Android the UPI app that was
- * opened to pay hands back what happened, and when it says the payment went
- * through, the payer's phone reports that here with the ids the app gave
- * (/upi-payments). The debt is settled on the spot, on that app's word. The
- * server still can't see the payment: it is told so by the payer's phone and
- * takes it as true, which is the group's choice to trust each other's apps.
- * The ids are kept so anyone can check the payment against a statement.
+ * On Android the UPI app that was opened to pay hands back what happened, and
+ * when it says the payment went through, the payer's phone reports that here
+ * with the ids the app gave. The ids are kept so anyone can check the payment
+ * against a statement.
  *
  * Where no app says anything (an iPhone, a browser, a UPI app that stayed
  * quiet) the payer is asked instead, and their yes comes through the same
  * route, marked as theirs, with the reference their UPI app showed if they
- * typed it in. It settles the debt the same way, on their word.
+ * typed it in.
  *
- * The group's page also makes claims that say a debt was paid another way,
- * cash or UPI to a phone number (`anotherWay`, groupLinks.ts). They are
- * answered here like the rest; confirmed, the debt is settled outside the
- * app (rail `manual`) rather than paid by UPI.
+ * The shared links can say a debt was paid too, by UPI or another way (cash,
+ * UPI to a phone number): groupLinks.ts and payLinks.ts. That settles it the
+ * same way, marked as coming from a link.
  *
  * A UPI ID often holds a phone number, so it isn't in the member list.
  * Someone who owes that person right now can read it, and so can whoever
@@ -43,10 +39,8 @@ import {
   isHeldBy,
   parseUpiId,
   parseUpiReference,
-  type Debt,
   type Group,
   type Member,
-  type UpiClaim,
   type UpiOnGroupLink,
   type UpiPayee,
   type UpiProfile,
@@ -56,16 +50,7 @@ import type { AppEnv, Ctx } from '../context';
 import { transaction } from '../db';
 import { minor, parse } from '../http';
 import { idempotency } from '../middleware';
-import { newId, nowIso, type Repo } from '../repo';
-import {
-  checkNoPaymentUnderWay,
-  checkPayer,
-  checkSettlement,
-  debtsOf,
-  inProgressFor,
-  liveClaims,
-  newSettlement,
-} from '../settlementRules';
+import { checkPayer, checkSettlement, debtsOf, inProgressFor, newSettlement } from '../settlementRules';
 import type { WalletStore } from '../walletStore';
 
 const UpiBody = z.object({ upiId: z.string().max(320) });
@@ -74,13 +59,6 @@ const OnLinksBody = z.object({ on: z.boolean() });
 
 /** `null` is no choice for this group: it goes back to following the one for all of them. */
 const OnOneLinkBody = z.object({ on: z.boolean().nullable() });
-
-const ClaimBody = z.object({
-  fromMemberId: z.string(),
-  toMemberId: z.string(),
-  amount: minor,
-  reference: z.string().trim().min(1).max(64).optional(),
-});
 
 /** An id a UPI app handed back. Left out, not sent empty, when the app gave none. */
 const ReceiptId = z.string().trim().min(1).max(64).optional();
@@ -151,17 +129,6 @@ export const upiProfileOf = (wallets: WalletStore, userId: string): UpiProfile =
   onGroupLinks: wallets.upiOnLinks(userId),
 });
 
-/**
- * The claims member `meId` is part of in a group: the ones they made, and the
- * ones waiting on them. Only those a debt still has room for (liveClaims): the
- * app shows each on its debt, and one without could be neither seen nor
- * answered. GET /groups/:id/upi-claims, and part of GET /sync, which passes
- * the `debts` it has already worked out.
- */
-export function upiClaimsFor(repo: Repo, g: Group, meId: string, debts?: Debt[]): UpiClaim[] {
-  return liveClaims(repo, g, debts).filter((x) => x.fromMemberId === meId || x.toMemberId === meId);
-}
-
 export function upiRoutes({ db, repo, wallets }: Ctx) {
   const r = new Hono<AppEnv>();
   const once = idempotency(db);
@@ -175,12 +142,6 @@ export function upiRoutes({ db, repo, wallets }: Ctx) {
     const upiId = upiIdFor(wallets, payee);
     if (!upiId) throw new SattleError('member_cannot_receive', `${payee.displayName} hasn’t added a UPI ID.`);
     return upiId;
-  };
-
-  const findClaim = (id: string) => {
-    const claim = repo.upiClaim(id);
-    if (!claim) throw new SattleError('not_found', 'That UPI payment isn’t waiting any more.');
-    return claim;
   };
 
   const profileOf = (userId: string): UpiProfile => upiProfileOf(wallets, userId);
@@ -231,7 +192,7 @@ export function upiRoutes({ db, repo, wallets }: Ctx) {
     return c.json(upiOnLinkOf(wallets, me));
   });
 
-  /** Claims already made stay: the payer has paid, and the payee still has to say whether it arrived. */
+  /** Payments already settled to it stay settled. */
   r.delete('/me/upi', (c) => {
     wallets.setUpiId(c.get('user').id, null);
     return c.json(profileOf(c.get('user').id));
@@ -257,51 +218,6 @@ export function upiRoutes({ db, repo, wallets }: Ctx) {
     return c.json(body);
   });
 
-  /** The claims the user is part of in this group (upiClaimsFor). */
-  r.get('/groups/:id/upi-claims', (c) => {
-    const user = c.get('user');
-    const g = repo.groupForUser(c.req.param('id'), user.id);
-    const me = repo.memberForUser(g.id, user.id)!;
-    return c.json(upiClaimsFor(repo, g, me.id));
-  });
-
-  /**
-   * The payer says they paid over UPI. Returns 201 UpiClaim, `pending`. It
-   * takes the place of an earlier claim for the same debt, so paying again
-   * after being told it didn't arrive doesn't need the old one cleared.
-   *   not the payer, more than is owed, nothing owed   → as for any payment
-   *   the group isn't in rupees                        → 400 invalid_input
-   *   the payee hasn't given a UPI ID                  → 409 member_cannot_receive
-   *   a Lightning payment for it is under way          → 409 conflict
-   */
-  r.post('/groups/:id/upi-claims', once, async (c) => {
-    const user = c.get('user');
-    const g = repo.groupForUser(c.req.param('id'), user.id);
-    const body = parse(ClaimBody, await c.req.json());
-
-    const claim = transaction(db, () => {
-      const payee = checkSettlement(repo, g, body);
-      checkPayer(repo, body, user.id);
-      checkRupees(g);
-      upiIdOf(payee);
-      if (inProgressFor(repo, g, body)) {
-        throw new SattleError('conflict', 'A payment for this is already in progress. Wait for it to finish.');
-      }
-      const made: UpiClaim = {
-        id: newId('uc'),
-        groupId: g.id,
-        fromMemberId: body.fromMemberId,
-        toMemberId: body.toMemberId,
-        amount: body.amount,
-        reference: body.reference,
-        status: 'pending',
-        createdAt: nowIso(),
-      };
-      return repo.replaceUpiClaim(made);
-    });
-    return c.json(claim, 201);
-  });
-
   /**
    * The payer's side says a UPI payment went through. Either their UPI app
    * said so, and their phone reports it with the ids the app handed back, or
@@ -310,8 +226,7 @@ export function upiRoutes({ db, repo, wallets }: Ctx) {
    * the phone may name the app it was paid in (`paidWith`). The debt is
    * settled straight away: 201 Settlement, `manually_confirmed`, rail `upi`,
    * with what was given as `upi` and the payer as the one whose word it was.
-   * Nothing is asked of the person owed, and nothing undoes it. A claim
-   * waiting for the same debt goes, since this is the later word on it.
+   * Nothing is asked of the person owed, who can undo it if it never arrived.
    *   a reference that couldn't be one                 → 400 invalid_input
    *   not the payer, more than is owed, nothing owed   → as for any payment
    *   the group isn't in rupees                        → 400 invalid_input
@@ -338,7 +253,6 @@ export function upiRoutes({ db, repo, wallets }: Ctx) {
       if (inProgressFor(repo, g, body)) {
         throw new SattleError('conflict', 'A payment for this is already in progress. Wait for it to finish.');
       }
-      repo.dropUpiClaimFor({ groupId: g.id, ...body });
       return repo.insertSettlement({
         ...newSettlement(g, body, 'upi', 'manually_confirmed'),
         note: 'Paid by UPI',
@@ -355,67 +269,6 @@ export function upiRoutes({ db, repo, wallets }: Ctx) {
       });
     });
     return c.json(settlement, 201);
-  });
-
-  /**
-   * The person owed says it arrived. The claim becomes a settlement, already
-   * counted (`manually_confirmed`, rail `upi`, or `manual` for one marked as
-   * paid another way), and is gone. One they'd said didn't arrive can still
-   * be confirmed, if it turned up after all. For a
-   * claim said from a pay link, the settlement is tied to that link, which
-   * then shows it paid.
-   *   not the person owed                       → 400 invalid_input
-   *   less than that is owed now, or nothing    → 409 conflict
-   *   a Lightning invoice for it is still out   → 409 conflict
-   */
-  r.post('/upi-claims/:id/confirm', once, (c) => {
-    const user = c.get('user');
-    const claim = findClaim(c.req.param('id'));
-    const g = repo.groupForUser(claim.groupId, user.id);
-
-    const settlement = transaction(db, () => {
-      const payee = repo.member(claim.toMemberId)!;
-      if (!isHeldBy(payee, user.id)) {
-        throw new SattleError('invalid_input', `Only ${payee.displayName} can confirm this.`);
-      }
-      checkSettlement(repo, g, claim);
-      checkNoPaymentUnderWay(repo, g, claim);
-      const link = repo.payLinkOfUpiClaim(claim.id);
-      repo.deleteUpiClaim(claim.id);
-      const settled = repo.insertSettlement({
-        ...newSettlement(g, claim, claim.anotherWay ? 'manual' : 'upi', 'manually_confirmed'),
-        note: claim.anotherWay ? 'Paid another way' : claim.reference ? `Paid by UPI, ref ${claim.reference}` : 'Paid by UPI',
-        recordedByMemberId: payee.id,
-      });
-      if (link) repo.attachToPayLink(settled.id, link.token);
-      return settled;
-    });
-    return c.json(settlement);
-  });
-
-  /** The person owed says it didn't arrive. Returns the UpiClaim, `declined`, which the payer is then shown. */
-  r.post('/upi-claims/:id/decline', once, (c) => {
-    const user = c.get('user');
-    const claim = findClaim(c.req.param('id'));
-    repo.groupForUser(claim.groupId, user.id);
-    const payee = repo.member(claim.toMemberId)!;
-    if (!isHeldBy(payee, user.id)) {
-      throw new SattleError('invalid_input', `Only ${payee.displayName} can say whether this arrived.`);
-    }
-    return c.json(repo.setUpiClaimStatus(claim.id, 'declined'));
-  });
-
-  /** The payer takes it back: they didn't pay after all, or they've seen that it was declined. */
-  r.delete('/upi-claims/:id', once, (c) => {
-    const user = c.get('user');
-    const claim = findClaim(c.req.param('id'));
-    repo.groupForUser(claim.groupId, user.id);
-    const payer = repo.member(claim.fromMemberId)!;
-    if (!isHeldBy(payer, user.id)) {
-      throw new SattleError('invalid_input', `Only ${payer.displayName} can take this back.`);
-    }
-    repo.deleteUpiClaim(claim.id);
-    return c.json({ ok: true });
   });
 
   return r;

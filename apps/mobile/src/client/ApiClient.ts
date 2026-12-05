@@ -14,7 +14,6 @@ import {
   TERMINAL_STATUSES,
   type CreateGroupInput,
   type CreateSettlementInput,
-  type CreateUpiClaimInput,
   type Debt,
   type Expense,
   type ExpenseInput,
@@ -35,7 +34,6 @@ import {
   type ReportUpiPaymentInput,
   type Settlement,
   type SyncAnswer,
-  type UpiClaim,
   type UpiOnGroupLink,
   type UpiPayee,
   type UpiProfile,
@@ -224,15 +222,14 @@ export class ApiClient implements SattleClient {
     ]);
     const snapshots = await Promise.all(
       groups.filter((g) => !only || only.includes(g.id)).map(async (group) => {
-        const [members, expenses, settlements, upiClaims, pendingJoins] = await Promise.all([
+        const [members, expenses, settlements, pendingJoins] = await Promise.all([
           this.getMembers(group.id),
           this.getExpenses(group.id),
           this.getSettlements(group.id),
-          this.getUpiClaims(group.id),
           this.getPendingJoins(group.id),
         ]);
         // A server from before /sync kept no log either. Its changes are only in each group's history.
-        return { group, members, expenses, settlements, upiClaims, pendingJoins, log: [], changes: [] };
+        return { group, members, expenses, settlements, pendingJoins, log: [], changes: [] };
       })
     );
     return { version: '', user, groups: snapshots, joinRequests, upiProfile };
@@ -286,6 +283,9 @@ export class ApiClient implements SattleClient {
   submitProof(settlementId: string, preimage: string, idempotencyKey = newIdempotencyKey()) {
     return this.request<Settlement>('POST', `/settlements/${settlementId}/proof`, { preimage }, idempotencyKey);
   }
+  undoSettlement(settlementId: string, idempotencyKey = newIdempotencyKey()) {
+    return this.request<Settlement>('POST', `/settlements/${settlementId}/undo`, undefined, idempotencyKey);
+  }
   getLedgerBackup(groupId: string) {
     return this.request<LedgerBackup>('GET', `/groups/${groupId}/ledger`);
   }
@@ -316,8 +316,8 @@ export class ApiClient implements SattleClient {
   getPayLinkUpi(token: string) {
     return this.request<UpiPayee>('GET', `/s/${encodeURIComponent(token)}/upi`);
   }
-  async claimUpiFromPayLink(token: string, idempotencyKey = newIdempotencyKey()) {
-    await this.request('POST', `/s/${encodeURIComponent(token)}/upi-claims`, undefined, idempotencyKey);
+  payLinkPaidByUpi(token: string, idempotencyKey = newIdempotencyKey()) {
+    return this.request<GuestView>('POST', `/s/${encodeURIComponent(token)}/paid-by-upi`, undefined, idempotencyKey);
   }
   getGuestView(token: string) {
     return this.request<GuestView>('GET', `/s/${encodeURIComponent(token)}`);
@@ -377,10 +377,10 @@ export class ApiClient implements SattleClient {
   getGroupLinkUpi(token: string, ref: string) {
     return this.request<UpiPayee>('GET', `/g/${encodeURIComponent(token)}/debts/${encodeURIComponent(ref)}/upi`);
   }
-  async claimUpiFromGroupLink(token: string, ref: string, idempotencyKey = newIdempotencyKey()) {
+  async groupLinkPaidByUpi(token: string, ref: string, idempotencyKey = newIdempotencyKey()) {
     await this.request(
       'POST',
-      `/g/${encodeURIComponent(token)}/debts/${encodeURIComponent(ref)}/upi-claims`,
+      `/g/${encodeURIComponent(token)}/debts/${encodeURIComponent(ref)}/paid-by-upi`,
       undefined,
       idempotencyKey
     );
@@ -456,25 +456,9 @@ export class ApiClient implements SattleClient {
   getUpiPayee(groupId: string, memberId: string) {
     return this.request<UpiPayee>('GET', `/groups/${groupId}/members/${memberId}/upi`);
   }
-  getUpiClaims(groupId: string) {
-    return this.request<UpiClaim[]>('GET', `/groups/${groupId}/upi-claims`);
-  }
-  createUpiClaim(input: CreateUpiClaimInput, idempotencyKey = newIdempotencyKey()) {
-    const { groupId, ...body } = input;
-    return this.request<UpiClaim>('POST', `/groups/${groupId}/upi-claims`, body, idempotencyKey);
-  }
   reportUpiPayment(input: ReportUpiPaymentInput, idempotencyKey = newIdempotencyKey()) {
     const { groupId, ...body } = input;
     return this.request<Settlement>('POST', `/groups/${groupId}/upi-payments`, body, idempotencyKey);
-  }
-  confirmUpiClaim(claimId: string, idempotencyKey = newIdempotencyKey()) {
-    return this.request<Settlement>('POST', `/upi-claims/${claimId}/confirm`, undefined, idempotencyKey);
-  }
-  declineUpiClaim(claimId: string, idempotencyKey = newIdempotencyKey()) {
-    return this.request<UpiClaim>('POST', `/upi-claims/${claimId}/decline`, undefined, idempotencyKey);
-  }
-  async withdrawUpiClaim(claimId: string, idempotencyKey = newIdempotencyKey()) {
-    await this.request('DELETE', `/upi-claims/${claimId}`, undefined, idempotencyKey);
   }
   disconnectWallet() {
     return this.request<WalletConnection>('DELETE', '/me/wallet');

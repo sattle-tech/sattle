@@ -748,18 +748,23 @@ export function AppearancePicker() {
  *                       payment needs a matching preimage (lnurl.ts verify,
  *                       proof.ts); the manual route lets anyone in the group settle
  *                       a debt by hand, keeping who (routes/settlements.ts
- *                       recordedByMemberId); routes/upi.ts: a
- *                       claim is a row in upi_claims, not a settlement, and the
- *                       payee's confirm makes one; so does /upi-payments, where the
- *                       payer's phone passes on a UPI app's success (Android only:
- *                       upi/launchUpi.android.ts) or the payer's own yes, with the
- *                       reference if they typed one (useSettleFlow confirmPaid,
- *                       checked by parseUpiReference)
+ *                       recordedByMemberId); routes/upi.ts /upi-payments settles
+ *                       one too, where the payer's phone passes on a UPI app's
+ *                       success (Android only: upi/launchUpi.android.ts) or the
+ *                       payer's own yes, with the reference if they typed one
+ *                       (useSettleFlow confirmPaid, checked by parseUpiReference);
+ *                       any of those, but not a Lightning payment, can be undone
+ *                       by the payer, the payee or whoever marked it
+ *                       (routes/settlements.ts POST /settlements/:id/undo,
+ *                       canUndo in core settlementState.ts)
  *   Group data          migrations/001_init.sql: plain columns, no encryption
  *   Who can see what    routes/groupLinks.ts: no row in group_links until POST
  *                       /groups/:id/link, guestView, and nothing under /g/ that
- *                       writes to the group; /paid-another-way makes a claim, which
- *                       the payee confirms in routes/upi.ts; routes/payLinks.ts guestView, and its randomBytes(16)
+ *                       writes to the group's expenses; /paid-another-way and
+ *                       /paid-by-upi there and in routes/payLinks.ts settle at
+ *                       once, with viaLink, and the payee can undo them
+ *                       (routes/settlements.ts, canUndo in core settlementState.ts);
+ *                       routes/payLinks.ts guestView, and its randomBytes(16)
  *                       token; walletStore.ts upi_id, and
  *                       GET /groups/:id/members/:memberId/upi refuses anyone who
  *                       doesn't owe them; routes/groupLinks.ts gives it under /g/
@@ -789,7 +794,7 @@ export function TrustModel({ ways }: { ways: PayWays }) {
     lightning
       ? 'A Lightning payment counts as paid when the payee’s own wallet says the invoice was settled, or with the payment proof: a code the payer’s wallet gets when it pays, which matches the invoice and can’t be made up.'
       : 'Sattle can’t see money move, so a debt is settled on someone’s word, not proof.',
-    'Anyone in the group can mark a debt as settled. It’s their word, and the group’s history says who it was.',
+    'Anyone in the group can mark a debt as settled. It’s their word, and the group’s history says who it was. If it wasn’t paid, the two people in it, or whoever marked it, can undo it.',
     upi &&
       // An iPhone hears nothing from a UPI app, and the App Store turns down an app that names Android.
       (Platform.OS === 'ios'
@@ -853,7 +858,7 @@ export function TrustModel({ ways }: { ways: PayWays }) {
           title="Who can see what"
           body={`Anyone holding a group’s link sees every expense, every name and who owes whom. They can ${
             lightning || upi ? 'pay a debt, or mark it as paid' : 'mark a debt as paid'
-          }, which counts only once the person owed confirms it, but they can’t change anything. A pay link shows one debt: who owes whom, the group’s name, the amount and whether it’s paid.${
+          }, which counts at once; the person owed can undo it if it never arrived. They can’t change anything else. A pay link shows one debt: who owes whom, the group’s name, the amount and whether it’s paid.${
             upi ? ' Your UPI ID is shown to people who owe you, and to anyone holding one of your groups’ links unless you turn that off.' : ''
           } Neither link can be guessed, but both can be forwarded.`}
         />

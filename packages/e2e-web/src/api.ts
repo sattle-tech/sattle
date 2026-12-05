@@ -20,7 +20,6 @@ import type {
   Member,
   PendingJoin,
   Settlement,
-  UpiClaim,
   UpiProfile,
   User,
 } from '@sattle/core';
@@ -236,9 +235,6 @@ export class Api {
   }
   setReceiveAddress(address: string) {
     return this.put<{ address: string | null }>('/me/receive-address', { address });
-  }
-  upiClaims(groupId: string) {
-    return this.get<UpiClaim[]>(`/groups/${groupId}/upi-claims`);
   }
 
   // -- shortcuts ------------------------------------------------------------------

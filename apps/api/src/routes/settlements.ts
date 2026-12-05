@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 
-import { SattleError, settledByMarking } from '@sattle/core';
+import { SattleError, canUndo, settledByMarking } from '@sattle/core';
 
 import type { AppEnv, Ctx } from '../context';
 import { transaction } from '../db';
@@ -9,7 +9,7 @@ import { minor, parse } from '../http';
 import { receivable } from '../payments';
 import { idempotency } from '../middleware';
 import { applyProof, ProofBody, readPreimage } from '../proof';
-import { checkNoPaymentUnderWay, checkPayer, checkSettlement, debtsOf, inProgressFor, newSettlement } from '../settlementRules';
+import { checkNoPaymentUnderWay, checkPayer, checkSettlement, inProgressFor, newSettlement } from '../settlementRules';
 
 const SettlementBody = z.object({
   fromMemberId: z.string(),
@@ -70,18 +70,14 @@ export function settlementRoutes({ db, repo, payments }: Ctx) {
    * Anyone in the group may record it, the payer included. Whoever does is kept with it, and the history names them.
    *   a Lightning payment for it is under way → 409 conflict: it could still
    *                                             be paid, and then it's paid twice
-   * Settling all that's owed answers a UPI payment someone said they made for
-   * it, so that goes. A part leaves it waiting on the rest.
    */
   r.post('/groups/:id/settlements/manual', once, async (c) => {
     const user = c.get('user');
     const g = repo.groupForUser(c.req.param('id'), user.id);
     const body = parse(ManualBody, await c.req.json());
     const settlement = transaction(db, () => {
-      const owed = debtsOf(repo, g).find((d) => d.fromMemberId === body.fromMemberId && d.toMemberId === body.toMemberId);
       checkSettlement(repo, g, body);
       checkNoPaymentUnderWay(repo, g, body);
-      if (owed && body.amount >= owed.amount) repo.dropUpiClaimFor({ groupId: g.id, ...body });
       return repo.insertSettlement({
         ...newSettlement(g, body, 'manual', 'manually_confirmed'),
         note: body.note,
@@ -89,6 +85,49 @@ export function settlementRoutes({ db, repo, payments }: Ctx) {
       });
     });
     return c.json(settlement, 201);
+  });
+
+  /**
+   * Undoes a payment settled on someone's word: marked settled, or a UPI
+   * payment the payer's side or a shared link said went through. It no longer
+   * counts, so what it paid is owed again, and the history keeps both it and
+   * its undoing. Only the payer, the person owed, or whoever recorded it may
+   * (canUndo). Returns the Settlement, `undone`.
+   *   paid over Lightning                     → 409 conflict: the money moved
+   *   a Lightning payment not settled         → 409 conflict: nothing to undo
+   *   not one of those three                  → 400 invalid_input
+   *   undone already                          → 200, unchanged
+   */
+  r.post('/settlements/:id/undo', once, (c) => {
+    const user = c.get('user');
+    const settlement = transaction(db, () => {
+      const s = repo.settlement(c.req.param('id'));
+      if (!s) throw new SattleError('not_found', 'That payment doesn’t exist.');
+      repo.groupForUser(s.groupId, user.id);
+      if (s.status === 'undone') return s;
+      if (s.status === 'confirmed') {
+        throw new SattleError('conflict', 'A payment over Lightning can’t be undone. The money has already moved.');
+      }
+      if (s.status !== 'manually_confirmed') {
+        throw new SattleError('conflict', 'This payment hasn’t been settled, so there’s nothing to undo.');
+      }
+      if (!canUndo(s, repo.members(s.groupId), user.id)) {
+        // Someone who marked it may have been removed since; the two in it never are.
+        const marker = s.recordedByMemberId && ![s.fromMemberId, s.toMemberId].includes(s.recordedByMemberId)
+          ? repo.member(s.recordedByMemberId)
+          : undefined;
+        const name = (id: string) => repo.member(id)!.displayName;
+        throw new SattleError(
+          'invalid_input',
+          `Only ${name(s.fromMemberId)} or ${name(s.toMemberId)}${
+            marker ? `, or ${marker.displayName} who marked it,` : ''
+          } can undo this.`
+        );
+      }
+      repo.undoSettlement(s.id, repo.memberForUser(s.groupId, user.id)!.id);
+      return repo.settlement(s.id)!;
+    });
+    return c.json(settlement);
   });
 
   /**

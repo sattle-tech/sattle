@@ -7,7 +7,8 @@
  * something has to wait for a payment to finish.
  */
 
-import { TERMINAL_STATUSES, type Debt, type Settlement } from './types';
+import { TERMINAL_STATUSES, type Debt, type Member, type Settlement } from './types';
+import { isHeldBy } from './members';
 
 export function isInProgress(s: Pick<Settlement, 'status' | 'quote'>): boolean {
   if (TERMINAL_STATUSES.includes(s.status)) return false;
@@ -33,4 +34,30 @@ export function liveInvoiceFor(
       s.toMemberId === debt.toMemberId &&
       s.amount === debt.amount
   );
+}
+
+/**
+ * Whether a payment can be undone, and by whom.
+ *
+ * Only one settled on someone's word (`manually_confirmed`): marked settled,
+ * or a UPI payment the payer's side, or someone on a shared link, said went
+ * through. Nobody is asked to confirm those, so undoing is how a wrong one is
+ * put right. A Lightning payment can't be: the money did reach the person
+ * owed, and the books would then say it hadn't.
+ *
+ * The two people it is between can, the payer to take back a mistake and the
+ * person owed to say it never arrived, and so can whoever recorded it, if
+ * that was someone else. `members` is everyone in the group, `userId` who is
+ * asking. The server holds to the same rule.
+ */
+export function canUndo(
+  s: Pick<Settlement, 'status' | 'fromMemberId' | 'toMemberId' | 'recordedByMemberId'>,
+  members: readonly Member[],
+  userId: string
+): boolean {
+  if (s.status !== 'manually_confirmed') return false;
+  return [s.fromMemberId, s.toMemberId, s.recordedByMemberId].some((id) => {
+    const m = id ? members.find((x) => x.id === id) : undefined;
+    return m ? isHeldBy(m, userId) : false;
+  });
 }

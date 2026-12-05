@@ -9,6 +9,7 @@
  */
 
 import type { Page } from '@playwright/test';
+import type { Settlement } from '@sattle/core';
 
 import { ancestor, button, clipboard, groupTab, openGroup, tokenOf } from '../src/actions';
 import { expect, test } from '../src/fixtures';
@@ -186,7 +187,7 @@ test.describe('The pay page', () => {
 });
 
 test.describe('A pay link paid by UPI', () => {
-  test('asks which way, mints nothing until told, and waits for the person owed to confirm', async ({ person, device, api }) => {
+  test('asks which way, mints nothing until told, and I’ve paid settles it at once', async ({ person, device, api }) => {
     test.slow();
     const yash = await person('Yash');
     const { group } = await groupWhereGhostOwesMe(yash.api, { name: 'Goa trip', me: 'Yash', debtor: 'Om' });
@@ -215,37 +216,30 @@ test.describe('A pay link paid by UPI', () => {
     ).toBeVisible();
     await expect(button(guest.page, 'Pay with Lightning instead')).toBeVisible();
     await button(guest.page, 'I’ve paid').click();
-    await expect(guest.page.getByText('Waiting for Yash')).toBeVisible();
-    await expect(guest.page.getByText('Paid by UPI. Yash will confirm it arrived.')).toBeVisible();
+    await expect(guest.page.getByText('Marked as paid', { exact: true })).toBeVisible();
+    await expect(guest.page.getByText('Yash can undo it if it didn’t arrive. Nothing else to do — you can close this.')).toBeVisible();
     await expect(button(guest.page, 'Pay by UPI')).toBeHidden();
 
-    // With a UPI payment said to be made, asking for an invoice mints nothing.
-    const opened = await api.raw<{ settlement?: unknown; upiClaim?: string }>(
+    // Settled: asking for an invoice now mints nothing, and shows the payment.
+    const opened = await api.raw<{ settlement?: Settlement }>(
       'POST',
       `/s/${link.token}/open`,
       { rail: 'lightning' },
       { token: null, key: `e2e-${link.token}` }
     );
     expect(opened.status).toBe(200);
-    expect(opened.body.upiClaim).toBe('pending');
-    expect(opened.body.settlement).toBeUndefined();
-
-    await openGroup(yash.page, 'Goa trip', { reload: true });
-    await groupTab(yash.page, 'Settle up');
-    await expect(
-      yash.page.getByText('Someone on a shared link says Om paid you ₹300 by UPI', { exact: true })
-    ).toBeVisible();
-    await button(yash.page, 'Got it').click();
-    await expect(yash.page.getByText('Everyone’s square. Nothing to pay.', { exact: true })).toBeVisible();
-
-    await expect(guest.page.getByText('Settled', { exact: true })).toBeVisible({ timeout: 20_000 });
-    await expect(guest.page.getByText('This has been settled. Nothing else to do — you can close this.')).toBeVisible();
+    expect(opened.body.settlement).toMatchObject({ status: 'manually_confirmed' });
     const settlements = await yash.api.settlements(group.id);
     expect(settlements).toHaveLength(1);
-    expect(settlements[0]).toMatchObject({ rail: 'upi', status: 'manually_confirmed', note: 'Paid by UPI' });
+    expect(settlements[0]).toMatchObject({ rail: 'upi', status: 'manually_confirmed', note: 'Paid by UPI', viaLink: true });
+
+    // Nothing waits on Yash.
+    await openGroup(yash.page, 'Goa trip', { reload: true });
+    await groupTab(yash.page, 'Settle up');
+    await expect(yash.page.getByText('Everyone’s square. Nothing to pay.', { exact: true })).toBeVisible();
   });
 
-  test('turned down, the page says so and offers both ways again; Lightning instead goes to the invoice', async ({
+  test('undone by the person owed, the link offers both ways again; Lightning instead goes to the invoice', async ({
     person,
     device,
   }) => {
@@ -259,16 +253,13 @@ test.describe('A pay link paid by UPI', () => {
     await openPayPage(guest.page, link.token);
     await button(guest.page, 'Pay by UPI').click();
     await button(guest.page, 'I’ve paid').click();
-    await expect(guest.page.getByText('Waiting for Yash')).toBeVisible();
+    await expect(guest.page.getByText('Marked as paid', { exact: true })).toBeVisible();
 
-    await openGroup(yash.page, 'Goa trip', { reload: true });
-    await groupTab(yash.page, 'Settle up');
-    await button(yash.page, 'Didn’t arrive').click();
-    await expect(yash.page.getByText('You said Om’s UPI payment of ₹300 didn’t arrive.')).toBeVisible();
+    const [made] = await yash.api.settlements(group.id);
+    await yash.api.post(`/settlements/${made.id}/undo`);
 
-    await expect(guest.page.getByText('The UPI payment didn’t arrive')).toBeVisible({ timeout: 20_000 });
-    await expect(guest.page.getByText('Yash says it didn’t reach them. Check with them before paying again.')).toBeVisible();
-    await expect(button(guest.page, 'Pay by UPI')).toBeVisible();
+    await guest.page.reload();
+    await expect(button(guest.page, 'Pay by UPI')).toBeVisible({ timeout: 20_000 });
     await expect(button(guest.page, 'Pay with Lightning')).toBeVisible();
 
     // The other way, from the UPI panel: the invoice is minted now.
@@ -278,7 +269,6 @@ test.describe('A pay link paid by UPI', () => {
     await expect(guest.page.getByText('Getting a fresh invoice…')).toBeVisible();
     await expect(button(guest.page, 'Open your wallet')).toBeVisible({ timeout: 15_000 });
     await expect(guest.page.getByText('Paid', { exact: true })).toBeVisible({ timeout: 15_000 });
-    await expect(yash.page.getByText('Everyone’s square. Nothing to pay.', { exact: true })).toBeVisible({ timeout: 15_000 });
   });
 });
 

@@ -1,6 +1,6 @@
 /**
  * A group's history: every expense added, changed or removed, every debt
- * settled, and every change to the group itself (its log), newest first.
+ * settled or undone, and every change to the group itself (its log), newest first.
  *
  * It isn't kept anywhere as a history. The expenses say how each reads now,
  * the changes say what every edit and removal did, and the settlements say
@@ -49,8 +49,12 @@ export function buildHistory(
     );
   }
   for (const s of settlements) {
-    if (!LEDGER_STATUSES.includes(s.status)) continue;
+    // One that was undone stays where it was paid, and its undoing is an entry of its own.
+    if (!LEDGER_STATUSES.includes(s.status) && s.status !== 'undone') continue;
     entries.push({ kind: 'settled', id: `settled-${s.id}`, at: s.updatedAt, byMemberId: s.recordedByMemberId, settlement: s });
+    if (s.undone) {
+      entries.push({ kind: 'settlement_undone', id: `undone-${s.id}`, at: s.undone.at, byMemberId: s.undone.byMemberId, settlement: s });
+    }
   }
   for (const l of log) {
     entries.push({ kind: 'group_changed', id: `log-${l.id}`, at: l.at, byMemberId: l.byMemberId, change: l.change });
