@@ -67,6 +67,8 @@ export function syncRoutes(ctx: Ctx) {
           members: membersOf(ctx, group.id),
           expenses: repo.expenses(group.id),
           settlements: repo.settlements(group.id),
+          // App builds up to v0.2.9 read this on every debt row and crash without it. Nothing makes claims any more.
+          upiClaims: [],
           pendingJoins: pendingJoinsOf(repo, group.id, user.id),
           log: repo.groupLog(group.id),
           changes: repo.expenseChanges(group.id),

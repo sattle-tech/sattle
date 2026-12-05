@@ -248,6 +248,15 @@ describe('a pay link paid by UPI', () => {
     expect((await open(token)).body.settlement?.status).toBe('manually_confirmed');
   });
 
+  it('settles it at the old path too, for a page loaded before this server', async () => {
+    await addUpi();
+    const token = makeLink();
+    const said = await call<GuestView>(undefined, 'POST', `/s/${token}/upi-claims`);
+    expect(said.status).toBe(201);
+    expect(said.body.settlement).toMatchObject({ amount: 120_000, status: 'manually_confirmed' });
+    expect(await omOwes()).toBe(0);
+  });
+
   it('can be paid again once the person owed undoes it', async () => {
     await addUpi();
     const token = makeLink();

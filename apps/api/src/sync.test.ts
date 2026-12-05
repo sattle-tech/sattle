@@ -122,6 +122,9 @@ describe('GET /sync', () => {
         expect(JSON.stringify(g.members)).toBe(await get(`${at}/members`));
         expect(JSON.stringify(g.expenses)).toBe(await get(`${at}/expenses`));
         expect(JSON.stringify(g.settlements)).toBe(await get(`${at}/settlements`));
+        // Always empty, for app builds up to v0.2.9, which crash without it.
+        expect(g.upiClaims).toEqual([]);
+        expect(JSON.stringify(g.upiClaims)).toBe(await get(`${at}/upi-claims`));
         expect(JSON.stringify(g.pendingJoins)).toBe(await get(`${at}/join-requests`));
         expect(JSON.stringify(g.log)).toBe(await get(`${at}/log`));
       }

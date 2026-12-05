@@ -28,7 +28,7 @@
 
 import { randomBytes } from 'node:crypto';
 
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 
 import {
@@ -221,9 +221,11 @@ export function payLinkRoutes({ db, repo, payments, wallets }: Ctx) {
    * person owed can undo it if it never arrived.
    *   as for /upi above
    *   a Lightning payment for it is under way    → 409 conflict
+   * Also at /s/:token/upi-claims, where a page loaded before this server
+   * still sends it.
    */
-  r.post('/s/:token/paid-by-upi', once, (c) => {
-    const link = findLink(c.req.param('token'));
+  const paidByUpi = (c: Context<AppEnv>) => {
+    const link = findLink(c.req.param('token')!);
     const settled = transaction(db, () => {
       const { g } = upiDebt(link);
       if (inProgressFor(repo, g, link)) {
@@ -238,7 +240,9 @@ export function payLinkRoutes({ db, repo, payments, wallets }: Ctx) {
       return made;
     });
     return c.json(guestView(link, settled), 201);
-  });
+  };
+  r.post('/s/:token/paid-by-upi', once, paidByUpi);
+  r.post('/s/:token/upi-claims', once, paidByUpi);
 
   return r;
 }

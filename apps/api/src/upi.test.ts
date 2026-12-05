@@ -400,6 +400,28 @@ describe('POST /groups/:id/upi-payments', () => {
   });
 });
 
+describe('what app builds up to v0.2.9 still ask for', () => {
+  it('answers a group’s UPI claims with none, for members only', async () => {
+    const { call, base, riya, kabir, signUp } = await setup();
+    expect(await call('GET', `${base}/upi-claims`, undefined, kabir.token)).toEqual({ status: 200, body: [] });
+    expect(await call('GET', `${base}/upi-claims`, undefined, riya.token)).toEqual({ status: 200, body: [] });
+    const stranger = await signUp('Zoe');
+    expect((await call('GET', `${base}/upi-claims`, undefined, stranger.token)).status).toBe(404);
+  });
+
+  it('settles a debt the group page says was paid by UPI at the old path, as at the new one', async () => {
+    const { call, base, riya, mAman, kabirOwes } = await setup();
+    const token = (await call<{ token: string }>('POST', `${base}/link`, undefined, riya.token)).body.token;
+    const debts = async () => (await call<GroupGuestView>('GET', `/g/${token}`)).body.debts;
+    const ref = (await debts()).find((d) => d.from === 'Aman')!.ref;
+    expect(await call('POST', `/g/${token}/debts/${ref}/upi-claims`)).toEqual({ status: 201, body: { ok: true } });
+    expect((await debts()).map((d) => d.from)).toEqual(['Kabir']);
+    const [made] = (await call<Settlement[]>('GET', `${base}/settlements`, undefined, riya.token)).body;
+    expect(made).toMatchObject({ fromMemberId: mAman, rail: 'upi', status: 'manually_confirmed', viaLink: true });
+    expect(await kabirOwes()).toBe(1000);
+  });
+});
+
 describe('UPI on a group link', () => {
   /** Riya shares the group link. Answers with helpers for the page. */
   async function shared() {

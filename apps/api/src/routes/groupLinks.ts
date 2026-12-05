@@ -32,7 +32,7 @@
 
 import { createHash, randomBytes } from 'node:crypto';
 
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 
 import {
   SattleError,
@@ -238,15 +238,19 @@ export function groupLinkRoutes({ db, repo, payments, wallets }: Ctx) {
    * `{ ok: true }`.
    *   as for /upi above
    *   a Lightning payment for it is under way    → 409 conflict
+   * Also at /g/:token/debts/:ref/upi-claims, where app builds up to v0.2.9,
+   * which open group links themselves, send it.
    */
-  r.post('/g/:token/debts/:ref/paid-by-upi', once, (c) => {
-    const link = findLink(c.req.param('token'));
+  const paidByUpi = (c: Context<AppEnv>) => {
+    const link = findLink(c.req.param('token')!);
     transaction(db, () => {
-      const { g, debt } = upiPayee(link, c.req.param('ref'));
+      const { g, debt } = upiPayee(link, c.req.param('ref')!);
       sayPaid(g, debt, false);
     });
     return c.json({ ok: true }, 201);
-  });
+  };
+  r.post('/g/:token/debts/:ref/paid-by-upi', once, paidByUpi);
+  r.post('/g/:token/debts/:ref/upi-claims', once, paidByUpi);
 
   /**
    * Public. Someone on the page marks the debt as paid, for money that went
