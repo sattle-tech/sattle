@@ -178,16 +178,17 @@ export interface RateSource {
 /**
  * `upi` is a payment made outside Sattle, from the payer's UPI app to the
  * payee's UPI ID. Nothing can check it. It becomes a settlement, already
- * `manually_confirmed`, in one of two ways:
+ * `manually_confirmed`, straight away, on someone's word:
  *
- * - The payer says they paid (a UpiClaim), and the payee says it arrived.
  * - On Android the payer's UPI app itself says the payment went through, and
- *   hands back its ids (UpiReceipt). That settles it straight away, on the
- *   app's word, with nothing for the payee to do.
+ *   hands back its ids (UpiReceipt).
  * - Where no app says anything (an iPhone, a browser, an Android UPI app that
- *   stayed quiet), the payer is asked whether it went through. Their yes
- *   settles it the same way, with the reference their UPI app showed them
- *   kept when they give one.
+ *   stayed quiet), the payer is asked whether it went through, and their yes
+ *   settles it, with the reference their UPI app showed them kept when they
+ *   give one.
+ * - Someone on a shared link, the group's or a pay link, says it was paid.
+ *
+ * Nobody is asked to confirm it. If it was wrong, it is undone (canUndo).
  */
 export type Rail = 'in_app' | 'lightning_address' | 'invoice' | 'manual' | 'upi';
 
@@ -198,13 +199,16 @@ export type SettlementStatus =
   | 'confirmed'
   | 'failed'
   | 'expired'
-  | 'manually_confirmed';
+  | 'manually_confirmed'
+  /** It was settled on someone's word, and then undone (Settlement.undone). It no longer counts. */
+  | 'undone';
 
 export const TERMINAL_STATUSES: readonly SettlementStatus[] = [
   'confirmed',
   'failed',
   'expired',
   'manually_confirmed',
+  'undone',
 ];
 
 /** The only statuses the ledger counts. */
@@ -263,20 +267,30 @@ export interface Settlement {
   failureReason?: string;
   /**
    * Whose word settled it, when it was settled on someone's word: whoever
-   * marked it settled, or confirmed that the UPI payment arrived. For a UPI
-   * payment settled on the payer's app's word (`upi`), the payer. Absent for a
-   * Lightning payment, which nobody vouches for, and for one recorded before
-   * this was kept.
+   * marked it settled. For a UPI payment settled on the payer's side's word
+   * (`upi`), the payer. Absent for a Lightning payment, which nobody vouches
+   * for, for one said on a shared link (`viaLink`), whose holder isn't known,
+   * and for one recorded before this was kept.
    */
   recordedByMemberId?: string;
   /**
-   * Set when this was settled because the payer's UPI app said the payment
-   * went through, without asking the person owed: what that app handed back.
-   * Absent for a UPI payment the person owed confirmed themselves.
+   * Said to be paid by someone on a shared link, the group's or a pay link,
+   * who didn't have to sign in. Who it was isn't known, so the history says
+   * where it came from instead.
+   */
+  viaLink?: true;
+  /**
+   * Set when this was settled because the payer's UPI app, or the payer, said
+   * the payment went through: what that app handed back, or what they typed.
    */
   upi?: UpiReceipt;
+  /** Set with status `undone`: who undid it, and when. */
+  undone?: { byMemberId: string; at: string };
   createdAt: string;
-  /** When it last changed status. Once it is settled, that is when it was paid or marked as paid. */
+  /**
+   * When it was settled, or else when it last changed status. Undoing it
+   * doesn't move this: `undone.at` says when that was.
+   */
   updatedAt: string;
 }
 
@@ -357,8 +371,13 @@ export type HistoryEntry = HistoryEntryBase &
     | { kind: 'expense_changed'; expense: Expense; before?: Expense }
     /** `before` is what was removed. */
     | { kind: 'expense_removed'; before?: Expense }
-    /** A debt paid. Only settlements the ledger counts: one that failed or ran out isn't here. */
+    /**
+     * A debt paid, at when it was paid. Settlements the ledger counts, and ones that did count until
+     * they were undone (status `undone`): one that failed or ran out isn't here.
+     */
     | { kind: 'settled'; settlement: Settlement }
+    /** A payment undone, at when it was undone, by whoever undid it. `settlement` is the one undone. */
+    | { kind: 'settlement_undone'; settlement: Settlement }
     /** The group itself changed (GroupLogEntry). */
     | { kind: 'group_changed'; change: GroupChange }
   );
@@ -415,14 +434,11 @@ export interface GuestView {
    * ID itself isn't here; getPayLinkUpi gives it.
    */
   upi?: boolean;
-  /** A UPI payment someone said they made for this debt, that the person owed hasn't confirmed. */
-  upiClaim?: UpiClaim['status'];
-  /** With `upiClaim`: it was marked as paid another way on the group's page, not said to be paid by UPI. */
-  claimAnotherWay?: true;
   /**
    * The latest payment this link started. Absent until an invoice is minted,
    * which waits for the payer to choose when the link can also be paid by UPI.
-   * A UPI payment said from the link shows here once the person owed confirms it.
+   * A UPI payment said from the link shows here at once. One that was undone
+   * doesn't: the link can be paid again.
    */
   settlement?: GuestSettlement;
 }
@@ -543,14 +559,10 @@ export interface GroupGuestDebt {
    * The ID itself isn't here; getGroupLinkUpi gives it for one debt.
    */
   upi?: boolean;
-  /** A UPI payment someone said they made for this debt, that the person owed hasn't confirmed. */
-  upiClaim?: UpiClaim['status'];
-  /** With `upiClaim`: it was marked as paid another way (UpiClaim.anotherWay), not said to be paid by UPI. */
-  claimAnotherWay?: true;
   /**
    * Whether the page can mark it as paid, for a payment made outside Sattle (cash, UPI to a phone
    * number). Whatever the person owed has set up, or hasn't: it only needs them to have joined, so
-   * there is someone to confirm it.
+   * there is someone who can undo it if it wasn't paid.
    */
   markable?: true;
 }
@@ -637,42 +649,6 @@ export interface UpiPayee {
 }
 
 /**
- * A payer's word that they paid a debt over UPI, or, from the group's page,
- * that it was paid another way (`anotherWay`). Nobody can check it, so it
- * moves no balance. The person owed either confirms it, which makes it a
- * settlement, or says it didn't arrive, which the payer is then shown.
- */
-export interface UpiClaim {
-  id: string;
-  groupId: string;
-  fromMemberId: string;
-  toMemberId: string;
-  /** Minor units. */
-  amount: number;
-  /** The reference the payer's UPI app handed back, when it gave one. A hint, not proof. */
-  reference?: string;
-  /** `declined`: the person owed said it didn't arrive. It stays until the payer has seen it. */
-  status: 'pending' | 'declined';
-  /** Made by someone on a shared link, the group's or a pay link, who may not be the payer. */
-  viaLink?: boolean;
-  /**
-   * Marked as paid on the group's page, for a payment made outside Sattle: cash, or UPI to a
-   * phone number. No UPI ID or Lightning address is needed for it. Confirmed, the debt is
-   * settled outside the app (rail `manual`), not paid by UPI. Always `viaLink`.
-   */
-  anotherWay?: true;
-  createdAt: string;
-}
-
-export interface CreateUpiClaimInput {
-  groupId: string;
-  fromMemberId: string;
-  toMemberId: string;
-  amount: number;
-  reference?: string;
-}
-
-/**
  * A UPI payment said to have gone through, by the payer's UPI app or by the
  * payer: the debt it paid, and what the app handed back or the payer typed.
  */
@@ -688,8 +664,8 @@ export interface ReportUpiPaymentInput extends UpiReceipt {
 /**
  * One group, whole: everything its screens are built from. Each part is what
  * the group's own route answers (GET /groups/:id, /members, /expenses,
- * /settlements, its UPI claims and its waiting joins), so a screen shows the
- * same thing whichever way it was read.
+ * /settlements and its waiting joins), so a screen shows the same thing
+ * whichever way it was read.
  */
 export interface GroupSnapshot {
   group: Group;
@@ -697,8 +673,6 @@ export interface GroupSnapshot {
   /** Oldest first, as GET /groups/:id/expenses lists them. */
   expenses: Expense[];
   settlements: Settlement[];
-  /** The UPI claims the user is part of here: the ones they made, and the ones waiting on them. */
-  upiClaims: UpiClaim[];
   /** Who is waiting to be let in, oldest first. */
   pendingJoins: PendingJoin[];
   /** What's changed about the group, and who changed it, oldest first (GET /groups/:id/log). */

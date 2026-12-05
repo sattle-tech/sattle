@@ -8,17 +8,18 @@
  * It only reads. Paying with Lightning hands one debt to the pay page
  * (GuestPayScreen), which is where the invoice is made and the wallet opens.
  * Paying by UPI, offered when the person owed allows it from shared links,
- * opens the UPI app or shows a QR here; then the page says it was paid, and
- * the person owed confirms it in the app. A browser hears nothing back from
- * a UPI app, so when someone comes back from one the page asks whether the
- * payment went through, and it still asks if the tab was reloaded while they
- * were away (useBackFromUpi). Mark as paid is for money that went another
- * way, cash or UPI to a phone number: it needs nothing set up by the person
- * owed, only that they've joined, and it too is a word they confirm. Nothing
- * here can change the group, and the page can't tell who is looking, so
- * every debt gets the same buttons: paying someone else's is allowed and
- * harmless. In a group kept in dollars nothing can be paid from here
- * (settledByMarking), so Mark as paid is all there is.
+ * opens the UPI app or shows a QR here; then the page says it was paid,
+ * which settles it at once. The person owed can undo it in the app if it
+ * never arrived. A browser hears nothing back from a UPI app, so when
+ * someone comes back from one the page asks whether the payment went
+ * through, and it still asks if the tab was reloaded while they were away
+ * (useBackFromUpi). Mark as paid is for money that went another way, cash or
+ * UPI to a phone number: it needs nothing set up by the person owed, only
+ * that they've joined, so there is someone to undo it, and it settles the
+ * debt at once too. The page can't change the group's spends, and it can't
+ * tell who is looking, so every debt gets the same buttons: paying someone
+ * else's is allowed. In a group kept in dollars nothing can be paid from
+ * here (settledByMarking), so Mark as paid is all there is.
  *
  * It is also the way in. Join group, at the top beside the group's name,
  * opens /join/<token>, with the same token, where someone says which of the
@@ -103,6 +104,8 @@ export function GroupGuestScreen({ token, onBack, onJoin }: GroupGuestScreenProp
   const [saying, setSaying] = useState(false);
   /** The debt whose Mark as paid is asking "paid another way?". */
   const [marking, setMarking] = useState<string | null>(null);
+  /** The debt just said to be paid here, which settled it: it has gone from the list, so the page says what happened. */
+  const [said, setSaid] = useState<Pick<GroupGuestDebt, 'from' | 'to' | 'amount'> | null>(null);
   /** The debt someone left this page to pay in a UPI app, once they're back: the one to ask about. */
   const back = useBackFromUpi(`g/${token}`);
 
@@ -167,24 +170,29 @@ export function GroupGuestScreen({ token, onBack, onJoin }: GroupGuestScreenProp
 
   // A tab that was reloaded while they were in the UPI app comes back with every panel shut. Open
   // the one for the debt they left to pay, so the question has its debt. If that debt was settled
-  // or said to be paid meanwhile, there is nothing left to ask.
+  // meanwhile, there is nothing left to ask.
   const cameBackFor = back.back;
   useEffect(() => {
     if (cameBackFor === null || !data) return;
     const debt = data.debts.find((d) => d.ref === cameBackFor);
-    if (!debt?.upi || debt.upiClaim === 'pending') return back.answered();
+    if (!debt?.upi) return back.answered();
     if (upi?.ref !== cameBackFor) void openUpi(cameBackFor);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cameBackFor, data]);
 
-  // Moves nothing: the person owed is asked whether it arrived.
+  /** The debt as the page shows it, for saying what was settled once it has gone from the list. */
+  const debtOf = (ref: string) => data?.debts.find((d) => d.ref === ref);
+
+  // Settles it at once. The person owed can undo it if it never arrived.
   const sayPaid = async (ref: string) => {
     setSaying(true);
     setFailed(null);
+    const debt = debtOf(ref);
     try {
-      await keys.run('upi-claim', { token, ref }, (k) => client.claimUpiFromGroupLink(token, ref, k));
+      await keys.run('upi-paid', { token, ref }, (k) => client.groupLinkPaidByUpi(token, ref, k));
       setUpi(null);
       back.answered();
+      if (debt) setSaid(debt);
     } catch (e) {
       setFailed({ ref, message: e instanceof Error ? e.message : 'Couldn’t send that. Try again.' });
     } finally {
@@ -204,13 +212,15 @@ export function GroupGuestScreen({ token, onBack, onJoin }: GroupGuestScreenProp
     setMarking(ref);
   };
 
-  // Moves nothing either: the person owed is asked whether they got it.
+  // Settles it at once too.
   const markPaid = async (ref: string) => {
     setSaying(true);
     setFailed(null);
+    const debt = debtOf(ref);
     try {
       await keys.run('mark-paid', { token, ref }, (k) => client.markPaidFromGroupLink(token, ref, k));
       setMarking(null);
+      if (debt) setSaid(debt);
     } catch (e) {
       setFailed({ ref, message: e instanceof Error ? e.message : 'Couldn’t send that. Try again.' });
     } finally {
@@ -272,6 +282,15 @@ export function GroupGuestScreen({ token, onBack, onJoin }: GroupGuestScreenProp
     >
       <View>
         <SectionLabel>Who owes what</SectionLabel>
+        {said && (
+          <View style={[s.asked, { marginBottom: space.sm }]}>
+            <Text style={s.askedTitle}>Marked as paid</Text>
+            <Text style={s.caption}>
+              {said.from} paid {said.to} {formatAmount(said.amount, data.currency)}. {said.to} can undo it if it didn’t
+              arrive.
+            </Text>
+          </View>
+        )}
         {data.debts.length === 0 ? (
           <Card>
             <Text style={s.body}>All settled. Nobody owes anything.</Text>
@@ -371,10 +390,8 @@ function DebtCard({
 }) {
   const color = useColors();
   const s = useStyles();
-  // Someone said it was paid, by UPI or another way. Paying again would pay twice, so the buttons wait with it.
-  const claimed = debt.upiClaim === 'pending';
-  const canPay = (debt.payable || debt.upi) && !claimed;
-  const canMark = debt.markable && !claimed;
+  const canPay = debt.payable || debt.upi;
+  const canMark = debt.markable;
   // Dollars are paid outside Sattle, every time: marking it paid isn't the other way, it's the way.
   const byMarking = settledByMarking(currency);
   return (
@@ -388,20 +405,7 @@ function DebtCard({
           <Amount minor={debt.amount} currency={currency} size="sm" />
         </View>
       </View>
-      {claimed && (
-        <Text style={s.indented}>
-          Someone said this was {debt.claimAnotherWay ? (byMarking ? 'paid' : 'paid another way') : 'paid by UPI'}. Waiting
-          for {debt.to} to
-          confirm it arrived.
-        </Text>
-      )}
-      {debt.upiClaim === 'declined' && (
-        <Text style={[s.indented, { color: color.danger }]}>
-          {debt.to} says the {debt.claimAnotherWay ? 'payment' : 'UPI payment'} didn’t arrive. Check with them before
-          paying again.
-        </Text>
-      )}
-      {!debt.payable && !debt.upi && !claimed && (
+      {!debt.payable && !debt.upi && (
         <Text style={s.indented}>
           {byMarking
             ? debt.markable
@@ -437,16 +441,17 @@ function DebtCard({
           )}
         </View>
       )}
-      {upi && !claimed && (
+      {upi && (
         <View style={[s.indentedBlock, { gap: space.sm }]}>
           {upi.asked ? (
             // Asked the moment they're back, so paying and then seeing nothing change isn't how it ends.
-            // Their yes is still only their word here: the page has no login, and the person owed confirms.
+            // Their yes is only their word here, as the page has no login: the person owed can undo it.
             <View style={s.asked}>
               <Text style={s.askedTitle}>Did the payment go through?</Text>
               <Text style={s.caption}>
                 Your UPI app doesn’t tell this page what happened. If you paid {debt.to} the{' '}
-                {formatAmount(debt.amount, currency)}, say so here. {debt.to} confirms it arrived, and then it’s settled.
+                {formatAmount(debt.amount, currency)}, say so here. That settles it, and {debt.to} can undo it if it
+                didn’t arrive.
               </Text>
               <Button label="Yes, I’ve paid" variant="primary" busy={upi.saying} onPress={onPaidByUpi} />
               <Button label="No, it didn’t go through" variant="quiet" disabled={upi.saying} onPress={onNotPaid} />
@@ -462,7 +467,7 @@ function DebtCard({
                 {Platform.OS === 'web'
                   ? copyToPayLine(formatAmount(debt.amount, currency))
                   : `Pay ${formatAmount(debt.amount, currency)}, then tap below.`}{' '}
-                {debt.to} confirms it arrived, and then it’s settled.
+                That settles it, and {debt.to} can undo it if it didn’t arrive.
               </Text>
               <Button label="I’ve paid" variant="primary" busy={upi.saying} onPress={onPaidByUpi} />
             </>
@@ -472,7 +477,7 @@ function DebtCard({
         </View>
       )}
       {marking && canMark && (
-        // Their yes is only their word, as with UPI: the page has no login, and the person owed confirms.
+        // Their yes is only their word, as with UPI: the page has no login, and the person owed can undo it.
         <View style={[s.indentedBlock, s.asked]}>
           <Text style={s.askedTitle}>
             Paid {debt.to}
@@ -481,7 +486,8 @@ function DebtCard({
           <Text style={s.caption}>
             {byMarking ? 'Cash, a bank transfer, any app.' : 'Cash, UPI to their number, anything outside Sattle.'} If
             you paid {debt.to} the{' '}
-            {formatAmount(debt.amount, currency)}, say so here. {debt.to} confirms it arrived, and then it’s settled.
+            {formatAmount(debt.amount, currency)}, say so here. That settles it, and {debt.to} can undo it if it
+            didn’t arrive.
           </Text>
           <Button label="Yes, I’ve paid" variant="primary" busy={marking.saying} onPress={onMarkedPaid} />
           <Button label="Cancel" variant="quiet" disabled={marking.saying} onPress={onMark} />

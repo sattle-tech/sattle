@@ -1,25 +1,32 @@
 /**
  * A group's history: every expense added, changed or removed, and every debt
- * settled, newest first. It opens from Settle up, where what it answers gets
- * asked: was this paid, when, and how do we know.
+ * settled or undone, newest first. It opens from Settle up, where what it
+ * answers gets asked: was this paid, when, and how do we know.
  *
  * A row says what happened, who did it and when. Tapping one opens the rest
  * in a sheet (HistoryEntrySheet). For a payment that is when it was paid or
  * marked as paid, how, and its proof if it has one: a Lightning payment does,
- * and one settled on someone's word has their name in its place. A UPI
- * payment settled because the payer's UPI app said it went through has the
- * ids that app handed back, to find it by in a statement, and one the payer
- * said went through has the reference they gave, if they gave one. For an
- * expense it is who paid and each person's part, and for a change, both sides
- * of it.
+ * and one settled on someone's word has their name in its place, or says it
+ * was said on a shared link, whose holder isn't known. A UPI payment settled
+ * because the payer's UPI app said it went through has the ids that app
+ * handed back, to find it by in a statement, and one the payer said went
+ * through has the reference they gave, if they gave one. For an expense it
+ * is who paid and each person's part, and for a change, both sides of it.
  *
  * An expense's sheet has Edit expense, which opens it in the form as it
  * reads now, for whoever may change it: its payer or whoever added it, or
  * anyone when the payer hasn't joined (canChangeExpense, which the server
  * holds to as well).
  * Anyone else is told who can. Saving the edit comes back here, where it
- * shows as a change of its own. Payments and changes to the group can't be
- * edited.
+ * shows as a change of its own.
+ *
+ * A payment settled on someone's word has Undo payment instead, for its
+ * payer, the person owed, or whoever marked it (canUndo, which the server
+ * holds to as well). Nobody is asked to confirm such a payment, so this is
+ * how one that never arrived is put right: it stops counting, what it paid
+ * is owed again, and the history keeps it, struck through, with its undoing
+ * as an entry of its own. A Lightning payment can't be undone: the money
+ * moved. Changes to the group can't be edited.
  */
 
 import React, { useEffect, useRef, useState } from 'react';
@@ -27,6 +34,7 @@ import { Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-na
 
 import {
   canChangeExpense,
+  canUndo,
   whoCanChangeExpense,
   dateFormat,
   describeGroupChange,
@@ -45,9 +53,9 @@ import { analytics } from '../analytics/analytics';
 import { useScreenView } from '../analytics/useScreenView';
 import { isLocalId, marksFor } from '../data/changes';
 import { reads } from '../data/reads';
-import { useGroupChanges, useView } from '../data/useAppData';
-import { snapshotOf } from '../data/views';
-import { useRead } from '../react/SattleProvider';
+import { useAppData, useGroupChanges, useView } from '../data/useAppData';
+import { snapshotOf, upsert, withGroup } from '../data/views';
+import { useActionKeys, useClient, useRead } from '../react/SattleProvider';
 import { splitSummary } from './GroupDetailScreen';
 import { Amount, BreakdownRow, Button, Card, Divider, ErrorState, Loading, Screen } from './primitives';
 import { copyText } from './share';
@@ -188,6 +196,10 @@ export function HistoryScreen({ groupId, onBack, onOpen }: HistoryScreenProps) {
 
 type NameOf = (memberId: string) => string;
 type ExpenseEntry = Extract<HistoryEntry, { kind: 'expense_added' | 'expense_changed' | 'expense_removed' }>;
+type PaymentEntry = Extract<HistoryEntry, { kind: 'settled' | 'settlement_undone' }>;
+
+/** A payment, or its undoing: either way the entry is about a settlement. */
+const isPayment = (entry: HistoryEntry): entry is PaymentEntry => entry.kind === 'settled' || entry.kind === 'settlement_undone';
 
 const namer =
   (members: Member[]): NameOf =>
@@ -206,7 +218,8 @@ const overLightning = (st: Settlement) => st.rail !== 'manual' && st.rail !== 'u
 function titleOf(entry: HistoryEntry, nameOf: NameOf): string {
   // A change to the group says who made it in its own words: "Om turned on Simplify debts".
   if (entry.kind === 'group_changed') return describeGroupChange(entry.change, entry.byMemberId && nameOf(entry.byMemberId));
-  if (entry.kind !== 'settled') return expenseOf(entry)?.description ?? 'An expense';
+  if (!isPayment(entry)) return expenseOf(entry)?.description ?? 'An expense';
+  // Its undoing is titled as the payment is, as a removal is titled as the expense: the line under it says what happened.
   const { fromMemberId, toMemberId, rail } = entry.settlement;
   // Marked as settled covers cash and a debt let go, so it doesn't say that anything was paid.
   return `${nameOf(fromMemberId)} ${rail === 'manual' ? 'settled with' : 'paid'} ${nameOf(toMemberId)}`;
@@ -214,7 +227,8 @@ function titleOf(entry: HistoryEntry, nameOf: NameOf): string {
 
 /**
  * What happened and who did it: "Added by Yash", "Marked as settled by Om",
- * "Paid over Lightning". A change to the group has said it all in its title.
+ * "Paid over Lightning", "Undone by Alex". A change to the group has said it
+ * all in its title.
  */
 function happened(entry: HistoryEntry, by: string | undefined): string | null {
   const who = by ? ` by ${by}` : '';
@@ -227,14 +241,25 @@ function happened(entry: HistoryEntry, by: string | undefined): string | null {
       return `Changed${who}`;
     case 'expense_removed':
       return `Removed${who}`;
-    case 'settled':
-      if (entry.settlement.rail === 'manual') return `Marked as settled${who}`;
-      // Settled on the payer's side's word, and `by` is the payer. Nobody confirmed it.
-      if (entry.settlement.upi?.byPayer) return by ? `Paid by UPI, as ${by} said` : 'Paid by UPI, as the payer said';
-      if (entry.settlement.upi) return by ? `Paid by UPI, as ${by}’s UPI app reported` : 'Paid by UPI, as the UPI app reported';
-      if (entry.settlement.rail === 'upi') return by ? `Paid by UPI, confirmed by ${by}` : 'Paid by UPI';
-      return 'Paid over Lightning';
+    case 'settled': {
+      const how = howSettled(entry.settlement, by);
+      return entry.settlement.status === 'undone' ? `${how}, since undone` : how;
+    }
+    case 'settlement_undone':
+      return `Undone${who}`;
   }
+}
+
+/** How a payment was settled, and on whose word: the line under it in the list. */
+function howSettled(st: Settlement, by: string | undefined): string {
+  // Whoever held the link didn't sign in, so there's no name to give.
+  if (st.viaLink) return st.rail === 'manual' ? 'Marked as settled on a shared link' : 'Paid by UPI, said on a shared link';
+  if (st.rail === 'manual') return `Marked as settled${by ? ` by ${by}` : ''}`;
+  // Settled on the payer's side's word, and `by` is the payer. Nobody confirmed it.
+  if (st.upi?.byPayer) return by ? `Paid by UPI, as ${by} said` : 'Paid by UPI, as the payer said';
+  if (st.upi) return by ? `Paid by UPI, as ${by}’s UPI app reported` : 'Paid by UPI, as the UPI app reported';
+  if (st.rail === 'upi') return by ? `Paid by UPI, as ${by} said` : 'Paid by UPI';
+  return 'Paid over Lightning';
 }
 
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
@@ -271,7 +296,23 @@ const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 function RowAmount({ entry, currency }: { entry: HistoryEntry; currency: string }) {
   const s = useStyles();
   if (entry.kind === 'group_changed') return null;
-  if (entry.kind === 'settled') return <Amount minor={entry.settlement.amount} currency={currency} size="md" />;
+  if (isPayment(entry)) {
+    // The undoing: what it took back, plain, and "undone" in the colour of money owed, since the
+    // debt is owed again. Marked apart from the payment it undid, which stays where it was.
+    if (entry.kind === 'settlement_undone') {
+      return (
+        <View style={s.rowAmountUndo}>
+          <Text style={s.rowAmountQuiet}>{formatAmount(entry.settlement.amount, currency)}</Text>
+          <Text style={s.rowUndone}>undone</Text>
+        </View>
+      );
+    }
+    // The payment itself, struck through once undone: it no longer counts towards what anyone owes.
+    if (entry.settlement.status === 'undone') {
+      return <Text style={s.rowAmountGone}>{formatAmount(entry.settlement.amount, currency)}</Text>;
+    }
+    return <Amount minor={entry.settlement.amount} currency={currency} size="md" />;
+  }
   const expense = expenseOf(entry);
   if (!expense) return null;
   // Struck through: it no longer counts towards what anyone owes.
@@ -297,17 +338,25 @@ export function HistoryEntrySheet({ entry, members, currency, edit, onEdit, onCl
   const { height } = useWindowDimensions();
   const nameOf = namer(members);
   const by = doer(entry, members);
+  const userId = useView()?.user.id;
+  // The payment as it is now: undone here, it shows undone without waiting for the history to be read again.
+  const [settlement, setSettlement] = useState(isPayment(entry) ? entry.settlement : undefined);
 
   return (
     // A split between many people is taller than the screen, so past most of its height the sheet scrolls.
     <ScrollView style={{ maxHeight: height * 0.85 }} contentContainerStyle={s.sheet}>
       <Text style={s.title}>{titleOf(entry, nameOf)}</Text>
-      {entry.kind === 'settled' ? (
-        <SettlementDetail settlement={entry.settlement} at={entry.at} by={by} nameOf={nameOf} />
+      {settlement ? (
+        <>
+          <SettlementDetail settlement={settlement} members={members} nameOf={nameOf} />
+          {entry.kind === 'settled' && userId && (
+            <UndoPayment settlement={settlement} members={members} userId={userId} nameOf={nameOf} onUndone={setSettlement} />
+          )}
+        </>
       ) : entry.kind === 'group_changed' ? (
         <Text style={s.rowMeta}>{exactly(entry.at)}</Text>
       ) : (
-        <ExpenseDetail entry={entry} by={by} nameOf={nameOf} currency={currency} />
+        !isPayment(entry) && <ExpenseDetail entry={entry} by={by} nameOf={nameOf} currency={currency} />
       )}
       {edit && 'expense' in edit && onEdit ? (
         <>
@@ -325,22 +374,88 @@ export function HistoryEntrySheet({ entry, members, currency, edit, onEdit, onCl
   );
 }
 
+/**
+ * Undo payment, for a payment settled on someone's word that this user may
+ * undo (canUndo): asked once, then undone, and the group's balances move at
+ * once. Anyone else is told who can. A Lightning payment, or one already
+ * undone, has nothing here.
+ */
+function UndoPayment({
+  settlement: st,
+  members,
+  userId,
+  nameOf,
+  onUndone,
+}: {
+  settlement: Settlement;
+  members: Member[];
+  userId: string;
+  nameOf: NameOf;
+  onUndone: (s: Settlement) => void;
+}) {
+  const s = useStyles();
+  const client = useClient();
+  const appData = useAppData();
+  const keys = useActionKeys();
+  const [state, setState] = useState<'idle' | 'asking' | 'busy' | { failed: string }>('idle');
+
+  if (st.status !== 'manually_confirmed') return null;
+  if (!canUndo(st, members, userId)) {
+    const recorder =
+      st.recordedByMemberId && st.recordedByMemberId !== st.fromMemberId && st.recordedByMemberId !== st.toMemberId
+        ? `, or ${nameOf(st.recordedByMemberId)} who marked it,`
+        : '';
+    return (
+      <Text style={s.note}>
+        If this wasn’t paid, {nameOf(st.fromMemberId)} or {nameOf(st.toMemberId)}
+        {recorder} can undo it.
+      </Text>
+    );
+  }
+
+  const undo = async () => {
+    setState('busy');
+    try {
+      const undone = await keys.run('undo-payment', { id: st.id }, (k) => client.undoSettlement(st.id, k));
+      // Undone on screen at once: the balances move with the settlement the server answered.
+      appData.known((v) => withGroup(v, st.groupId, (g) => ({ ...g, settlements: upsert(g.settlements, undone) })), st.groupId);
+      onUndone(undone);
+    } catch (e) {
+      setState({ failed: e instanceof Error ? e.message : 'Couldn’t undo it. Try again.' });
+    }
+  };
+
+  return state === 'asking' || state === 'busy' ? (
+    <View style={s.ask}>
+      <Text style={s.askTitle}>Undo this?</Text>
+      <Text style={s.note}>What it paid will be owed again. The history keeps both the payment and its undoing.</Text>
+      <Button label="Yes, undo it" variant="primary" danger busy={state === 'busy'} onPress={undo} />
+      <Button label="Cancel" variant="quiet" disabled={state === 'busy'} onPress={() => setState('idle')} />
+    </View>
+  ) : (
+    <>
+      <Button label="Undo payment" danger onPress={() => setState('asking')} />
+      {typeof state === 'object' && <Text style={s.error}>{state.failed}</Text>}
+    </>
+  );
+}
+
 function SettlementDetail({
   settlement: st,
-  at,
-  by,
+  members,
   nameOf,
 }: {
   settlement: Settlement;
-  /** When it was paid, or marked as paid. */
-  at: string;
-  /** Whose word settled it, for one settled on someone's word. */
-  by: string | undefined;
+  members: Member[];
   nameOf: NameOf;
 }) {
   const s = useStyles();
+  /** A name, only for someone still in the group. */
+  const known = (id: string | undefined) => members.find((m) => m.id === id)?.displayName;
+  /** Whose word settled it, for one settled on someone's word. */
+  const by = known(st.recordedByMemberId);
   const lightning = overLightning(st);
-  /** The payer's side said it went through, and that settled it. Otherwise UPI is the person owed confirming. */
+  /** The payer's side said it went through, and that settled it. */
   const reported = Boolean(st.upi);
   /** It was the payer who said so, and not their UPI app. */
   const byPayer = Boolean(st.upi?.byPayer);
@@ -348,23 +463,26 @@ function SettlementDetail({
   const quote = lightning && !isBitcoin(st.currency) ? st.quote : undefined;
   // What was noted when it was settled says how, and for UPI it has the reference in it.
   const how = lightning ? 'Lightning' : (st.note ?? (st.rail === 'upi' ? 'Paid by UPI' : 'Settled outside the app'));
+  const undoer = st.undone && known(st.undone.byMemberId);
 
   return (
     <>
       <View style={s.amountBlock}>
-        <Text style={s.amount}>{formatAmount(st.amount, st.currency)}</Text>
+        <Text style={[s.amount, st.undone && s.amountGone]}>{formatAmount(st.amount, st.currency)}</Text>
       </View>
       <View style={s.rows}>
-        <BreakdownRow
-          label={st.rail === 'manual' ? 'Marked as settled' : st.rail === 'upi' && !reported ? 'Confirmed' : 'Paid'}
-          value={exactly(at)}
-        />
-        {by &&
+        {/* Settled when it was last changed until undone, and undoing doesn't move that. */}
+        <BreakdownRow label={st.rail === 'manual' ? 'Marked as settled' : 'Paid'} value={exactly(st.updatedAt)} />
+        {st.viaLink ? (
+          <BreakdownRow label="Said on" value="A shared link" />
+        ) : (
+          by &&
           (reported ? (
             <BreakdownRow label="Reported by" value={byPayer ? by : `${by}’s UPI app`} />
           ) : (
-            <BreakdownRow label={st.rail === 'upi' ? 'Confirmed by' : 'Marked by'} value={by} />
-          ))}
+            <BreakdownRow label="Marked by" value={by} />
+          ))
+        )}
         <BreakdownRow label="How" value={how} />
         {st.upi && <UpiReceiptRows receipt={st.upi} />}
         {quote && (
@@ -373,14 +491,29 @@ function SettlementDetail({
             <BreakdownRow label="Exchange rate" value={formatRate(quote)} numeric />
           </>
         )}
+        {st.undone && (
+          <>
+            <BreakdownRow label="Undone" value={exactly(st.undone.at)} />
+            {undoer && <BreakdownRow label="Undone by" value={undoer} />}
+          </>
+        )}
       </View>
-      <Proof settlement={st} by={by} payerName={nameOf(st.fromMemberId)} payeeName={nameOf(st.toMemberId)} />
+      {st.undone ? (
+        <Text style={s.note}>This was undone, so it no longer counts. What it paid is owed again.</Text>
+      ) : (
+        <Proof settlement={st} by={by} payerName={nameOf(st.fromMemberId)} payeeName={nameOf(st.toMemberId)} />
+      )}
     </>
   );
 }
 
 /** Why a payment has no proof, and whose word it was settled on instead. */
 function whyNoProof(st: Settlement, by: string | undefined, payerName: string, payeeName: string): string {
+  if (st.viaLink) {
+    return st.rail === 'manual'
+      ? `No payment proof. Someone on a shared link said ${payerName} paid another way, and Sattle can’t check that. ${payeeName} can undo it if it didn’t arrive.`
+      : `No payment proof. Someone on a shared link said ${payerName} paid by UPI, and Sattle can’t check that. ${payeeName} can undo it if it didn’t arrive.`;
+  }
   if (st.rail === 'manual') {
     return `No payment proof. This was settled outside the app, on ${by ? `${by}’s word` : 'the word of whoever marked it'}.`;
   }
@@ -395,9 +528,8 @@ function whyNoProof(st: Settlement, by: string | undefined, payerName: string, p
       ? `No payment proof. ${payerName}’s UPI app said this went through, and Sattle can’t check that. The ids above are for finding it in a bank or UPI statement.`
       : `No payment proof. ${payerName}’s UPI app said this went through, and Sattle can’t check that. It gave no ids to find it by.`;
   }
-  // Only the person owed can confirm a UPI payment.
   if (st.rail === 'upi') {
-    return `No payment proof. Sattle can’t see a UPI payment, so this is settled on ${by ?? payeeName}’s word that it arrived.`;
+    return `No payment proof. Sattle can’t see a UPI payment, so this is settled on ${by ? `${by}’s word` : 'someone’s word'}.`;
   }
   return `No payment proof was kept. ${payeeName}’s wallet said the invoice was paid.`;
 }
@@ -522,6 +654,9 @@ const useStyles = makeStyles((color) => ({
   rowTitle: { ...type.body, fontWeight: '500', color: color.ink },
   rowMeta: { ...type.caption, color: color.inkFaint, marginTop: 1 },
   rowAmountGone: { ...type.amountMd, color: color.inkFaint, textDecorationLine: 'line-through' },
+  rowAmountUndo: { alignItems: 'flex-end' },
+  rowAmountQuiet: { ...type.amountMd, color: color.inkFaint },
+  rowUndone: { ...type.caption, color: color.owe, marginTop: 1 },
 
   sheet: { padding: space.xl, gap: space.sm },
   title: { ...type.title, color: color.ink, marginBottom: space.xs },
@@ -536,6 +671,9 @@ const useStyles = makeStyles((color) => ({
   },
   rowsLabel: { ...type.caption, color: color.inkFaint, marginTop: space.sm },
   note: { ...type.caption, color: color.inkMuted, lineHeight: 18 },
+  error: { ...type.caption, color: color.danger, lineHeight: 18 },
+  ask: { gap: space.sm, padding: space.md, borderRadius: radius.md, backgroundColor: color.surfaceSunken },
+  askTitle: { ...type.body, fontWeight: '600', color: color.ink },
   proof: {
     backgroundColor: color.surfaceSunken,
     borderRadius: radius.md,

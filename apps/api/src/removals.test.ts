@@ -241,8 +241,8 @@ describe('PUT /groups/:id', () => {
     expect(await owed()).toEqual(['Aman → Kabir 1000']);
   });
 
-  it('won’t change how debts are worked out while a payment is under way, or a UPI payment isn’t confirmed', async () => {
-    const { db, call, base, group, riya, mRiya, mKabir, addExpense, openPayment } = await setup();
+  it('won’t change how debts are worked out while a payment is under way', async () => {
+    const { db, call, base, riya, mRiya, mKabir, addExpense, openPayment } = await setup();
     await addExpense(mRiya, 3000);
     const off = () => call<{ message: string }>('PUT', base, { simplifyDebts: false }, riya.token);
 
@@ -255,16 +255,6 @@ describe('PUT /groups/:id', () => {
     expect((await call('PUT', base, { name: 'Manali 2026', simplifyDebts: true }, riya.token)).status).toBe(200);
 
     db.prepare(`UPDATE settlements SET status = 'failed' WHERE id = 's-open'`).run();
-    db.prepare(
-      `INSERT INTO upi_claims (id, group_id, from_member_id, to_member_id, amount, status, created_at)
-       VALUES ('uc-1', ?, ?, ?, 1000, 'pending', ?)`
-    ).run(group.id, mKabir, mRiya, new Date().toISOString());
-    expect(await off()).toMatchObject({
-      status: 409,
-      body: { message: 'A payment someone said they made in this group hasn’t been confirmed yet. Wait until it has.' },
-    });
-
-    db.prepare(`DELETE FROM upi_claims`).run();
     expect((await off()).status).toBe(200);
   });
 });

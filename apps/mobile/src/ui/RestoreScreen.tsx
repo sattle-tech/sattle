@@ -196,8 +196,12 @@ function Restored({ read }: { read: ReadBack }) {
           <SectionLabel>Settled</SectionLabel>
           <Card style={{ gap: space.sm }}>
             {read.settlements.map((st) => (
+              // One undone since stays in the ledger, as it does in the history. It no longer counts.
               <Text key={st.id} style={s.body}>
-                {nameOf(st.fromMemberId)} paid {nameOf(st.toMemberId)} {formatFiat(st.amount, currency)}
+                <Text style={st.status === 'undone' && s.undone}>
+                  {nameOf(st.fromMemberId)} paid {nameOf(st.toMemberId)} {formatFiat(st.amount, currency)}
+                </Text>
+                {st.status === 'undone' && ', since undone'}
               </Text>
             ))}
           </Card>
@@ -214,6 +218,7 @@ function Restored({ read }: { read: ReadBack }) {
 
 const useStyles = makeStyles((color) => ({
   label: { ...type.label, color: color.inkMuted },
+  undone: { color: color.inkFaint, textDecorationLine: 'line-through' },
   input: {
     minHeight: 92,
     borderWidth: StyleSheet.hairlineWidth,

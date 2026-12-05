@@ -23,7 +23,6 @@ import {
   type Member,
   type PayLink,
   type Settlement,
-  type UpiClaim,
   type User,
 } from '@sattle/core';
 
@@ -117,7 +116,9 @@ const toSettlement = (r: Row): Settlement => ({
   note: opt(r.note),
   failureReason: opt(r.failure_reason),
   recordedByMemberId: opt(r.recorded_by_member_id),
+  ...(r.via_link ? { viaLink: true as const } : {}),
   upi: r.upi_receipt ? JSON.parse(r.upi_receipt as string) : undefined,
+  ...(r.undone_at ? { undone: { byMemberId: r.undone_by_member_id as string, at: r.undone_at as string } } : {}),
   createdAt: r.created_at as string,
   updatedAt: r.updated_at as string,
 });
@@ -134,19 +135,6 @@ const toPayLink = (r: Row): PayLink => ({
 const toGroupLink = (r: Row): GroupLink => ({
   token: r.token as string,
   groupId: r.group_id as string,
-  createdAt: r.created_at as string,
-});
-
-const toUpiClaim = (r: Row): UpiClaim => ({
-  id: r.id as string,
-  groupId: r.group_id as string,
-  fromMemberId: r.from_member_id as string,
-  toMemberId: r.to_member_id as string,
-  amount: r.amount as number,
-  reference: opt(r.reference),
-  status: r.status as UpiClaim['status'],
-  ...(r.via_link ? { viaLink: true } : {}),
-  ...(r.another_way ? { anotherWay: true as const } : {}),
   createdAt: r.created_at as string,
 });
 
@@ -288,8 +276,13 @@ export function createRepo(db: Db) {
     ),
     insertSettlement: db.prepare(
       `INSERT INTO settlements (id, group_id, from_member_id, to_member_id, amount, currency, rail, status,
-                                note, recorded_by_member_id, upi_receipt, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+                                note, recorded_by_member_id, via_link, upi_receipt, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ),
+    // Only one settled on someone's word, and only once: undoing it twice is the first undo.
+    undoSettlement: db.prepare(
+      `UPDATE settlements SET status = 'undone', undone_by_member_id = ?, undone_at = ?
+       WHERE id = ? AND status = 'manually_confirmed'`
     ),
     payLinkByToken: db.prepare('SELECT * FROM pay_links WHERE token = ?'),
     insertPayLink: db.prepare(
@@ -304,19 +297,6 @@ export function createRepo(db: Db) {
     groupLinkByGroup: db.prepare('SELECT * FROM group_links WHERE group_id = ?'),
     insertGroupLink: db.prepare('INSERT INTO group_links (token, group_id, created_at) VALUES (?, ?, ?)'),
     deleteGroupLink: db.prepare('DELETE FROM group_links WHERE group_id = ?'),
-    upiClaimById: db.prepare('SELECT * FROM upi_claims WHERE id = ?'),
-    upiClaimsOfGroup: db.prepare('SELECT * FROM upi_claims WHERE group_id = ? ORDER BY created_at'),
-    insertUpiClaim: db.prepare(
-      `INSERT INTO upi_claims (id, group_id, from_member_id, to_member_id, amount, reference, status, via_link, created_at,
-                               pay_link_token, another_way)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ),
-    payLinkOfUpiClaim: db.prepare('SELECT pay_link_token FROM upi_claims WHERE id = ?'),
-    setUpiClaimStatus: db.prepare('UPDATE upi_claims SET status = ? WHERE id = ?'),
-    deleteUpiClaim: db.prepare('DELETE FROM upi_claims WHERE id = ?'),
-    deleteUpiClaimForPair: db.prepare(
-      'DELETE FROM upi_claims WHERE group_id = ? AND from_member_id = ? AND to_member_id = ?'
-    ),
     joinRequestById: db.prepare('SELECT * FROM join_requests WHERE id = ?'),
     joinRequestsOfGroup: db.prepare(
       `SELECT * FROM join_requests WHERE group_id = ? AND status = 'pending' ORDER BY created_at, rowid`
@@ -334,7 +314,6 @@ export function createRepo(db: Db) {
     deleteJoinRequest: db.prepare('DELETE FROM join_requests WHERE id = ?'),
     // Everyone asking to be a member who has just been removed can't be them now.
     declineJoinRequestsFor: db.prepare(`UPDATE join_requests SET status = 'declined', member_id = NULL WHERE member_id = ?`),
-    deleteUpiClaimsOfMember: db.prepare('DELETE FROM upi_claims WHERE from_member_id = ? OR to_member_id = ?'),
     // A link that has been paid is spent: opening it shows "Paid" for good and mints nothing.
     payLinkFor: db.prepare(
       `SELECT l.* FROM pay_links l
@@ -355,7 +334,6 @@ export function createRepo(db: Db) {
     'DELETE FROM settlements WHERE group_id = ?',
     'DELETE FROM pay_links WHERE group_id = ?',
     'DELETE FROM group_links WHERE group_id = ?',
-    'DELETE FROM upi_claims WHERE group_id = ?',
     'DELETE FROM join_requests WHERE group_id = ?',
     'DELETE FROM expenses WHERE group_id = ?',
     'DELETE FROM expense_changes WHERE group_id = ?',
@@ -539,8 +517,6 @@ export function createRepo(db: Db) {
      * Having made the group isn't handed back with it: whoever picks the name next didn't make it.
      */
     unclaimMember(id: string) {
-      // A UPI claim is between two people with accounts: one made it, the other confirms it.
-      q.deleteUpiClaimsOfMember.run(id, id);
       q.removeAccountsOf.run(id);
       q.unclaimMember.run(id);
       q.forgetCreator.run(id);
@@ -560,7 +536,6 @@ export function createRepo(db: Db) {
     },
     /** Only for a member with no history. */
     deleteMember(id: string) {
-      q.deleteUpiClaimsOfMember.run(id, id);
       q.declineJoinRequestsFor.run(id);
       q.deleteMember.run(id);
     },
@@ -616,9 +591,17 @@ export function createRepo(db: Db) {
     insertSettlement(s: Settlement) {
       q.insertSettlement.run(
         s.id, s.groupId, s.fromMemberId, s.toMemberId, s.amount, s.currency, s.rail, s.status,
-        s.note ?? null, s.recordedByMemberId ?? null, s.upi ? JSON.stringify(s.upi) : null, s.createdAt, s.updatedAt
+        s.note ?? null, s.recordedByMemberId ?? null, s.viaLink ? 1 : 0, s.upi ? JSON.stringify(s.upi) : null,
+        s.createdAt, s.updatedAt
       );
       return s;
+    },
+    /**
+     * Marks a settlement settled on someone's word as undone by this member.
+     * False when it isn't one, or has been undone already.
+     */
+    undoSettlement(id: string, byMemberId: string) {
+      return q.undoSettlement.run(byMemberId, nowIso(), id).changes === 1;
     },
 
     updateSettlement(
@@ -703,43 +686,6 @@ export function createRepo(db: Db) {
     },
     /** The account of the first member who has one. Every group has at least one. */
     firstAccountIn: (groupId: string) => (q.firstAccountIn.get(groupId) as { id: string } | undefined)?.id,
-
-    /** A payer's word that they paid over UPI, waiting on the person owed. */
-    upiClaim: (id: string) => {
-      const r = q.upiClaimById.get(id) as Row | undefined;
-      return r && toUpiClaim(r);
-    },
-    upiClaims: (groupId: string) => (q.upiClaimsOfGroup.all(groupId) as Row[]).map(toUpiClaim),
-    /**
-     * One per pair: the new claim takes the place of the last, whether it was
-     * pending or declined. `payLinkToken` is the pay link it was said from, if
-     * it was, which the claim itself doesn't carry out of here.
-     */
-    replaceUpiClaim(claim: UpiClaim, payLinkToken?: string) {
-      q.deleteUpiClaimForPair.run(claim.groupId, claim.fromMemberId, claim.toMemberId);
-      q.insertUpiClaim.run(
-        claim.id, claim.groupId, claim.fromMemberId, claim.toMemberId, claim.amount,
-        claim.reference ?? null, claim.status, claim.viaLink ? 1 : 0, claim.createdAt, payLinkToken ?? null,
-        claim.anotherWay ? 1 : 0
-      );
-      return claim;
-    },
-    /** The pay link a claim was said from, if that link is still there. */
-    payLinkOfUpiClaim(id: string) {
-      const r = q.payLinkOfUpiClaim.get(id) as { pay_link_token: string | null } | undefined;
-      return r?.pay_link_token ? repo.payLink(r.pay_link_token) : undefined;
-    },
-    setUpiClaimStatus(id: string, status: UpiClaim['status']) {
-      q.setUpiClaimStatus.run(status, id);
-      return repo.upiClaim(id)!;
-    },
-    deleteUpiClaim(id: string) {
-      q.deleteUpiClaim.run(id);
-    },
-    /** Drops whatever claim there is for a debt, waiting or turned down: something later has been said about it. */
-    dropUpiClaimFor(pair: Pick<UpiClaim, 'groupId' | 'fromMemberId' | 'toMemberId'>) {
-      q.deleteUpiClaimForPair.run(pair.groupId, pair.fromMemberId, pair.toMemberId);
-    },
 
     joinRequest: (id: string) => {
       const r = q.joinRequestById.get(id) as Row | undefined;

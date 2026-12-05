@@ -13,9 +13,10 @@
  *
  * In a rupee group it can also be paid by UPI, to someone who has a UPI ID
  * and hasn't turned that off for shared links, the same rule as the group's
- * link (upi.ts). The page says it was paid, which is a claim and moves
- * nothing; when the person owed confirms it, that settlement is tagged with
- * the token too, so the link shows it paid.
+ * link (upi.ts). When the page says it was paid, the debt is settled at once
+ * and the settlement is tagged with the token too, so the link shows it paid.
+ * The person owed can undo it if it never arrived, and the link can then be
+ * paid again.
  *
  * A debt can be settled without the link: marked settled by anyone in the
  * group, or paid by UPI from the app. The link shows that settlement then, so a page
@@ -49,8 +50,7 @@ import { parse } from '../http';
 import { payableIn } from '../payments';
 import { idempotency } from '../middleware';
 import { applyProof, hashOfPreimage, ProofBody, readPreimage } from '../proof';
-import { newId, nowIso } from '../repo';
-import { debtsOf, inProgressFor, isInProgress, liveClaims, newSettlement } from '../settlementRules';
+import { debtsOf, inProgressFor, isInProgress, newSettlement } from '../settlementRules';
 import { upiIdFor, upiOnLink } from './upi';
 
 /** What the page sends once the payer has chosen Lightning over UPI. Nothing, until then. */
@@ -82,21 +82,22 @@ export function payLinkRoutes({ db, repo, payments, wallets }: Ctx) {
    */
   const settledElsewhere = (link: PayLink) => settledOutsideLink(repo.settlements(link.groupId), link);
 
-  /** A payment someone has said they made for the link's debt, from here or anywhere else, that the debt still has room for. */
-  const claimFor = (link: PayLink) =>
-    liveClaims(repo, repo.group(link.groupId)!).find(
-      (x) => x.fromMemberId === link.fromMemberId && x.toMemberId === link.toMemberId
-    );
+  /**
+   * The payment this link started last, unless it was undone: then the link
+   * is as it was before it, and can be paid again.
+   */
+  const latestOf = (link: PayLink) => {
+    const latest = repo.latestForPayLink(link.token);
+    return latest?.status === 'undone' ? undefined : latest;
+  };
 
   /** With `shown`, that settlement instead of the latest. */
   const guestView = (link: PayLink, shown?: Settlement): GuestView => {
-    const own = shown ?? repo.latestForPayLink(link.token);
+    const own = shown ?? latestOf(link);
     const g = repo.group(link.groupId)!;
     const elsewhere = !shown && !(own && LEDGER_STATUSES.includes(own.status)) ? settledElsewhere(link) : undefined;
     const latest = elsewhere ?? own;
     const payee = repo.member(link.toMemberId)!;
-    // Once it's settled, a claim still about it has nothing left to wait for.
-    const claim = elsewhere ? undefined : claimFor(link);
     return {
       payerName: repo.member(link.fromMemberId)!.displayName,
       payeeName: payee.displayName,
@@ -105,8 +106,6 @@ export function payLinkRoutes({ db, repo, payments, wallets }: Ctx) {
       currency: g.currency,
       payable: payableIn(payments, g, payee),
       ...(upiOnLink(wallets, g, payee) ? { upi: true } : {}),
-      ...(claim ? { upiClaim: claim.status } : {}),
-      ...(claim?.anotherWay ? { claimAnotherWay: true as const } : {}),
       settlement: latest && (elsewhere ? toGuestSettlementFromElsewhere(latest) : toGuestSettlement(latest)),
     };
   };
@@ -140,8 +139,6 @@ export function payLinkRoutes({ db, repo, payments, wallets }: Ctx) {
    *   settled some other way since the link → return that (page shows it settled)
    *   debt gone or smaller than the link    → 410 link_expired
    *   payee can be paid neither way         → 409 member_cannot_receive
-   *   someone said it was paid by UPI       → nothing minted: paying again
-   *                                           would pay twice
    *   it can be paid by UPI, and the payer
    *   hasn't chosen Lightning               → nothing minted: the page asks
    *   Lightning chosen, payee can't take it → 409 member_cannot_receive
@@ -166,7 +163,6 @@ export function payLinkRoutes({ db, repo, payments, wallets }: Ctx) {
       if (!lightning && !upi) {
         throw new SattleError('member_cannot_receive', `${payee.displayName} has nowhere to receive this yet.`);
       }
-      if (claimFor(link)?.status === 'pending') return undefined;
       if (upi && rail !== 'lightning') return undefined;
       if (!lightning) {
         throw new SattleError('member_cannot_receive', `${payee.displayName} can’t be paid over Lightning yet. Pay by UPI.`);
@@ -220,37 +216,28 @@ export function payLinkRoutes({ db, repo, payments, wallets }: Ctx) {
   });
 
   /**
-   * Public. Someone on the link says the debt was paid by UPI. It moves
-   * nothing: the person owed sees it, marked as coming from a link, and
-   * confirms it or says it didn't arrive. Returns 201 `{ ok: true }`.
+   * Public. Someone on the link says the debt was paid by UPI. It is settled
+   * at once, tied to the link, which then shows it paid: GuestView. The
+   * person owed can undo it if it never arrived.
    *   as for /upi above
    *   a Lightning payment for it is under way    → 409 conflict
-   * A claim already waiting for this debt is left as it is: the link can't
-   * replace what the payer said in the app.
    */
-  r.post('/s/:token/upi-claims', once, (c) => {
+  r.post('/s/:token/paid-by-upi', once, (c) => {
     const link = findLink(c.req.param('token'));
-    transaction(db, () => {
+    const settled = transaction(db, () => {
       const { g } = upiDebt(link);
       if (inProgressFor(repo, g, link)) {
         throw new SattleError('conflict', 'A payment for this is already in progress. Wait for it to finish.');
       }
-      if (claimFor(link)?.status === 'pending') return;
-      repo.replaceUpiClaim(
-        {
-          id: newId('uc'),
-          groupId: g.id,
-          fromMemberId: link.fromMemberId,
-          toMemberId: link.toMemberId,
-          amount: link.amount,
-          status: 'pending',
-          viaLink: true,
-          createdAt: nowIso(),
-        },
-        link.token
-      );
+      const made = repo.insertSettlement({
+        ...newSettlement(g, link, 'upi', 'manually_confirmed'),
+        note: 'Paid by UPI',
+        viaLink: true,
+      });
+      repo.attachToPayLink(made.id, link.token);
+      return made;
     });
-    return c.json({ ok: true }, 201);
+    return c.json(guestView(link, settled), 201);
   });
 
   return r;

@@ -13,8 +13,9 @@
  *   since one nobody asked for would stand in the way of the UPI payment.
  *   UPI alone opens on who to pay.
  * - Sattle can't see a UPI payment. So "I've paid" is the payer's word, and
- *   the page waits for the person owed to confirm it in the app. Once they
- *   have, it shows Paid like any other.
+ *   it settles the debt at once: the page shows it marked as paid. The
+ *   person owed can undo it in the app if it never arrived, and the link can
+ *   then be paid again.
  * - It renders on web, where there is no embedded wallet. So the action is
  *   always "open your wallet" or "scan this", never "pay from balance".
  * - The invoice is minted when this page loads (openPayLink), not when the
@@ -64,9 +65,6 @@ export interface GuestPayScreenProps {
 
 const FromGroup = createContext(false);
 
-/** How often the page asks whether the person owed has answered a UPI payment. */
-const UPI_CHECK_MS = 4000;
-
 type Load =
   | { kind: 'loading' }
   | { kind: 'ready'; view: GuestView }
@@ -95,6 +93,8 @@ function GuestPay({ token }: { token: string }) {
   const [rail, setRail] = useState<'lightning' | undefined>(fromGroup ? 'lightning' : undefined);
   /** The payer is paying by UPI: who to pay is up, with "I've paid" under it. */
   const [byUpi, setByUpi] = useState(false);
+  /** They said here that they paid by UPI, which is what settled it. */
+  const [saidHere, setSaidHere] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -117,20 +117,6 @@ function GuestPay({ token }: { token: string }) {
       unsub?.();
     };
   }, [client, token, attempt, rail]);
-
-  // The person owed answers a UPI payment in the app. Once they have, open the link again:
-  // it is paid, or they said it didn't arrive and it is there to pay again.
-  const waitingOnUpi = load.kind === 'ready' && load.view.upiClaim === 'pending';
-  useEffect(() => {
-    if (!waitingOnUpi) return;
-    const t = setInterval(() => {
-      client
-        .getGuestView(token)
-        .then((v) => v.upiClaim !== 'pending' && setAttempt((n) => n + 1))
-        .catch(() => {});
-    }, UPI_CHECK_MS);
-    return () => clearInterval(t);
-  }, [client, token, waitingOnUpi]);
 
   if (load.kind === 'loading') {
     return (
@@ -166,33 +152,11 @@ function GuestPay({ token }: { token: string }) {
   );
 
   if (settlement?.status === 'confirmed' || settlement?.status === 'manually_confirmed') {
-    return <Paid payeeName={view.payeeName} settlement={settlement} />;
-  }
-
-  // Paying again now would pay it twice, so there is nothing to tap until the person owed has answered.
-  if (view.upiClaim === 'pending') {
-    return (
-      <Page>
-        {header}
-        {owed}
-        <Text style={s.reason}>{view.reason}</Text>
-        <Notice
-          title={`Waiting for ${view.payeeName}`}
-          body={`${view.claimAnotherWay ? 'Marked as paid another way' : 'Paid by UPI'}. ${view.payeeName} will confirm it arrived.`}
-        />
-        <Footer />
-      </Page>
-    );
+    return <Paid payeeName={view.payeeName} settlement={settlement} saidHere={saidHere} />;
   }
 
   // On the group page UPI has its own button next to this one, so from there this page is Lightning's.
   const upiOffered = Boolean(view.upi) && !fromGroup;
-  const turnedDown = view.upiClaim === 'declined' && (
-    <Notice
-      title={view.claimAnotherWay ? 'The payment didn’t arrive' : 'The UPI payment didn’t arrive'}
-      body={`${view.payeeName} says it didn’t reach them. Check with them before paying again.`}
-    />
-  );
   const payWithLightning = () => {
     setByUpi(false);
     // Already chosen once, so asking again is for a fresh invoice.
@@ -209,11 +173,11 @@ function GuestPay({ token }: { token: string }) {
         token={token}
         view={view}
         header={header}
-        notice={turnedDown}
         onLightning={view.payable ? payWithLightning : undefined}
-        onSaid={() => {
+        onSaid={(next) => {
           setByUpi(false);
-          retry();
+          setSaidHere(true);
+          setLoad({ kind: 'ready', view: next });
         }}
       />
     );
@@ -225,7 +189,6 @@ function GuestPay({ token }: { token: string }) {
         {header}
         {owed}
         <Text style={s.reason}>{view.reason}</Text>
-        {turnedDown}
         <Button
           label="Pay by UPI"
           variant="primary"
@@ -431,27 +394,24 @@ function Expired({
 }
 
 /**
- * Paying the link by UPI: who to pay, then the payer's word that they did.
- * The UPI ID is asked for here and not before, so it reaches only someone
- * who went to pay.
+ * Paying the link by UPI: who to pay, then the payer's word that they did,
+ * which settles it. The UPI ID is asked for here and not before, so it
+ * reaches only someone who went to pay.
  */
 function UpiPay({
   token,
   view,
   header,
-  notice,
   onLightning,
   onSaid,
 }: {
   token: string;
   view: GuestView;
   header: React.ReactNode;
-  /** Said above the details: that the last UPI payment was turned down. */
-  notice?: React.ReactNode;
   /** The other way, when the person owed takes it. */
   onLightning?: () => void;
-  /** They've said they paid. The page goes to waiting on the person owed. */
-  onSaid: () => void;
+  /** They've said they paid, and it is settled: the link as it is now. */
+  onSaid: (view: GuestView) => void;
 }) {
   const color = useColors();
   const s = useStyles();
@@ -462,13 +422,12 @@ function UpiPay({
   const [failed, setFailed] = useState<string | null>(null);
   const amount = formatAmount(view.amount, view.currency);
 
-  // Moves nothing: the person owed is asked whether it arrived.
+  // Settles it at once. The person owed can undo it if it never arrived.
   const sayPaid = async () => {
     setSaying(true);
     setFailed(null);
     try {
-      await keys.run('upi-claim', { token }, (k) => client.claimUpiFromPayLink(token, k));
-      onSaid();
+      onSaid(await keys.run('upi-paid', { token }, (k) => client.payLinkPaidByUpi(token, k)));
     } catch (e) {
       setFailed(e instanceof Error ? e.message : 'Couldn’t send that. Try again.');
       setSaying(false);
@@ -482,7 +441,6 @@ function UpiPay({
         <Text style={s.amount}>{amount}</Text>
       </View>
       <Text style={s.reason}>{view.reason}</Text>
-      {notice}
       {loading ? (
         <ActivityIndicator color={color.accent} />
       ) : error || !payee ? (
@@ -611,11 +569,11 @@ function ProofEntry({ onSubmit }: { onSubmit: (preimage: string) => Promise<void
 
 /**
  * A receipt: what was owed, what was sent, and the rate that joined them.
- * Settled on the word of the person owed (marked settled, or a UPI payment
- * they confirmed, from this link or the app) it says so, since Sattle didn't
- * see money move.
+ * Settled on someone's word (marked settled, or a UPI payment said here or
+ * in the app) it says so, since Sattle didn't see money move. Said here a
+ * moment ago (`saidHere`), it says the person owed can undo it.
  */
-function Paid({ payeeName, settlement }: { payeeName: string; settlement: GuestSettlement }) {
+function Paid({ payeeName, settlement, saidHere }: { payeeName: string; settlement: GuestSettlement; saidHere?: boolean }) {
   const s = useStyles();
   const { preimage } = settlement;
   // In sats the amount owed is the amount sent, and no rate joined them.
@@ -626,11 +584,13 @@ function Paid({ payeeName, settlement }: { payeeName: string; settlement: GuestS
       <View style={s.tick}>
         <Text style={s.tickMark}>✓</Text>
       </View>
-      <Text style={s.title}>{onTheirWord ? 'Settled' : 'Paid'}</Text>
+      <Text style={s.title}>{saidHere ? 'Marked as paid' : onTheirWord ? 'Settled' : 'Paid'}</Text>
       <Text style={s.reason}>
-        {onTheirWord
-          ? 'This has been settled. Nothing else to do — you can close this.'
-          : `${payeeName} has been paid. Nothing else to do — you can close this.`}
+        {saidHere
+          ? `${payeeName} can undo it if it didn’t arrive. Nothing else to do — you can close this.`
+          : onTheirWord
+            ? 'This has been settled. Nothing else to do — you can close this.'
+            : `${payeeName} has been paid. Nothing else to do — you can close this.`}
       </Text>
       <View style={s.receipt}>
         <BreakdownRow label="Amount" value={formatAmount(settlement.amount, settlement.currency)} numeric />

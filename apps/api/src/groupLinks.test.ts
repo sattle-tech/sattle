@@ -10,7 +10,6 @@ import type {
   JoinView,
   Member,
   Settlement,
-  UpiClaim,
   User,
 } from '@sattle/core';
 
@@ -322,10 +321,10 @@ describe('POST /g/:token/debts/:ref/paid-another-way', () => {
         'POST',
         `/g/${token}/debts/${(await debtOf(from, to)).ref}/paid-another-way`
       );
-    const claims = async () => (await t.call<UpiClaim[]>('GET', `${t.base}/upi-claims`, undefined, t.riya.token)).body;
+    const settlements = async () => (await t.call<Settlement[]>('GET', `${t.base}/settlements`, undefined, t.riya.token)).body;
     const owes = async (from: string) =>
       (await t.call<Debt[]>('GET', `${t.base}/debts`, undefined, t.riya.token)).body.find((d) => d.fromMemberId === from)?.amount;
-    return { ...t, token, debtOf, mark, claims, owes };
+    return { ...t, token, debtOf, mark, settlements, owes };
   }
 
   it('is offered on every debt to someone who has joined, with no Lightning address or UPI ID asked for', async () => {
@@ -335,29 +334,25 @@ describe('POST /g/:token/debts/:ref/paid-another-way', () => {
     expect((await debtOf('Aman')).upi).toBeUndefined();
 
     expect((await mark('Aman')).status).toBe(201);
-    expect(await debtOf('Aman')).toMatchObject({ upiClaim: 'pending', claimAnotherWay: true });
-    // Their word moves nothing until Riya confirms it.
-    expect(await owes(mAman)).toBe(1000);
+    expect(await owes(mAman)).toBeUndefined();
   });
 
-  it('is confirmed by the person owed, which settles it outside the app', async () => {
-    const { call, riya, view, token, mark, claims, owes, mAman, mRiya } = await marking({ nowhereToReceive: true });
+  it('settles it outside the app at once, marked as said on the link', async () => {
+    const { view, token, mark, settlements, mAman, mRiya } = await marking({ nowhereToReceive: true });
     await mark('Aman');
-    const [made] = await claims();
-    expect(made).toMatchObject({ fromMemberId: mAman, toMemberId: mRiya, amount: 1000, status: 'pending', viaLink: true, anotherWay: true });
-
-    const confirmed = await call<Settlement>('POST', `/upi-claims/${made.id}/confirm`, undefined, riya.token);
-    expect(confirmed.status).toBe(200);
-    expect(confirmed.body).toMatchObject({
+    const [made] = await settlements();
+    expect(made).toMatchObject({
+      fromMemberId: mAman,
+      toMemberId: mRiya,
+      amount: 1000,
       rail: 'manual',
       status: 'manually_confirmed',
       note: 'Paid another way',
-      recordedByMemberId: mRiya,
-      amount: 1000,
+      viaLink: true,
     });
-    expect(await owes(mAman)).toBeUndefined();
+    // Whoever held the link isn't known, so nobody is named as having marked it.
+    expect(made.recordedByMemberId).toBeUndefined();
     expect((await view(token)).body.debts.map((d) => d.from)).toEqual(['Kabir']);
-    expect(await claims()).toEqual([]);
   });
 
   it('works whatever the group’s currency', async () => {
@@ -375,7 +370,7 @@ describe('POST /g/:token/debts/:ref/paid-another-way', () => {
     expect((await call('POST', `/g/${token}/debts/${debt.ref}/paid-another-way`)).status).toBe(201);
   });
 
-  it('isn’t offered on a debt to someone who hasn’t joined, since nobody could confirm it', async () => {
+  it('isn’t offered on a debt to someone who hasn’t joined, since nobody could undo it', async () => {
     const { addExpense, mKabir, view, token, mark, count } = await marking();
     await addExpense(mKabir, 9000, 'Hotel');
     const toKabir = (await view(token)).body.debts.filter((d) => d.to === 'Kabir');
@@ -385,87 +380,19 @@ describe('POST /g/:token/debts/:ref/paid-another-way', () => {
     const refused = await mark(toKabir[0].from, 'Kabir');
     expect(refused).toMatchObject({ status: 409, body: { code: 'conflict' } });
     expect(refused.body.message).toContain('Kabir hasn’t joined');
-    expect(count('upi_claims')).toBe(0);
+    expect(count('settlements')).toBe(0);
   });
 
-  it('shows the person owed turning it down, and lets the page say so again', async () => {
-    const { call, riya, debtOf, mark, claims } = await marking();
+  it('can be undone by the person owed, and the page can then mark it again', async () => {
+    const { call, riya, debtOf, mark, settlements, owes, mAman } = await marking();
     await mark('Aman');
-    await call('POST', `/upi-claims/${(await claims())[0].id}/decline`, undefined, riya.token);
-    expect(await debtOf('Aman')).toMatchObject({ upiClaim: 'declined', claimAnotherWay: true });
+    const [made] = await settlements();
+    expect((await call('POST', `/settlements/${made.id}/undo`, undefined, riya.token)).status).toBe(200);
+    expect(await owes(mAman)).toBe(1000);
+    expect(await debtOf('Aman')).toMatchObject({ amount: 1000, markable: true });
 
     expect((await mark('Aman')).status).toBe(201);
-    expect(await debtOf('Aman')).toMatchObject({ upiClaim: 'pending', claimAnotherWay: true });
-  });
-
-  it('leaves a claim that is already waiting as it is', async () => {
-    const { call, riya, token, debtOf, mark, claims } = await marking();
-    await call('PUT', '/me/upi', { upiId: 'riya@okhdfcbank' }, riya.token);
-    await call('POST', `/g/${token}/debts/${(await debtOf('Aman')).ref}/upi-claims`);
-
-    expect((await mark('Aman')).status).toBe(201);
-    const [waiting] = await claims();
-    expect(waiting.anotherWay).toBeUndefined();
-    expect((await debtOf('Aman')).claimAnotherWay).toBeUndefined();
-  });
-
-  it('lets a claim go once its debt does: it isn’t shown or waited on, and doesn’t hold up simplifying', async () => {
-    const { call, base, riya, view, token, mark, claims, addExpense, mAman } = await marking();
-    await mark('Aman');
-    // Aman pays for dinner, so he doesn't owe Riya any more, and the claim has no debt left to be about.
-    await addExpense(mAman, 3000, 'Dinner');
-    expect((await view(token)).body.debts.filter((d) => d.from === 'Aman' && d.to === 'Riya')).toEqual([]);
-    expect(await claims()).toEqual([]);
-    expect((await call<Group>('PUT', base, { simplifyDebts: false }, riya.token)).body.simplifyDebts).toBe(false);
-  });
-
-  it('counts a claim again once its debt grows back to it', async () => {
-    const { call, riya, debtOf, mark, claims, addExpense, mAman, mRiya } = await marking();
-    await mark('Aman');
-    await addExpense(mAman, 3000, 'Dinner');
-    // Riya pays for the hotel, and Aman owes her ₹10 again: what the claim said fits once more.
-    await addExpense(mRiya, 6000, 'Hotel');
-    expect(await debtOf('Aman')).toMatchObject({ amount: 1000, upiClaim: 'pending', claimAnotherWay: true });
-    const [again] = await claims();
-    expect(again).toMatchObject({ fromMemberId: mAman, toMemberId: mRiya, amount: 1000 });
-    expect((await call('POST', `/upi-claims/${again.id}/confirm`, undefined, riya.token)).status).toBe(200);
-  });
-
-  it('replaces a claim its debt no longer has room for, at what is owed now', async () => {
-    const { call, base, riya, debtOf, mark, claims, mAman, mRiya } = await marking();
-    await mark('Aman');
-    // Aman buys Riya ₹6 of snacks, so he owes her ₹4: less than the ₹10 claimed, which can't be confirmed now.
-    await call(
-      'POST',
-      `${base}/expenses`,
-      { description: 'Snacks', amount: 600, paidByMemberId: mAman, splitMode: 'exact', parts: [{ memberId: mRiya, amount: 600 }] },
-      riya.token
-    );
-    const owed = await debtOf('Aman');
-    expect(owed.amount).toBe(400);
-    expect(owed.upiClaim).toBeUndefined();
-    expect(await claims()).toEqual([]);
-
-    expect((await mark('Aman')).status).toBe(201);
-    const [now] = await claims();
-    expect(now).toMatchObject({ amount: 400, status: 'pending', anotherWay: true });
-    expect((await call('POST', `/upi-claims/${now.id}/confirm`, undefined, riya.token)).status).toBe(200);
-    expect(await debtOf('Aman')).toBeUndefined();
-  });
-
-  it('lets a pay link mint past a claim its debt no longer has room for', async () => {
-    const { call, base, riya, token, debtOf, mark, mAman, mRiya } = await marking();
-    await mark('Aman');
-    await call(
-      'POST',
-      `${base}/expenses`,
-      { description: 'Snacks', amount: 600, paidByMemberId: mAman, splitMode: 'exact', parts: [{ memberId: mRiya, amount: 600 }] },
-      riya.token
-    );
-    const pay = (await call<{ token: string }>('POST', `/g/${token}/debts/${(await debtOf('Aman')).ref}/pay-link`)).body;
-    const opened = await call<GuestView>('POST', `/s/${pay.token}/open`);
-    expect(opened.body.upiClaim).toBeUndefined();
-    expect(opened.body.settlement).toMatchObject({ amount: 400 });
+    expect(await owes(mAman)).toBeUndefined();
   });
 
   it('waits for a Lightning payment under way, is 410 once the debt is settled, and 404 once the link is off', async () => {
@@ -483,14 +410,13 @@ describe('POST /g/:token/debts/:ref/paid-another-way', () => {
     expect((await call('POST', `/g/${token}/debts/${ref}/paid-another-way`)).status).toBe(404);
   });
 
-  it('keeps a pay link for the same debt waiting while it is marked as paid, and the pay page says how', async () => {
+  it('shows a pay link for the same debt settled once the page marks it paid', async () => {
     const { call, token, debtOf, mark } = await marking();
     const pay = (await call<{ token: string }>('POST', `/g/${token}/debts/${(await debtOf('Aman')).ref}/pay-link`)).body;
     await mark('Aman');
     const opened = await call<GuestView>('POST', `/s/${pay.token}/open`);
-    expect(opened.body).toMatchObject({ upiClaim: 'pending', claimAnotherWay: true });
-    // Nothing minted: paying it now could pay it twice.
-    expect(opened.body.settlement).toBeUndefined();
+    // Nothing minted: it is settled, and paying it now would pay it twice.
+    expect(opened.body.settlement).toMatchObject({ amount: 1000, status: 'manually_confirmed' });
   });
 });
 

@@ -132,14 +132,14 @@ const UPI_FAQS: Faq[] = [
       ? [
           'It doesn’t see it. It is told.',
           'A UPI app says nothing back to Sattle. When you return, the sheet asks Did the payment go through? Yes settles the debt on your word, with the reference your UPI app showed if you type it in. No records nothing.',
-          'From a group’s shared page, without the app, I’ve paid is a claim: the person owed sees it and confirms or declines it. That page has no login, so it can’t settle a debt by itself.',
+          'From a group’s shared page, without the app, I’ve paid settles the debt at once, marked as said on the link: that page has no login, so it can’t say who. If the money never arrived, the person owed can undo it in the app: open it in the group’s History.',
           'None of this is proof: it is your word. The reference is what lets anyone check the payment against a bank statement afterwards.',
         ]
       : [
           'It doesn’t see it. It is told, and who tells it depends on your device.',
           'On Android, an app that takes the link is opened in a way that lets it answer when it closes. It hands back one line: a status, its transaction ID, the bank’s approval reference, and the reference the link carried. Only a status of SUCCESS settles the debt, there and then, with those ids and the app’s name kept on the payment and shown in the group’s history. Pending, failed, or no answer at all, which some apps give, settles nothing: you can try again, or tap I’ve paid to settle it on your word. Every other app is opened plain, with nothing to answer, so when you come back the sheet asks whether it went through, and your yes settles it without a reference, with the app’s name kept.',
           'On an iPhone or in a browser, a UPI app says nothing back. When you return, the sheet asks Did the payment go through? Yes settles the debt on your word, with the reference your UPI app showed if you type it in. No records nothing.',
-          'From a group’s shared page, without the app, I’ve paid is a claim: the person owed sees it and confirms or declines it. That page has no login, so it can’t settle a debt by itself.',
+          'From a group’s shared page, without the app, I’ve paid settles the debt at once, marked as said on the link: that page has no login, so it can’t say who. If the money never arrived, the person owed can undo it in the app: open it in the group’s History.',
           'None of this is proof. On Android it is your UPI app’s word, passed on by your phone; otherwise your own. The ids and the reference are what let anyone check the payment against a bank statement afterwards.',
         ],
   },
@@ -181,7 +181,7 @@ function groupFaqs({ lightning, upi }: PayWays, nostr: boolean): Faq[] {
       answer: [
         `A group has no link until someone in it makes one, from Add people on the group screen. Whoever opens it sees every expense, each person’s share, everyone’s name and who owes whom, and can ${
           pay ? `pay a debt ${pay}, or mark it as paid if they paid another way, like cash` : 'mark a debt as paid once they’ve paid it'
-        }. They can’t add or change anything, and a payment they say they made counts only once the person owed confirms it. They can join, or ask to, as the group chooses under Manage.`,
+        }. A payment they say they made counts at once, marked as said on the link, and the person owed can undo it in the app if it never arrived. They can’t add or change anything else. They can join, or ask to, as the group chooses under Manage.`,
         'Anyone in the group can replace the link or turn it off. It can’t be guessed, but it can be forwarded.',
         'A pay link, opened from there for one debt, shows less: who owes whom, the group’s name, the amount and whether it’s paid.',
       ],
@@ -198,9 +198,18 @@ function groupFaqs({ lightning, upi }: PayWays, nostr: boolean): Faq[] {
     {
       question: 'Who can mark a debt settled by hand?',
       answer: [
-        'Anyone in the group, in the app: the person owed, the person paying, or someone else. Mark as settled records it with no proof asked, and nothing undoes it. On a debt you owe, it’s in the sheet that Pay, Options or Settle opens. On any other debt it’s under the debt in Who pays whom, and on one between two other people it asks first.',
-        'Someone paying from the group’s link who paid another way, in cash or by UPI to a phone number, can tap Mark as paid there. It needs nothing set up by the person owed, only that they’ve joined, and it counts once they confirm it in the app.',
-        'Either way it shows in the group’s history as settled outside the app, with the name of whoever marked it.',
+        'Anyone in the group, in the app: the person owed, the person paying, or someone else. Mark as settled records it with no proof asked, and it counts at once. On a debt you owe, it’s in the sheet that Pay, Options or Settle opens. On any other debt it’s under the debt in Who pays whom, and on one between two other people it asks first.',
+        'Someone paying from the group’s link who paid another way, in cash or by UPI to a phone number, can tap Mark as paid there. It needs nothing set up by the person owed, only that they’ve joined, so they can undo it in the app if it never arrived. It counts at once too.',
+        'Either way it shows in the group’s history as settled outside the app, with the name of whoever marked it, or as marked on a shared link.',
+      ],
+    },
+    {
+      question: 'Can a payment be undone?',
+      answer: [
+        `Yes, one settled on someone’s word: marked as settled${upi ? ', paid by UPI' : ''}, or said on a shared link. Open it in the group’s History and tap Undo payment. What it paid is owed again.`,
+        'The person who paid can undo it, to take back a mistake, and so can the person owed, if the money never arrived, and whoever marked it, if that was someone else. Nobody else can.',
+        ...(lightning ? ['A Lightning payment can’t be undone: the money has already moved, so the books would be wrong.'] : []),
+        'The history keeps both: the payment, struck through, and its undoing, with who did it and when.',
       ],
     },
     {

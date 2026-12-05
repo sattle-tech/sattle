@@ -40,6 +40,8 @@ export interface LedgerEntry {
   /** An earlier expense that was removed. */
   removed?: { expenseId: string };
   settlement?: Settlement;
+  /** An earlier settlement that was undone, by whom and when. It no longer counts. */
+  undone?: { settlementId: string; byMemberId: string; at: string };
 }
 
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -137,12 +139,26 @@ export function readLedger(events: Event[], { pubkey, key }: Pick<LedgerAccess, 
     if (entry.removed) expenses.delete(entry.removed.expenseId);
   }
 
+  // A settlement is entered once, when it is settled. One undone since is read back as undone.
+  const settlements = new Map<string, Settlement>();
+  for (const { entry } of ordered) {
+    if (entry.settlement) settlements.set(entry.settlement.id, entry.settlement);
+    const undone = entry.undone && settlements.get(entry.undone.settlementId);
+    if (undone) {
+      settlements.set(undone.id, {
+        ...undone,
+        status: 'undone',
+        undone: { byMemberId: entry.undone!.byMemberId, at: entry.undone!.at },
+      });
+    }
+  }
+
   const last = ordered.at(-1)?.entry;
   return {
     group: last && { ...last.group, simplifyDebts: last.group.simplifyDebts ?? true },
     members: last?.members ?? [],
     expenses: [...expenses.values()],
-    settlements: ordered.flatMap(({ entry }) => (entry.settlement ? [entry.settlement] : [])),
+    settlements: [...settlements.values()],
     entries: ordered.length,
     problems,
   };

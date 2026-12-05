@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { isInProgress, liveInvoiceFor } from './settlementState';
-import type { Quote, Settlement, SettlementStatus } from './types';
+import { canUndo, isInProgress, liveInvoiceFor } from './settlementState';
+import type { Member, Quote, Settlement, SettlementStatus } from './types';
 
 const quote = (expiresInMs: number): Quote => ({
   amountFiat: 1000,
@@ -70,5 +70,29 @@ describe('liveInvoiceFor', () => {
 
   it('passes over one for a different amount: the debt has changed since', () => {
     expect(liveInvoiceFor([settlement({ amount: 600 })], debt)).toBeUndefined();
+  });
+});
+
+describe('canUndo', () => {
+  const member = (id: string, userId?: string): Member => ({
+    id,
+    groupId: 'g',
+    displayName: id,
+    status: userId ? 'joined' : 'ghost',
+    ...(userId && { claimedByUserId: userId }),
+  });
+  const members = [member('payer', 'u-payer'), member('payee', 'u-payee'), member('marker', 'u-marker'), member('other', 'u-other')];
+  const marked = { status: 'manually_confirmed' as const, fromMemberId: 'payer', toMemberId: 'payee', recordedByMemberId: 'marker' };
+
+  it('is for the payer, the person owed, and whoever marked it', () => {
+    for (const user of ['u-payer', 'u-payee', 'u-marker']) expect([user, canUndo(marked, members, user)]).toEqual([user, true]);
+    expect(canUndo(marked, members, 'u-other')).toBe(false);
+    expect(canUndo({ ...marked, recordedByMemberId: undefined }, members, 'u-marker')).toBe(false);
+  });
+
+  it('is only for a payment settled on someone’s word, and only once', () => {
+    for (const status of ['confirmed', 'created', 'awaiting_payment', 'in_flight', 'failed', 'expired', 'undone'] as const) {
+      expect([status, canUndo({ ...marked, status }, members, 'u-payee')]).toEqual([status, false]);
+    }
   });
 });

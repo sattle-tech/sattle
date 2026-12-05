@@ -14,7 +14,6 @@
 import type {
   CreateGroupInput,
   CreateSettlementInput,
-  CreateUpiClaimInput,
   Debt,
   Expense,
   ExpenseInput,
@@ -34,7 +33,6 @@ import type {
   ReportUpiPaymentInput,
   Settlement,
   SyncAnswer,
-  UpiClaim,
   UpiOnGroupLink,
   UpiPayee,
   UpiProfile,
@@ -46,8 +44,8 @@ import type {
 export interface SattleClient {
   /**
    * Everything the app's main screens show, in one answer: who the user is,
-   * each of their groups whole (members, expenses, settlements, their UPI
-   * claims, who is waiting to join), their requests to join, and their UPI ID.
+   * each of their groups whole (members, expenses, settlements, who is
+   * waiting to join), their requests to join, and their UPI ID.
    * With `groups`, only those groups (any the user isn't in are left out).
    * Pass the `version` the last answer for the same groups had: if nothing
    * has changed since, the answer is only `{ version, unchanged: true }`.
@@ -92,6 +90,15 @@ export interface SattleClient {
    * `invalid_input` for anything else.
    */
   submitProof(settlementId: string, preimage: string, idempotencyKey?: string): Promise<Settlement>;
+  /**
+   * Undoes a payment settled on someone's word (marked settled, paid by UPI,
+   * or said on a shared link), for its payer, the person owed, or whoever
+   * recorded it (canUndo). What it paid is owed again, and the history keeps
+   * both it and its undoing. Returns it, `undone`; undoing it again changes
+   * nothing. Throws `conflict` for a Lightning payment, `invalid_input` for
+   * anyone else.
+   */
+  undoSettlement(settlementId: string, idempotencyKey?: string): Promise<Settlement>;
   /** Returns an unsubscribe function. */
   onSettlementUpdate(settlementId: string, cb: (s: Settlement) => void): () => void;
 
@@ -136,11 +143,11 @@ export interface SattleClient {
    */
   getPayLinkUpi(token: string): Promise<UpiPayee>;
   /**
-   * Public. Says the link's debt was paid by UPI. Moves nothing: the person
-   * owed confirms it, and the link then shows it paid. A claim already
-   * waiting for the debt is left as it is.
+   * Public. Says the link's debt was paid by UPI. That settles it at once,
+   * and the view it returns shows it paid. The person owed can undo it if it
+   * never arrived, and the link can then be paid again.
    */
-  claimUpiFromPayLink(token: string, idempotencyKey?: string): Promise<void>;
+  payLinkPaidByUpi(token: string, idempotencyKey?: string): Promise<GuestView>;
 
   // -- joining -------------------------------------------------------------
   //
@@ -224,17 +231,17 @@ export interface SattleClient {
    */
   getGroupLinkUpi(token: string, ref: string): Promise<UpiPayee>;
   /**
-   * Public. Says the debt `ref` was paid by UPI. Moves nothing: the person
-   * owed confirms it. A claim already waiting for the debt is left as it is.
+   * Public. Says the debt `ref` was paid by UPI. That settles it at once; the
+   * person owed can undo it if it never arrived.
    */
-  claimUpiFromGroupLink(token: string, ref: string, idempotencyKey?: string): Promise<void>;
+  groupLinkPaidByUpi(token: string, ref: string, idempotencyKey?: string): Promise<void>;
   /**
    * Public. Marks the debt `ref` as paid another way: cash, or UPI to the
    * person's phone number. Needs no UPI ID or Lightning address, only the
-   * debt's `markable`, which says the person owed has joined. Moves nothing:
-   * they confirm it. A claim already waiting for the debt is left as it is.
-   * Throws `conflict` when they haven't joined or a Lightning payment for it
-   * is under way, `link_expired` if the debt is gone.
+   * debt's `markable`, which says the person owed has joined, so someone can
+   * undo it if it never arrived. It settles the debt at once. Throws
+   * `conflict` when they haven't joined or a Lightning payment for it is
+   * under way, `link_expired` if the debt is gone.
    */
   markPaidFromGroupLink(token: string, ref: string, idempotencyKey?: string): Promise<void>;
 
@@ -300,7 +307,8 @@ export interface SattleClient {
   // -- UPI ------------------------------------------------------------------
   //
   // Settling a rupee debt outside Lightning. Sattle can't see a UPI payment,
-  // so the payer says they paid (a claim) and the person owed confirms it.
+  // so the payer's side says it went through, which settles it, and the
+  // person owed can undo it if it never arrived (undoSettlement).
 
   /** The user's own UPI ID, for every group they're in. */
   getUpiId(): Promise<UpiProfile>;
@@ -325,30 +333,18 @@ export interface SattleClient {
    * `conflict` otherwise, and `member_cannot_receive` if they have no UPI ID.
    */
   getUpiPayee(groupId: string, memberId: string): Promise<UpiPayee>;
-  /** The claims the user is part of in a group: the ones they made, and the ones waiting on them. */
-  getUpiClaims(groupId: string): Promise<UpiClaim[]>;
-  /**
-   * The payer says they paid over UPI. Moves nothing, and takes the place of
-   * their last claim for the same debt.
-   */
-  createUpiClaim(input: CreateUpiClaimInput, idempotencyKey?: string): Promise<UpiClaim>;
   /**
    * The payer's side says a UPI payment went through. On Android that is
    * their UPI app, with the ids it handed back. Where no app says anything,
    * it is the payer (`byPayer`), with the `reference` their UPI app showed
    * them if they have it. Either way it settles the debt straight away on
    * their word, keeping what was given, with nothing for the person owed to
-   * confirm and nothing that undoes it. A claim waiting for the same debt
-   * goes. Throws as createUpiClaim does, and `invalid_input` for a reference
-   * that couldn't be one.
+   * confirm; they can undo it if it never arrived (undoSettlement). Throws as
+   * any payment does (not the payer, more than is owed, nothing owed),
+   * `member_cannot_receive` when the person owed has no UPI ID, and
+   * `invalid_input` for a reference that couldn't be one.
    */
   reportUpiPayment(input: ReportUpiPaymentInput, idempotencyKey?: string): Promise<Settlement>;
-  /** The person owed says it arrived: the claim becomes a settlement. */
-  confirmUpiClaim(claimId: string, idempotencyKey?: string): Promise<Settlement>;
-  /** The person owed says it didn't arrive. The payer is shown that. */
-  declineUpiClaim(claimId: string, idempotencyKey?: string): Promise<UpiClaim>;
-  /** The payer takes their claim back. */
-  withdrawUpiClaim(claimId: string, idempotencyKey?: string): Promise<void>;
 
   // -- account --------------------------------------------------------------
 
