@@ -191,11 +191,8 @@ test.describe('The group page', () => {
     await expect(join).toBeVisible();
     await expect(join).toContainText('Join group');
     await expect(guest.page.getByText('In this group?')).toHaveCount(0);
-    await expect(
-      guest.page.getByText(
-        'You’re seeing this group through its shared link. You can pay what you owe from here, but only the people in the group can change it.'
-      )
-    ).toBeVisible();
+    // No note at the foot of the page about what the link can and can't do.
+    await expect(guest.page.getByText(/^You’re seeing this group through its shared link/)).toHaveCount(0);
     // No tour on this page, and nothing of the app around it.
     await expect(guest.page.getByText('Skip', { exact: true })).toBeHidden();
     await expect(guest.page.getByText('Groups', { exact: true })).toBeHidden();
@@ -1006,11 +1003,8 @@ test.describe('Marking a debt as paid from the group page', () => {
     await expect(button(guest.page, 'Pay by UPI')).toBeHidden();
     await button(guest.page, 'Mark as paid').click();
     await expect(guest.page.getByText('Paid Yash another way?')).toBeVisible();
-    await expect(
-      guest.page.getByText(
-        'Cash, UPI to their number, anything outside Sattle. If you paid Yash the ₹300, say so here. That settles it, and Yash can undo it if it didn’t arrive.'
-      )
-    ).toBeVisible();
+    // The question and its buttons, with no explanation under it.
+    await expect(guest.page.getByText(/^Cash, UPI to their number/)).toHaveCount(0);
 
     await button(guest.page, 'Yes, I’ve paid').click();
     await expect(guest.page.getByText('Marked as paid', { exact: true })).toBeVisible();
