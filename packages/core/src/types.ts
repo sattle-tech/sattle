@@ -673,6 +673,12 @@ export interface GroupSnapshot {
   /** Oldest first, as GET /groups/:id/expenses lists them. */
   expenses: Expense[];
   settlements: Settlement[];
+  /**
+   * @deprecated Always empty: nothing makes a UPI claim any more, since what is said settles a debt
+   * at once. The server still sends it because app builds up to v0.2.9 read it on every debt row
+   * and crash without it (GET /groups/:id/upi-claims answers the same). Don't read it.
+   */
+  upiClaims?: never[];
   /** Who is waiting to be let in, oldest first. */
   pendingJoins: PendingJoin[];
   /** What's changed about the group, and who changed it, oldest first (GET /groups/:id/log). */

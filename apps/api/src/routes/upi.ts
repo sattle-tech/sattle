@@ -149,6 +149,15 @@ export function upiRoutes({ db, repo, wallets }: Ctx) {
   /** UpiProfile: the user's own UPI ID, or null, and whether shared links may show it. */
   r.get('/me/upi', (c) => c.json(profileOf(c.get('user').id)));
 
+  /**
+   * Always `[]`, for members only. Nothing makes a UPI claim any more, but app builds up to v0.2.9
+   * read a group's claims, here and in /sync (GroupSnapshot.upiClaims), and crash without them.
+   */
+  r.get('/groups/:id/upi-claims', (c) => {
+    repo.groupForUser(c.req.param('id'), c.get('user').id);
+    return c.json([]);
+  });
+
   /** Sets the user's own UPI ID, for every group they're in. 400 invalid_input when it isn't one. */
   r.put('/me/upi', async (c) => {
     const parsed = parseUpiId(parse(UpiBody, await c.req.json()).upiId);
