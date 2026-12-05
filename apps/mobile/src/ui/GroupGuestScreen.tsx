@@ -336,12 +336,6 @@ export function GroupGuestScreen({ token, onBack, onJoin }: GroupGuestScreenProp
           </Card>
         )}
       </View>
-
-      <Text style={s.note}>
-        {settledByMarking(data.currency)
-          ? 'You’re seeing this group through its shared link. Once you’ve paid what you owe, mark it as paid here. Only the people in the group can change it.'
-          : 'You’re seeing this group through its shared link. You can pay what you owe from here, but only the people in the group can change it.'}
-      </Text>
     </Screen>
   );
 }
@@ -482,12 +476,6 @@ function DebtCard({
           <Text style={s.askedTitle}>
             Paid {debt.to}
             {byMarking ? '' : ' another way'}?
-          </Text>
-          <Text style={s.caption}>
-            {byMarking ? 'Cash, a bank transfer, any app.' : 'Cash, UPI to their number, anything outside Sattle.'} If
-            you paid {debt.to} the{' '}
-            {formatAmount(debt.amount, currency)}, say so here. That settles it, and {debt.to} can undo it if it
-            didn’t arrive.
           </Text>
           <Button label="Yes, I’ve paid" variant="primary" busy={marking.saying} onPress={onMarkedPaid} />
           <Button label="Cancel" variant="quiet" disabled={marking.saying} onPress={onMark} />

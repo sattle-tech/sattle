@@ -122,11 +122,7 @@ test.describe('a group kept in dollars', () => {
     await expect(button(guest.page, 'Pay by UPI')).toHaveCount(0);
     await button(guest.page, 'Mark as paid').click();
     await expect(guest.page.getByText('Paid Yash?', { exact: true })).toBeVisible();
-    await expect(
-      guest.page.getByText(
-        'Cash, a bank transfer, any app. If you paid Yash the $30, say so here. That settles it, and Yash can undo it if it didn’t arrive.'
-      )
-    ).toBeVisible();
+    await expect(guest.page.getByText(/^Cash, a bank transfer, any app\. If you paid/)).toHaveCount(0);
     await button(guest.page, 'Yes, I’ve paid').click();
     await expect(guest.page.getByText('Om paid Yash $30. Yash can undo it if it didn’t arrive.')).toBeVisible();
     await expect(guest.page.getByText('All settled. Nobody owes anything.')).toBeVisible();
