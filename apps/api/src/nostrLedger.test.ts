@@ -116,6 +116,54 @@ describe('expenses that change after they were written down', () => {
   });
 });
 
+describe('payments that are undone after they were written down', () => {
+  const read = async (groupId: string) => {
+    await ledger.tick();
+    return readLedger(relay.events, access(groupId));
+  };
+  /** Yash marks what he owes Om as paid in cash. */
+  const markPaid = () => {
+    const repo = createRepo(db);
+    const now = new Date().toISOString();
+    return repo.insertSettlement({
+      id: 's-cash', groupId: 'g-goa', fromMemberId: 'm-goa-yash', toMemberId: 'm-goa-om', amount: 500, currency: 'INR',
+      rail: 'manual', status: 'manually_confirmed', recordedByMemberId: 'm-goa-yash', createdAt: now, updatedAt: now,
+    });
+  };
+  const balances = (settlements: Parameters<typeof computeBalances>[2]) => {
+    const repo = createRepo(db);
+    return computeBalances(repo.group('g-goa')!.memberIds, repo.expenses('g-goa'), settlements);
+  };
+
+  it('reads an undone payment back as undone, with an entry of its own, and the balances without it', async () => {
+    markPaid();
+    const before = await read('g-goa');
+    expect(before.settlements.find((s) => s.id === 's-cash')).toMatchObject({ status: 'manually_confirmed' });
+
+    expect(createRepo(db).undoSettlement('s-cash', 'm-goa-om')).toBe(true);
+    const after = await read('g-goa');
+    expect(after.problems).toEqual([]);
+    expect(after.entries).toBe(before.entries + 1);
+    expect(after.settlements.find((s) => s.id === 's-cash')).toMatchObject({ status: 'undone', undone: { byMemberId: 'm-goa-om' } });
+    expect(balances(after.settlements)).toEqual(balances(createRepo(db).settlements('g-goa')));
+    expect(ledger.sync()).toBe(0);
+  });
+
+  it('writes down a payment undone before it ever was, as paid and then undone', async () => {
+    await ledger.tick();
+    markPaid();
+    createRepo(db).undoSettlement('s-cash', 'm-goa-om');
+
+    const after = await read('g-goa');
+    expect(after.problems).toEqual([]);
+    expect(after.settlements.find((s) => s.id === 's-cash')).toMatchObject({ status: 'undone' });
+    // Both entries were made: the ledger says it was paid, and then that it wasn't.
+    const kinds = (db.prepare("SELECT ref_id FROM ledger_entries WHERE ref_id LIKE '%s-cash'").all() as { ref_id: string }[]).map((r) => r.ref_id);
+    expect(kinds.sort()).toEqual(['s-cash', 'undo-s-cash']);
+    expect(balances(after.settlements)).toEqual(balances(createRepo(db).settlements('g-goa')));
+  });
+});
+
 describe('sync', () => {
   it('signs one entry per expense and confirmed settlement, once', () => {
     const repo = createRepo(db);

@@ -375,15 +375,6 @@ test.describe('Groups', () => {
     expect((await A.setSimplifyDebts(group.id, true)).simplifyDebts).toBe(true);
   });
 
-  test('simplifying can’t change while a UPI payment waits to be confirmed', async ({ api }) => {
-    const { A, B, aMember, bMember, group, amount } = await yashOwesPriya(api);
-    await B.setUpiId('priya@okhdfcbank');
-    await A.post(`/groups/${group.id}/upi-claims`, { fromMemberId: aMember.id, toMemberId: bMember.id, amount });
-    const r = await refused(A.setSimplifyDebts(group.id, false));
-    expect(r.status).toBe(409);
-    expect(r.message).toBe('A payment someone said they made in this group hasn’t been confirmed yet. Wait until it has.');
-  });
-
   test('a group is deleted only by whoever made it, once nothing is owed and no payment is under way', async ({ api }) => {
     const { A, B, aMember, bMember, group, amount } = await yashOwesPriya(api);
     expect(group.createdByMemberId).toBe(aMember.id);
@@ -958,6 +949,39 @@ test.describe('Settlements', () => {
     expect(history.filter((h) => h.kind === 'settled').map((h) => h.byMemberId)).toEqual([bMember.id, aMember.id, bMember.id]);
   });
 
+  test('undoing: the payer, the payee or whoever marked it, and never a Lightning payment', async ({ api }) => {
+    const { A, B, aMember, bMember, group, amount } = await yashOwesPriya(api, 10_000, { people: ['Priya', 'Aman'] });
+    const aman = await A.memberNamed(group.id, 'Aman');
+    const owed = async () => (await A.debts(group.id)).find((d) => d.toMemberId === bMember.id)?.amount ?? 0;
+    const marked = await A.markSettled({ groupId: group.id, fromMemberId: aMember.id, toMemberId: bMember.id, amount });
+    expect(await owed()).toBe(0);
+
+    // Priya, who is owed, says it never arrived.
+    const undone = await B.post<Settlement>(`/settlements/${marked.id}/undo`);
+    expect(undone).toMatchObject({ id: marked.id, status: 'undone', updatedAt: marked.updatedAt, undone: { byMemberId: bMember.id } });
+    expect(await owed()).toBe(amount);
+    // Again: what it already is.
+    expect(await A.post<Settlement>(`/settlements/${marked.id}/undo`)).toEqual(undone);
+    const history = await A.history(group.id);
+    expect(history.slice(0, 2).map((h) => h.kind)).toEqual(['settlement_undone', 'settled']);
+
+    // Priya marks Aman's part of a cab as settled; Yash is in neither side, and didn't mark it.
+    await spend(A, group, { description: 'Cab', amount: 400, paidBy: bMember, between: [bMember, aman] });
+    const amans = await B.markSettled({ groupId: group.id, fromMemberId: aman.id, toMemberId: bMember.id, amount: 200 });
+    const notYash = await refused(A.post(`/settlements/${amans.id}/undo`));
+    expect(notYash.status).toBe(400);
+    expect(notYash.message).toBe('Only Aman or Priya can undo this.');
+    const stranger = api.as((await api.account('Stranger')).token);
+    expect((await refused(stranger.post(`/settlements/${amans.id}/undo`))).status).toBe(404);
+
+    // Paid over Lightning: the money moved, so there is nothing to undo.
+    const s = await A.post<Settlement>(`/groups/${group.id}/settlements`, { fromMemberId: aMember.id, toMemberId: bMember.id, amount, rail: 'invoice' });
+    await untilStatus(A, s.id, 'confirmed');
+    const paid = await refused(B.post(`/settlements/${s.id}/undo`));
+    expect(paid.status).toBe(409);
+    expect(paid.message).toBe('A payment over Lightning can’t be undone. The money has already moved.');
+  });
+
   test('nothing settles a debt by hand while an invoice for it is still out', async ({ api }) => {
     const { A, B, aMember, bMember, group, amount } = await yashOwesPriya(api);
     await A.post(`/groups/${group.id}/settlements`, { fromMemberId: aMember.id, toMemberId: bMember.id, amount, rail: 'invoice' });
@@ -1400,15 +1424,15 @@ test.describe('Group links', () => {
     expect((await api.guestView(made.body.token)).settlement?.status).toBe('manually_confirmed');
   });
 
-  test('UPI from the page: who to pay, only when they allow it, and a claim that waits on them', async ({ api }) => {
+  test('UPI from the page: who to pay, only when they allow it, and it settles at once', async ({ api }) => {
     const { A, B, aMember, bMember, group, link, amount } = await yashOwesPriya(api);
     const ref = (await api.groupGuestView(link.token)).debts[0].ref;
     const off = await refused(api.call('GET', `/g/${link.token}/debts/${ref}/upi`, undefined, { token: null }));
     expect(off.status).toBe(409);
     expect(off.code).toBe('member_cannot_receive');
     expect(off.message).toBe('Priya can’t be paid by UPI from here.');
-    const claimOff = await refused(api.call('POST', `/g/${link.token}/debts/${ref}/upi-claims`, undefined, { token: null }));
-    expect(claimOff.status).toBe(409);
+    const saidOff = await refused(api.call('POST', `/g/${link.token}/debts/${ref}/paid-by-upi`, undefined, { token: null }));
+    expect(saidOff.status).toBe(409);
 
     await B.setUpiId('priya@okhdfcbank');
     expect(await api.call('GET', `/g/${link.token}/debts/${ref}/upi`, undefined, { token: null })).toEqual({ upiId: 'priya@okhdfcbank', name: 'Priya' });
@@ -1420,29 +1444,29 @@ test.describe('Group links', () => {
     await B.put(`/me/upi/group-links/${group.id}`, { on: true });
     expect((await api.groupGuestView(link.token)).debts[0].upi).toBe(true);
 
-    const claimed = await api.raw('POST', `/g/${link.token}/debts/${ref}/upi-claims`, undefined, { token: null });
-    expect(claimed.status).toBe(201);
-    expect(claimed.body).toEqual({ ok: true });
-    const claims = await B.upiClaims(group.id);
-    expect(claims).toEqual([expect.objectContaining({ fromMemberId: aMember.id, toMemberId: bMember.id, amount, status: 'pending', viaLink: true })]);
-    // Said again while the first waits: nothing new.
-    await api.raw('POST', `/g/${link.token}/debts/${ref}/upi-claims`, undefined, { token: null });
-    expect((await B.upiClaims(group.id)).map((c) => c.id)).toEqual([claims[0].id]);
-    expect((await api.groupGuestView(link.token)).debts[0].upiClaim).toBe('pending');
-    // The page can't settle anything: the debt is still owed.
-    expect((await A.debts(group.id)).map((d) => d.amount)).toEqual([amount]);
-    const settled = await B.post<Settlement>(`/upi-claims/${claims[0].id}/confirm`);
-    expect(settled).toMatchObject({ rail: 'upi', status: 'manually_confirmed', amount, recordedByMemberId: bMember.id });
+    const said = await api.raw('POST', `/g/${link.token}/debts/${ref}/paid-by-upi`, undefined, { token: null });
+    expect(said.status).toBe(201);
+    expect(said.body).toEqual({ ok: true });
+    // Settled at once, on the page's word, marked as said on the link with nobody named.
     expect(await A.debts(group.id)).toEqual([]);
     expect((await api.groupGuestView(link.token)).debts).toEqual([]);
+    const [made] = await B.settlements(group.id);
+    expect(made).toMatchObject({ fromMemberId: aMember.id, toMemberId: bMember.id, amount, rail: 'upi', status: 'manually_confirmed', viaLink: true });
+    expect(made.recordedByMemberId).toBeUndefined();
+    // Said again: there is nothing left to pay.
+    expect((await refused(api.call('POST', `/g/${link.token}/debts/${ref}/paid-by-upi`, undefined, { token: null }))).status).toBe(410);
+    // Priya says it never arrived: it is owed again, and the page offers it again.
+    expect(await B.post<Settlement>(`/settlements/${made.id}/undo`)).toMatchObject({ status: 'undone', undone: { byMemberId: bMember.id } });
+    expect((await A.debts(group.id)).map((d) => d.amount)).toEqual([amount]);
+    expect((await api.groupGuestView(link.token)).debts[0]).toMatchObject({ ref, upi: true });
   });
 
-  test('a claim from the page waits while a Lightning payment for the debt is in progress', async ({ api }) => {
+  test('the page can’t say it was paid while a Lightning payment for the debt is in progress', async ({ api }) => {
     const { A, B, aMember, bMember, group, link, amount } = await yashOwesPriya(api);
     await B.setUpiId('priya@okhdfcbank');
     const ref = (await api.groupGuestView(link.token)).debts[0].ref;
     await A.post(`/groups/${group.id}/settlements`, { fromMemberId: aMember.id, toMemberId: bMember.id, amount, rail: 'invoice' });
-    const r = await refused(api.call('POST', `/g/${link.token}/debts/${ref}/upi-claims`, undefined, { token: null }));
+    const r = await refused(api.call('POST', `/g/${link.token}/debts/${ref}/paid-by-upi`, undefined, { token: null }));
     expect(r.status).toBe(409);
     expect(r.message).toBe('A payment for this is already in progress. Wait for it to finish.');
   });
@@ -1512,7 +1536,7 @@ test.describe('Pay links', () => {
     expect(await A.debts(group.id)).toEqual([]);
   });
 
-  test('with UPI on offer nothing is minted until Lightning is chosen, and a claim holds it', async ({ api }) => {
+  test('with UPI on offer nothing is minted until Lightning is chosen, and saying it was paid by UPI settles it', async ({ api }) => {
     const { A, B, group, amount } = await yashOwesPriya(api);
     await B.setUpiId('priya@okhdfcbank');
     const link = await B.payLinkFor(group.id, 'Yash', 'Priya');
@@ -1522,24 +1546,23 @@ test.describe('Pay links', () => {
     expect(await B.settlements(group.id)).toEqual([]);
     expect(await api.call('GET', `/s/${link.token}/upi`, undefined, { token: null })).toEqual({ upiId: 'priya@okhdfcbank', name: 'Priya' });
 
-    const claimed = await api.raw('POST', `/s/${link.token}/upi-claims`, undefined, { token: null });
-    expect(claimed.status).toBe(201);
-    expect((await api.guestView(link.token)).upiClaim).toBe('pending');
+    const said = await api.raw<{ settlement?: Settlement }>('POST', `/s/${link.token}/paid-by-upi`, undefined, { token: null });
+    expect(said.status).toBe(201);
+    expect(said.body.settlement).toMatchObject({ status: 'manually_confirmed', amount });
+    expect(await A.debts(group.id)).toEqual([]);
+    const [made] = await B.settlements(group.id);
+    expect(made).toMatchObject({ rail: 'upi', status: 'manually_confirmed', note: 'Paid by UPI', viaLink: true, amount });
+    // Paid: opening it again, even asking for Lightning, mints nothing.
     const held = await api.call<{ settlement?: Settlement }>('POST', `/s/${link.token}/open`, { rail: 'lightning' }, { token: null });
-    expect(held.settlement).toBeUndefined();
-    const claim = (await B.upiClaims(group.id))[0];
-    expect(claim).toMatchObject({ status: 'pending', viaLink: true, amount });
-    // Nothing moved: Priya is still owed.
-    expect((await A.debts(group.id)).map((d) => d.amount)).toEqual([amount]);
-    const confirmed = await B.post<Settlement>(`/upi-claims/${claim.id}/confirm`);
-    expect(confirmed).toMatchObject({ rail: 'upi', status: 'manually_confirmed', note: 'Paid by UPI' });
-    const view = await api.guestView(link.token);
-    expect(view.settlement).toMatchObject({ id: confirmed.id, status: 'manually_confirmed' });
-    expect(view.upiClaim).toBeUndefined();
+    expect(held.settlement).toMatchObject({ id: made.id, status: 'manually_confirmed' });
     const paidUpi = await refused(api.call('GET', `/s/${link.token}/upi`, undefined, { token: null }));
     expect(paidUpi.status).toBe(410);
-    const paidClaim = await refused(api.call('POST', `/s/${link.token}/upi-claims`, undefined, { token: null }));
-    expect(paidClaim.status).toBe(410);
+    const paidAgain = await refused(api.call('POST', `/s/${link.token}/paid-by-upi`, undefined, { token: null }));
+    expect(paidAgain.status).toBe(410);
+    // Undone by Priya, the link is as it was before it was paid.
+    await B.post(`/settlements/${made.id}/undo`);
+    expect((await api.guestView(link.token)).settlement).toBeUndefined();
+    expect(await api.call('GET', `/s/${link.token}/upi`, undefined, { token: null })).toEqual({ upiId: 'priya@okhdfcbank', name: 'Priya' });
   });
 
   test('choosing Lightning mints, and the UPI ID is withheld when shared links may not show it', async ({ api }) => {
@@ -1579,7 +1602,7 @@ test.describe('Pay links', () => {
       () => api.guestView('no-such-link'),
       () => api.call('POST', '/s/no-such-link/open', undefined, { token: null }),
       () => api.call('GET', '/s/no-such-link/upi', undefined, { token: null }),
-      () => api.call('POST', '/s/no-such-link/upi-claims', undefined, { token: null }),
+      () => api.call('POST', '/s/no-such-link/paid-by-upi', undefined, { token: null }),
     ]) {
       const r = await refused(attempt);
       expect(r.status).toBe(404);
@@ -1632,77 +1655,9 @@ test.describe('UPI', () => {
     const payee = await refused(A.get(`/groups/${group.id}/members/${bMember.id}/upi`));
     expect(payee.status).toBe(400);
     expect(payee.message).toBe('UPI only works for a group in rupees.');
-    const claim = await refused(A.post(`/groups/${group.id}/upi-claims`, { fromMemberId: aMember.id, toMemberId: bMember.id, amount }));
-    expect(claim.message).toBe('UPI only works for a group in rupees.');
     const report = await refused(A.post(`/groups/${group.id}/upi-payments`, { fromMemberId: aMember.id, toMemberId: bMember.id, amount, byPayer: true }));
     expect(report.message).toBe('UPI only works for a group in rupees.');
     expect((await A.members(group.id)).find((m) => m.id === bMember.id)!.upi).toBe(true);
-  });
-
-  test('a claim: the payer’s word, replaced by the next, answered by the payee', async ({ api }) => {
-    const { A, B, aMember, bMember, group, amount } = await yashOwesPriya(api);
-    const path = `/groups/${group.id}/upi-claims`;
-    const noId = await refused(A.post(path, { fromMemberId: aMember.id, toMemberId: bMember.id, amount }));
-    expect(noId.status).toBe(409);
-    expect(noId.message).toBe('Priya hasn’t added a UPI ID.');
-    await B.setUpiId('priya@okhdfcbank');
-    const notPayer = await refused(B.post(path, { fromMemberId: aMember.id, toMemberId: bMember.id, amount }));
-    expect(notPayer.message).toBe('Only Yash can pay this.');
-    const tooMuch = await refused(A.post(path, { fromMemberId: aMember.id, toMemberId: bMember.id, amount: amount + 1 }));
-    expect(tooMuch.message).toBe('That’s more than is owed. Refresh and try again.');
-
-    const first = await A.post<{ id: string; status: string }>(path, { fromMemberId: aMember.id, toMemberId: bMember.id, amount, reference: ' 1234 5678 9012 ' });
-    expect(first).toMatchObject({ status: 'pending', amount, reference: '1234 5678 9012', groupId: group.id });
-    const second = await A.post<{ id: string }>(path, { fromMemberId: aMember.id, toMemberId: bMember.id, amount: 4000 });
-    expect(second.id).not.toBe(first.id);
-    expect((await A.upiClaims(group.id)).map((c) => c.id)).toEqual([second.id]);
-    expect((await B.upiClaims(group.id)).map((c) => c.id)).toEqual([second.id]);
-    // Nothing moved.
-    expect((await A.debts(group.id)).map((d) => d.amount)).toEqual([amount]);
-
-    const notPayee = await refused(A.post(`/upi-claims/${second.id}/confirm`));
-    expect(notPayee.status).toBe(400);
-    expect(notPayee.message).toBe('Only Priya can confirm this.');
-    const notPayeeDecline = await refused(A.post(`/upi-claims/${second.id}/decline`));
-    expect(notPayeeDecline.message).toBe('Only Priya can say whether this arrived.');
-    const notPayerWithdraw = await refused(B.del(`/upi-claims/${second.id}`));
-    expect(notPayerWithdraw.message).toBe('Only Yash can take this back.');
-
-    const declined = await B.post<{ status: string }>(`/upi-claims/${second.id}/decline`);
-    expect(declined.status).toBe('declined');
-    // Turned up after all: a declined claim can still be confirmed.
-    const settled = await B.post<Settlement>(`/upi-claims/${second.id}/confirm`);
-    expect(settled).toMatchObject({ rail: 'upi', status: 'manually_confirmed', amount: 4000, note: 'Paid by UPI', recordedByMemberId: bMember.id });
-    expect(settled.upi).toBeUndefined();
-    expect(await A.upiClaims(group.id)).toEqual([]);
-    expect((await A.debts(group.id)).map((d) => d.amount)).toEqual([amount - 4000]);
-    const gone = await refused(B.post(`/upi-claims/${second.id}/confirm`));
-    expect(gone.status).toBe(404);
-    expect(gone.message).toBe('That UPI payment isn’t waiting any more.');
-
-    const withRef = await A.post<{ id: string }>(path, { fromMemberId: aMember.id, toMemberId: bMember.id, amount: 1000, reference: '987654321098' });
-    const settledRef = await B.post<Settlement>(`/upi-claims/${withRef.id}/confirm`);
-    expect(settledRef.note).toBe('Paid by UPI, ref 987654321098');
-    const mine = await A.post<{ id: string }>(path, { fromMemberId: aMember.id, toMemberId: bMember.id, amount: 1000 });
-    await A.del(`/upi-claims/${mine.id}`);
-    expect(await A.upiClaims(group.id)).toEqual([]);
-  });
-
-  test('confirming a claim waits for an invoice to lapse, and fails once less is owed', async ({ api }) => {
-    const { A, B, aMember, bMember, group, amount } = await yashOwesPriya(api);
-    await B.setUpiId('priya@okhdfcbank');
-    const claim = await A.post<{ id: string }>(`/groups/${group.id}/upi-claims`, { fromMemberId: aMember.id, toMemberId: bMember.id, amount });
-    const s = await A.post<Settlement>(`/groups/${group.id}/settlements`, { fromMemberId: aMember.id, toMemberId: bMember.id, amount: 1000, rail: 'invoice' });
-    const underWay = await refused(B.post(`/upi-claims/${claim.id}/confirm`));
-    expect(underWay.status).toBe(409);
-    expect(underWay.message).toBe('A Lightning payment for this is under way. Wait for it to finish or its invoice to expire, then try again.');
-    const claimUnderWay = await refused(A.post(`/groups/${group.id}/upi-claims`, { fromMemberId: aMember.id, toMemberId: bMember.id, amount: 500 }));
-    expect(claimUnderWay.message).toBe('A payment for this is already in progress. Wait for it to finish.');
-    await untilStatus(A, s.id, 'confirmed');
-    // ₹10 of it went over Lightning, so the claim for all of it is now for more than is owed.
-    const tooMuch = await refused(B.post(`/upi-claims/${claim.id}/confirm`));
-    expect(tooMuch.status).toBe(409);
-    expect(tooMuch.message).toBe('That’s more than is owed. Refresh and try again.');
   });
 
   test('a payment the payer’s side says went through settles the debt on their word, with what they gave', async ({ api }) => {
@@ -1712,8 +1667,6 @@ test.describe('UPI', () => {
     const badRef = await refused(A.post(path, { fromMemberId: aMember.id, toMemberId: bMember.id, amount, byPayer: true, reference: 'nonsense' }));
     expect(badRef.status).toBe(400);
     expect(badRef.message).toBe('That doesn’t look like a UPI reference. It’s the number your UPI app shows for the payment, usually 12 digits.');
-    const pending = await A.post<{ id: string }>(`/groups/${group.id}/upi-claims`, { fromMemberId: aMember.id, toMemberId: bMember.id, amount });
-
     const said = await A.post<Settlement>(path, {
       fromMemberId: aMember.id,
       toMemberId: bMember.id,
@@ -1729,8 +1682,6 @@ test.describe('UPI', () => {
       recordedByMemberId: aMember.id,
       upi: { byPayer: true, reference: '123456789012', paidWith: 'x'.repeat(64) },
     });
-    // The claim that was waiting is gone: this is the later word on the debt.
-    expect((await A.upiClaims(group.id)).map((c) => c.id)).not.toContain(pending.id);
     expect((await A.debts(group.id)).map((d) => d.amount)).toEqual([amount - 3000]);
 
     // An id the app left out is left out, never sent empty: empty is refused by shape.

@@ -128,17 +128,28 @@ describe('MockClient group links', () => {
     expect(JSON.stringify(await c.getGroupGuestView('demo-group'))).not.toContain('yash@okaxis');
     expect(await c.getGroupLinkUpi('demo-group', debt.ref)).toEqual({ upiId: 'yash@okaxis', name: 'Yash' });
 
-    await c.claimUpiFromGroupLink('demo-group', debt.ref);
-    expect((await toYash()).upiClaim).toBe('pending');
-    const [claim] = (await c.getUpiClaims('g-flat')).filter((x) => x.viaLink);
-    expect(claim).toMatchObject({ amount: debt.amount, status: 'pending' });
-
     expect((await c.setUpiOnGroupLinks(false)).onGroupLinks).toBe(false);
     expect((await toYash()).upi).toBeUndefined();
     await expect(c.getGroupLinkUpi('demo-group', debt.ref)).rejects.toMatchObject({ code: 'member_cannot_receive' });
   });
 
-  it('marks a debt to someone who has joined as paid, with no UPI ID, and the person owed confirms it as settled outside the app', async () => {
+  it('settles a debt at once when the page says it was paid by UPI, marked as said on a link', async () => {
+    const c = client();
+    await c.setUpiId('yash@okaxis');
+    const toYash = async () => (await c.getGroupGuestView('demo-group')).debts.find((d) => d.from === 'Priya' && d.to === 'Yash');
+    const debt = (await toYash())!;
+
+    await c.groupLinkPaidByUpi('demo-group', debt.ref);
+    expect(await toYash()).toBeUndefined();
+    const settled = (await c.getSettlements('g-flat')).find((x) => x.fromMemberId === 'm-flat-priya')!;
+    expect(settled).toMatchObject({ rail: 'upi', status: 'manually_confirmed', note: 'Paid by UPI', amount: debt.amount, viaLink: true });
+    // Whoever held the link didn't sign in: there's nobody to name.
+    expect(settled.recordedByMemberId).toBeUndefined();
+    // Said again, it's already settled.
+    await expect(c.groupLinkPaidByUpi('demo-group', debt.ref)).rejects.toMatchObject({ code: 'link_expired' });
+  });
+
+  it('marks a debt to someone who has joined as paid, with no UPI ID, settling it at once outside the app', async () => {
     const c = client();
     const fromPriya = async () => (await c.getGroupGuestView('demo-group')).debts.find((d) => d.from === 'Priya');
     const debt = (await fromPriya())!;
@@ -146,35 +157,16 @@ describe('MockClient group links', () => {
     expect(debt.upi).toBeUndefined();
 
     await c.markPaidFromGroupLink('demo-group', debt.ref);
-    expect(await fromPriya()).toMatchObject({ upiClaim: 'pending', claimAnotherWay: true });
-    const [claim] = (await c.getUpiClaims('g-flat')).filter((x) => x.anotherWay);
-    expect(claim).toMatchObject({ amount: debt.amount, status: 'pending', viaLink: true });
-
-    expect(await c.confirmUpiClaim(claim.id)).toMatchObject({
+    expect(await fromPriya()).toBeUndefined();
+    const settled = (await c.getSettlements('g-flat')).find((x) => x.fromMemberId === 'm-flat-priya')!;
+    expect(settled).toMatchObject({
       rail: 'manual',
       status: 'manually_confirmed',
       note: 'Paid another way',
       amount: debt.amount,
+      viaLink: true,
     });
-    expect(await fromPriya()).toBeUndefined();
-  });
-
-  it('lets a claim go once its debt does, as the server does, so it doesn’t hold up simplifying', async () => {
-    const c = client();
-    // A group of its own: the demo's Flat 4B has an invoice out, which holds simplifying up by itself.
-    const g = await c.createGroup({ name: 'Trip', currency: 'INR', memberNames: ['Kabir'], simplifyDebts: true });
-    const [me, kabir] = g.memberIds;
-    await c.addExpense({ groupId: g.id, description: 'Cab', amount: 2000, paidByMemberId: me, splitMode: 'equal', parts: [{ memberId: me }, { memberId: kabir }] });
-    const link = await c.createGroupLink(g.id);
-    const fromKabir = async () => (await c.getGroupGuestView(link.token)).debts.find((d) => d.from === 'Kabir');
-    await c.markPaidFromGroupLink(link.token, (await fromKabir())!.ref);
-    expect(await c.getUpiClaims(g.id)).toHaveLength(1);
-
-    // Kabir pays for dinner, more than he owed: now Yash owes him, and the claim has no debt left.
-    await c.addExpense({ groupId: g.id, description: 'Dinner', amount: 4000, paidByMemberId: kabir, splitMode: 'exact', parts: [{ memberId: me, amount: 4000 }] });
-    expect(await fromKabir()).toBeUndefined();
-    expect(await c.getUpiClaims(g.id)).toEqual([]);
-    expect(await c.setSimplifyDebts(g.id, false)).toMatchObject({ simplifyDebts: false });
+    expect(settled.recordedByMemberId).toBeUndefined();
   });
 
   it('won’t mark a debt while a Lightning payment for it is under way, as the server won’t', async () => {
@@ -185,13 +177,13 @@ describe('MockClient group links', () => {
     await expect(c.markPaidFromGroupLink('demo-group', debt.ref)).rejects.toMatchObject({ code: 'conflict' });
   });
 
-  it('won’t mark a debt to someone who hasn’t joined, since nobody could confirm it', async () => {
+  it('won’t mark a debt to someone who hasn’t joined, since nobody could undo it', async () => {
     const c = client();
     const link = await c.createGroupLink('g-goa');
     const toAman = (await c.getGroupGuestView(link.token)).debts.find((d) => d.to === 'Aman')!;
     expect(toAman.markable).toBeUndefined();
     await expect(c.markPaidFromGroupLink(link.token, toAman.ref)).rejects.toMatchObject({ code: 'conflict' });
-    expect((await c.getGroupGuestView(link.token)).debts.find((d) => d.to === 'Aman')!.upiClaim).toBeUndefined();
+    expect((await c.getGroupGuestView(link.token)).debts.find((d) => d.to === 'Aman')!.amount).toBe(toAman.amount);
   });
 
   it('lets the person owed choose for one group, over what they chose for all of them', async () => {

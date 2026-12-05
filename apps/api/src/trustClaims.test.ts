@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import type { Debt, GroupGuestView, Member, Settlement, UpiClaim, UpiPayee, User } from '@sattle/core';
+import type { Debt, GroupGuestView, Member, Settlement, UpiPayee, User } from '@sattle/core';
 
 import { createApp } from './app';
 import { openDb, seedIfEmpty } from './db';
@@ -115,6 +115,38 @@ describe('Is it really paid?', () => {
     expect(res.body).not.toHaveProperty('preimage');
   });
 
+  it('"If it wasn’t paid, the two people in it, or whoever marked it, can undo it": not anyone else, and not a Lightning payment', async () => {
+    const { db, call } = setup();
+    db.prepare("UPDATE users SET token = 't-om' WHERE id = 'u-om'").run();
+    db.prepare("UPDATE users SET token = 't-priya' WHERE id = 'u-priya'").run();
+    const as = (token: string) => ({ authorization: `Bearer ${token}` });
+    const yashOwesOm = async () =>
+      (await call<Debt[]>('GET', '/groups/g-goa/debts')).body.find(
+        (d) => d.fromMemberId === 'm-goa-yash' && d.toMemberId === 'm-goa-om'
+      )?.amount ?? 0;
+    const owed = await yashOwesOm();
+
+    // Yash says he paid Om in cash. Priya is in the group, but not in this payment.
+    const marked = (
+      await call<Settlement>('POST', '/groups/g-goa/settlements/manual', { fromMemberId: 'm-goa-yash', toMemberId: 'm-goa-om', amount: owed, note: 'cash' })
+    ).body;
+    expect(await yashOwesOm()).toBe(0);
+    expect((await call('POST', `/settlements/${marked.id}/undo`, undefined, as('t-priya'))).status).toBe(400);
+
+    // Om, who is owed, says it never arrived.
+    const undone = await call<Settlement>('POST', `/settlements/${marked.id}/undo`, undefined, as('t-om'));
+    expect(undone.body).toMatchObject({ status: 'undone', undone: { byMemberId: 'm-goa-om' } });
+    expect(await yashOwesOm()).toBe(owed);
+
+    // A Lightning payment reached Om's wallet: there is nothing to take back.
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO settlements (id, group_id, from_member_id, to_member_id, amount, currency, rail, status, created_at, updated_at)
+       VALUES ('s-paid', 'g-goa', 'm-goa-yash', 'm-goa-om', 100, 'INR', 'invoice', 'confirmed', ?, ?)`
+    ).run(now, now);
+    expect((await call('POST', '/settlements/s-paid/undo', undefined, as('t-om'))).status).toBe(409);
+  });
+
   it('"It’s their word": the person paying settles their own debt by hand, to someone who has joined or not', async () => {
     const { call } = setup();
     for (const to of ['m-goa-aman', 'm-goa-om']) {
@@ -134,30 +166,6 @@ describe('UPI', () => {
       (d) => d.fromMemberId === 'm-goa-yash' && d.toMemberId === 'm-goa-om'
     )?.amount ?? 0;
 
-  it('"the balance moves when the person who is owed confirms it arrived": the payer’s word settles nothing, and he can’t confirm it himself', async () => {
-    const { db, call } = setup();
-    db.prepare("UPDATE users SET upi_id = 'om@okhdfcbank', token = 't-om' WHERE id = 'u-om'").run();
-    const owed = await yashOwesOm(call);
-
-    const claim = await call<UpiClaim>('POST', '/groups/g-goa/upi-claims', {
-      fromMemberId: 'm-goa-yash',
-      toMemberId: 'm-goa-om',
-      amount: owed,
-      reference: '412345678901',
-    });
-    expect(claim.status).toBe(201);
-    expect(await yashOwesOm(call)).toBe(owed);
-    expect((await call('POST', `/upi-claims/${claim.body.id}/confirm`)).status).toBe(400);
-    expect(await yashOwesOm(call)).toBe(owed);
-
-    const confirmed = await call<Settlement>('POST', `/upi-claims/${claim.body.id}/confirm`, undefined, {
-      authorization: 'Bearer t-om',
-    });
-    expect(confirmed.body).toMatchObject({ rail: 'upi', status: 'manually_confirmed' });
-    expect(confirmed.body).not.toHaveProperty('preimage');
-    expect(await yashOwesOm(call)).toBe(0);
-  });
-
   it('"when the payer’s UPI app says the payment went through (Android) ... the balance moves straight away, on their word": nobody is asked, and its ids are in the history', async () => {
     const { db, call } = setup();
     db.prepare("UPDATE users SET upi_id = 'om@okhdfcbank', token = 't-om' WHERE id = 'u-om'").run();
@@ -175,7 +183,6 @@ describe('UPI', () => {
     // It is the payer's app's word, kept as that: no proof, and nothing waiting on Om.
     expect(paid.body).toMatchObject({ rail: 'upi', recordedByMemberId: 'm-goa-yash', upi: { txnId: 'AXI8f2c9d', approvalRef: '412345678901' } });
     expect(paid.body).not.toHaveProperty('preimage');
-    expect((await call<UpiClaim[]>('GET', '/groups/g-goa/upi-claims', undefined, { authorization: 'Bearer t-om' })).body).toEqual([]);
     const history = (await call<{ kind: string; settlement?: Settlement }[]>('GET', '/groups/g-goa/history')).body;
     expect(history[0]).toMatchObject({ kind: 'settled', settlement: { id: paid.body.id, upi: { txnId: 'AXI8f2c9d' } } });
   });
@@ -282,21 +289,25 @@ describe('Group links', () => {
     expect([...names].sort()).toEqual(['Om', 'Priya', 'Yash']);
   });
 
-  it('"They can pay a debt, or mark it as paid, which counts only once the person owed confirms it"', async () => {
+  it('"which counts at once; the person owed can undo it if it never arrived"', async () => {
     const { db, call } = setup();
-    const settlements = () => JSON.stringify(db.prepare('SELECT * FROM settlements ORDER BY id').all());
-    const before = settlements();
+    db.prepare("UPDATE users SET token = 't-om' WHERE id = 'u-om'").run();
     // Priya's: Om's has the demo's invoice out, and a debt being paid over Lightning can't be marked.
     const debt = (await call<GroupGuestView>('GET', '/g/demo-group')).body.debts.find((d) => d.from === 'Priya')!;
     expect(debt.markable).toBe(true);
     expect((await call('POST', `/g/demo-group/debts/${debt.ref}/paid-another-way`)).status).toBe(201);
-    // A claim, waiting on the person owed. Nothing is settled.
-    expect(settlements()).toBe(before);
-    const after = (await call<GroupGuestView>('GET', '/g/demo-group')).body.debts.find((d) => d.ref === debt.ref)!;
-    expect(after).toMatchObject({ amount: debt.amount, upiClaim: 'pending', claimAnotherWay: true });
+    expect((await call<GroupGuestView>('GET', '/g/demo-group')).body.debts.find((d) => d.ref === debt.ref)).toBeUndefined();
+
+    const made = (await call<Settlement[]>('GET', '/groups/g-flat/settlements')).body.find((s) => s.viaLink)!;
+    expect(made).toMatchObject({ rail: 'manual', status: 'manually_confirmed', amount: debt.amount });
+    const payee: Record<string, string> = debt.to === 'Om' ? { authorization: 'Bearer t-om' } : {};
+    expect((await call('POST', `/settlements/${made.id}/undo`, undefined, payee)).status).toBe(200);
+    expect((await call<GroupGuestView>('GET', '/g/demo-group')).body.debts.find((d) => d.ref === debt.ref)).toMatchObject({
+      amount: debt.amount,
+    });
   });
 
-  it('"but they can’t change anything": the link reads, starts a payment or says one was made, nothing else', async () => {
+  it('"They can’t change anything else": the link reads, starts a payment or says one was made, nothing else', async () => {
     const { db, call } = setup();
     const before = JSON.stringify(db.prepare('SELECT * FROM expenses ORDER BY id').all());
     for (const method of ['PUT', 'PATCH', 'DELETE']) {

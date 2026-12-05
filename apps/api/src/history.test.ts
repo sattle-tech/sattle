@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import type { Expense, Group, GroupLink, HistoryEntry, JoinView, Settlement, UpiClaim, User } from '@sattle/core';
+import type { Expense, Group, GroupLink, HistoryEntry, JoinView, Settlement, User } from '@sattle/core';
 
 import { createApp } from './app';
 import { openDb } from './db';
@@ -175,23 +175,19 @@ describe('GET /groups/:id/history', () => {
     expect(Date.parse(settled.at)).toBeGreaterThanOrEqual(Date.parse(paid.createdAt));
   });
 
-  it('shows a UPI payment once the person owed confirms it, with the reference and their name on it', async () => {
+  it('shows a payment that was undone where it was paid, and its undoing as an entry of its own', async () => {
     const { call, base, history, addExpense, riya, kabir, mRiya, mKabir } = await setup();
     await addExpense('Cab', mRiya, 3000);
-    await call('PUT', '/me/upi', { upiId: 'riya@okhdfcbank' }, riya.token);
-    const claim = (
-      await call<UpiClaim>('POST', `${base}/upi-claims`, { fromMemberId: mKabir, toMemberId: mRiya, amount: 1000, reference: '412345678901' }, kabir.token)
+    const marked = (
+      await call<Settlement>('POST', `${base}/settlements/manual`, { fromMemberId: mKabir, toMemberId: mRiya, amount: 1000 }, kabir.token)
     ).body;
-    // Kabir's word alone settles nothing, so there is nothing to show yet.
-    expect((await history()).map((e) => e.kind)).toEqual(['expense_added']);
+    const undone = (await call<Settlement>('POST', `/settlements/${marked.id}/undo`, undefined, riya.token)).body;
+    expect(undone).toMatchObject({ status: 'undone', updatedAt: marked.updatedAt, undone: { byMemberId: mRiya } });
 
-    const confirmed = (await call<Settlement>('POST', `/upi-claims/${claim.id}/confirm`, undefined, riya.token)).body;
-    expect((await history())[0]).toMatchObject({
-      kind: 'settled',
-      at: confirmed.updatedAt,
-      byMemberId: mRiya,
-      settlement: { rail: 'upi', note: 'Paid by UPI, ref 412345678901', recordedByMemberId: mRiya },
-    });
+    const [undoing, settled] = await history();
+    expect(undoing).toEqual({ kind: 'settlement_undone', id: `undone-${marked.id}`, at: undone.undone!.at, byMemberId: mRiya, settlement: undone });
+    // Still at when it was paid, and still Kabir's word, now marked as undone.
+    expect(settled).toEqual({ kind: 'settled', id: `settled-${marked.id}`, at: marked.updatedAt, byMemberId: mKabir, settlement: undone });
   });
 
   it('leaves out payments that didn’t finish, which moved nothing', async () => {

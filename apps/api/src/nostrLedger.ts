@@ -11,10 +11,12 @@
  *
  * A published entry can't be altered, so an expense that is edited gets a
  * second entry with how it reads now, and one that is removed gets an entry
- * saying so. Whoever reads the ledger back takes the last word on each.
+ * saying so, as a settlement that is undone does. Whoever reads the ledger
+ * back takes the last word on each.
  *
  * Writes go through an outbox (ledger_entries). `sync` finds expenses, changes
- * to them and confirmed settlements that have no entry yet and signs one for each;
+ * to them, confirmed settlements and undone ones that have no entry yet and
+ * signs one for each;
  * `publish` sends unpublished entries to the relays. Both run on a timer, so
  * no route has to remember to call them, and a relay outage or a restart
  * only delays publishing.
@@ -147,12 +149,17 @@ export class NostrLedger {
   }
 
   /**
-   * Signs an entry for every expense, change to an expense and confirmed
-   * settlement that doesn't have one, oldest first. Returns how many it made.
+   * Signs an entry for every expense, change to an expense, confirmed
+   * settlement and undoing of one that doesn't have one, oldest first.
+   * Returns how many it made.
    *
    * A change is filed as an 'expense' entry whose ref is the change, not the
-   * expense. `ord` keeps changes made in the same instant in the order they
-   * happened, after the expense they change.
+   * expense, and an undoing as a 'settlement' entry whose ref is 'undo-' and
+   * the settlement's id. `ord` keeps changes made in the same instant in the
+   * order they happened, after the expense they change.
+   *
+   * A settlement undone before it had an entry still gets one, as it was
+   * settled, ahead of the entry undoing it: the ledger says it happened.
    */
   sync(): number {
     const due = this.db
@@ -164,11 +171,15 @@ export class NostrLedger {
            WHERE NOT EXISTS (SELECT 1 FROM ledger_entries l WHERE l.kind = 'expense' AND l.ref_id = 'change-' || c.id)
          UNION ALL
          SELECT 'settlement', id, group_id, updated_at, 0 FROM settlements s
-           WHERE status IN (${LEDGER_STATUSES.map((st) => `'${st}'`).join(', ')})
+           WHERE status IN (${[...LEDGER_STATUSES, 'undone'].map((st) => `'${st}'`).join(', ')})
              AND NOT EXISTS (SELECT 1 FROM ledger_entries l WHERE l.kind = 'settlement' AND l.ref_id = s.id)
+         UNION ALL
+         SELECT 'undo', 'undo-' || id, group_id, undone_at, 1 FROM settlements s
+           WHERE status = 'undone'
+             AND NOT EXISTS (SELECT 1 FROM ledger_entries l WHERE l.kind = 'settlement' AND l.ref_id = 'undo-' || s.id)
          ORDER BY at, ord, id`
       )
-      .all() as { kind: 'expense' | 'change' | 'settlement'; id: string; group_id: string; at: string; ord: number }[];
+      .all() as { kind: 'expense' | 'change' | 'settlement' | 'undo'; id: string; group_id: string; at: string; ord: number }[];
     if (due.length === 0) return 0;
 
     const secret = this.signingKey();
@@ -180,9 +191,17 @@ export class NostrLedger {
        VALUES (?, ?, ?, ?, ?, ?, ?)`
     );
     const changeById = this.db.prepare('SELECT expense_id, expense FROM expense_changes WHERE id = ?');
-    /** What the entry is about: the expense, how it now reads, that it's gone, or the settlement. */
-    const subject = (d: (typeof due)[number]): Pick<LedgerEntry, 'expense' | 'removed' | 'settlement'> => {
-      if (d.kind === 'settlement') return { settlement: this.repo.settlement(d.id)! };
+    /** What the entry is about: the expense, how it now reads, that it's gone, the settlement, or its undoing. */
+    const subject = (d: (typeof due)[number]): Pick<LedgerEntry, 'expense' | 'removed' | 'settlement' | 'undone'> => {
+      if (d.kind === 'settlement') {
+        // As it was settled. If it has been undone since, that is an entry of its own, after this.
+        const { undone, ...settled } = this.repo.settlement(d.id)!;
+        return { settlement: undone ? { ...settled, status: 'manually_confirmed' } : settled };
+      }
+      if (d.kind === 'undo') {
+        const s = this.repo.settlement(d.id.slice('undo-'.length))!;
+        return { undone: { settlementId: s.id, ...s.undone! } };
+      }
       if (d.kind === 'expense') return { expense: this.repo.expense(d.id)! };
       const change = changeById.get(d.ord) as { expense_id: string; expense: string | null };
       return change.expense ? { expense: JSON.parse(change.expense) } : { removed: { expenseId: change.expense_id } };
@@ -202,7 +221,7 @@ export class NostrLedger {
         };
         const key = this.groupKey(group.id);
         const event = signEntry(entry, key, secret, Math.floor(Date.parse(d.at) / 1000));
-        const kind = d.kind === 'settlement' ? 'settlement' : 'expense';
+        const kind = d.kind === 'settlement' || d.kind === 'undo' ? 'settlement' : 'expense';
         insert.run(event.id, group.id, entry.seq, kind, d.id, JSON.stringify(event), new Date().toISOString());
       }
     });

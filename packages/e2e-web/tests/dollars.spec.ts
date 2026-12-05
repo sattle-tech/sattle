@@ -109,7 +109,7 @@ test.describe('a group kept in dollars', () => {
     await expect(button(a.page, 'Pay with Lightning')).toHaveCount(0);
   });
 
-  test('the group’s page offers only Mark as paid, which the person owed confirms', async ({ person, device }) => {
+  test('the group’s page offers only Mark as paid, which settles it at once', async ({ person, device }) => {
     test.slow();
     const yash = await person('Yash');
     const { group } = await groupWhereGhostOwesMe(yash.api, { name: 'NYC', me: 'Yash', debtor: 'Om', spent: 6_000, currency: 'USD' });
@@ -122,23 +122,14 @@ test.describe('a group kept in dollars', () => {
     await expect(button(guest.page, 'Pay by UPI')).toHaveCount(0);
     await button(guest.page, 'Mark as paid').click();
     await expect(guest.page.getByText('Paid Yash?', { exact: true })).toBeVisible();
-    await expect(
-      guest.page.getByText(
-        'Cash, a bank transfer, any app. If you paid Yash the $30, say so here. Yash confirms it arrived, and then it’s settled.'
-      )
-    ).toBeVisible();
+    await expect(guest.page.getByText(/^Cash, a bank transfer, any app\. If you paid/)).toHaveCount(0);
     await button(guest.page, 'Yes, I’ve paid').click();
-    await expect(guest.page.getByText('Someone said this was paid. Waiting for Yash to confirm it arrived.')).toBeVisible();
+    await expect(guest.page.getByText('Om paid Yash $30. Yash can undo it if it didn’t arrive.')).toBeVisible();
+    await expect(guest.page.getByText('All settled. Nobody owes anything.')).toBeVisible();
 
-    // A word from the page, not a payment: the debt stands until Yash says it arrived.
+    // Settled for Yash too, with nothing for him to confirm.
     await openGroup(yash.page, 'NYC', { reload: true });
     await groupTab(yash.page, 'Settle up');
-    await expect(yash.page.getByText('Someone on the group’s link says Om paid you $30', { exact: true })).toBeVisible({
-      timeout: 15_000,
-    });
-    await expect(yash.page.getByText(/ · Like cash or a bank transfer$/)).toBeVisible();
-    await button(yash.page, 'Got it').click();
-    await expect(yash.page.getByText('Everyone’s square. Nothing to pay.', { exact: true })).toBeVisible();
-    await expect(guest.page.getByText('All settled. Nobody owes anything.')).toBeVisible({ timeout: 15_000 });
+    await expect(yash.page.getByText('Everyone’s square. Nothing to pay.', { exact: true })).toBeVisible({ timeout: 15_000 });
   });
 });

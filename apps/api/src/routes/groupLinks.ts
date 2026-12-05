@@ -6,22 +6,25 @@
  * A pay link shows one debt on purpose. This shows the ledger, so it is the
  * group's own choice: there is no link until someone in the group makes one,
  * there is only ever one, and anyone in the group can replace it or turn it
- * off. Holding it changes nothing in the group. It can start a payment,
- * which goes to the person owed like any other, and it can be used to join
+ * off. It can't change the group's expenses. It can start a payment, which
+ * goes to the person owed like any other, and it can be used to join
  * (joining.ts), which a group can choose to have someone in it say yes to.
  *
  * In a rupee group, a debt can also be paid by UPI from here, to someone who
- * has a UPI ID and hasn't turned that off for shared links. The
- * page says it was paid (a claim, as in upi.ts), and the person owed is the
- * one who confirms it, so holding the link still can't settle anything.
+ * has a UPI ID and hasn't turned that off for shared links. When the page
+ * says it was paid, the debt is settled at once, marked as said on a link
+ * (Settlement.viaLink), as a UPI payment said in the app is (upi.ts).
  *
  * Any debt to someone who has joined can also be marked as paid from here,
  * for money that went another way: cash, or UPI to their phone number. It
- * needs no UPI ID or Lightning address, and in any currency. It is a claim
- * too (`anotherWay`), confirmed or turned down by the person owed the same
- * way. A ghost has nobody to confirm it, so a debt to one isn't markable.
- * In a group kept in dollars that is the only way: none of its debts can be
- * paid from here (payableIn).
+ * needs no UPI ID or Lightning address, and in any currency, and it settles
+ * the debt at once too, outside the app (rail `manual`). In a group kept in
+ * dollars that is the only way: none of its debts can be paid from here
+ * (payableIn).
+ *
+ * Whoever holds the link can say so, so the person owed is the safeguard:
+ * they can undo a payment that never arrived (canUndo). A ghost couldn't, so
+ * a debt to one isn't markable here.
  *
  * /g/ responses carry names and amounts only, never member or group ids. A
  * UPI ID is given only for one debt at a time, when someone asks to pay it.
@@ -29,7 +32,7 @@
 
 import { createHash, randomBytes } from 'node:crypto';
 
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 
 import {
   SattleError,
@@ -45,8 +48,8 @@ import type { AppEnv, Ctx } from '../context';
 import { transaction } from '../db';
 import { idempotency } from '../middleware';
 import { payableIn } from '../payments';
-import { newId, nowIso } from '../repo';
-import { debtsOf, inProgressFor, liveClaims } from '../settlementRules';
+import { nowIso } from '../repo';
+import { debtsOf, inProgressFor, newSettlement } from '../settlementRules';
 import { newPayLinkToken } from './payLinks';
 import { upiIdFor, upiOnLink } from './upi';
 
@@ -97,7 +100,6 @@ export function groupLinkRoutes({ db, repo, payments, wallets }: Ctx) {
     const members = new Map(repo.members(g.id).map((m) => [m.id, m]));
     const name = (id: string) => members.get(id)!.displayName;
     const debts = debtsOf(repo, g);
-    const claims = liveClaims(repo, g, debts);
     return {
       groupName: g.name,
       currency: g.currency,
@@ -109,20 +111,15 @@ export function groupLinkRoutes({ db, repo, payments, wallets }: Ctx) {
         shares: e.parts.map((p) => ({ name: name(p.memberId), amount: p.amount })),
         createdAt: e.createdAt,
       })),
-      debts: debts.map((d) => {
-        const claim = claims.find((x) => x.fromMemberId === d.fromMemberId && x.toMemberId === d.toMemberId);
-        return {
-          ref: debtRef(link.token, d),
-          from: name(d.fromMemberId),
-          to: name(d.toMemberId),
-          amount: d.amount,
-          payable: payableIn(payments, g, members.get(d.toMemberId)!),
-          ...(upiHere(g, d.toMemberId) ? { upi: true } : {}),
-          ...(claim ? { upiClaim: claim.status } : {}),
-          ...(claim?.anotherWay ? { claimAnotherWay: true as const } : {}),
-          ...(members.get(d.toMemberId)!.claimedByUserId ? { markable: true as const } : {}),
-        };
-      }),
+      debts: debts.map((d) => ({
+        ref: debtRef(link.token, d),
+        from: name(d.fromMemberId),
+        to: name(d.toMemberId),
+        amount: d.amount,
+        payable: payableIn(payments, g, members.get(d.toMemberId)!),
+        ...(upiHere(g, d.toMemberId) ? { upi: true } : {}),
+        ...(members.get(d.toMemberId)!.claimedByUserId ? { markable: true as const } : {}),
+      })),
     };
   };
 
@@ -220,61 +217,50 @@ export function groupLinkRoutes({ db, repo, payments, wallets }: Ctx) {
   });
 
   /**
-   * The page's word on a debt, as a claim marked as coming from the link. Not
-   * while a Lightning payment for it is under way, and nothing at all when a
-   * claim for it is already waiting, from the page or from the payer in the
-   * app: the link can't replace what the payer said. A waiting claim the debt
-   * no longer has room for (liveClaims) is replaced, since it can't be confirmed.
+   * The page's word on a debt: it is settled, all of it, marked as said on a
+   * link. Not while a Lightning payment for it is under way, which could still
+   * be paid, and then it's paid twice.
    */
   const sayPaid = (g: Group, debt: Debt, anotherWay: boolean) => {
     if (inProgressFor(repo, g, debt)) {
       throw new SattleError('conflict', 'A payment for this is already in progress. Wait for it to finish.');
     }
-    const waiting = liveClaims(repo, g).find(
-      (x) => x.fromMemberId === debt.fromMemberId && x.toMemberId === debt.toMemberId && x.status === 'pending'
-    );
-    if (waiting) return;
-    repo.replaceUpiClaim({
-      id: newId('uc'),
-      groupId: g.id,
-      fromMemberId: debt.fromMemberId,
-      toMemberId: debt.toMemberId,
-      amount: debt.amount,
-      status: 'pending',
+    repo.insertSettlement({
+      ...newSettlement(g, debt, anotherWay ? 'manual' : 'upi', 'manually_confirmed'),
+      note: anotherWay ? 'Paid another way' : 'Paid by UPI',
       viaLink: true,
-      ...(anotherWay ? { anotherWay: true as const } : {}),
-      createdAt: nowIso(),
     });
   };
 
   /**
-   * Public. Someone on the page says the debt was paid by UPI. It moves
-   * nothing: the person owed sees it, marked as coming from the link, and
-   * confirms it or says it didn't arrive. Returns 201 `{ ok: true }`.
+   * Public. Someone on the page says the debt was paid by UPI. It is settled
+   * at once; the person owed can undo it if it never arrived. Returns 201
+   * `{ ok: true }`.
    *   as for /upi above
    *   a Lightning payment for it is under way    → 409 conflict
-   * A claim already waiting for this debt is left as it is (sayPaid).
+   * Also at /g/:token/debts/:ref/upi-claims, where app builds up to v0.2.9,
+   * which open group links themselves, send it.
    */
-  r.post('/g/:token/debts/:ref/upi-claims', once, (c) => {
-    const link = findLink(c.req.param('token'));
+  const paidByUpi = (c: Context<AppEnv>) => {
+    const link = findLink(c.req.param('token')!);
     transaction(db, () => {
-      const { g, debt } = upiPayee(link, c.req.param('ref'));
+      const { g, debt } = upiPayee(link, c.req.param('ref')!);
       sayPaid(g, debt, false);
     });
     return c.json({ ok: true }, 201);
-  });
+  };
+  r.post('/g/:token/debts/:ref/paid-by-upi', once, paidByUpi);
+  r.post('/g/:token/debts/:ref/upi-claims', once, paidByUpi);
 
   /**
    * Public. Someone on the page marks the debt as paid, for money that went
    * another way: cash, or UPI to the person's phone number. It needs no UPI
-   * ID or Lightning address. Like a UPI claim it moves nothing: the person
-   * owed sees it and confirms it or says it didn't arrive. Returns 201
-   * `{ ok: true }`.
+   * ID or Lightning address. It is settled at once, outside the app; the
+   * person owed can undo it if it never arrived. Returns 201 `{ ok: true }`.
    *   unknown group link                         → 404 not_found
    *   that debt is no longer owed                → 410 link_expired
-   *   the person owed hasn't joined              → 409 conflict: nobody could confirm it
+   *   the person owed hasn't joined              → 409 conflict: nobody could undo it
    *   a Lightning payment for it is under way    → 409 conflict
-   * A claim already waiting for this debt is left as it is (sayPaid).
    */
   r.post('/g/:token/debts/:ref/paid-another-way', once, (c) => {
     const link = findLink(c.req.param('token'));
@@ -284,7 +270,7 @@ export function groupLinkRoutes({ db, repo, payments, wallets }: Ctx) {
       if (!payee.claimedByUserId) {
         throw new SattleError(
           'conflict',
-          `${payee.displayName} hasn’t joined Sattle, so nobody can confirm it here. Settle with them directly.`
+          `${payee.displayName} hasn’t joined Sattle, so it can’t be marked from here. Settle with them directly.`
         );
       }
       sayPaid(g, debt, true);

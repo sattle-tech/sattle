@@ -9,7 +9,7 @@
  * the groups list made 2 + 3 per group, and the group screen 8 every 4 s.
  *
  * Every part is built by the same function as the route that answers it on
- * its own (GET /groups/:id, /members, /expenses, /settlements, /upi-claims,
+ * its own (GET /groups/:id, /members, /expenses, /settlements,
  * /join-requests, /log, /me, /me/upi, /me/join-requests), so the app shows the same
  * thing either way. sync.test.ts holds them to it, byte for byte. A group's
  * expense changes have no route of their own: GET /groups/:id/history is
@@ -32,12 +32,12 @@ import { createHash } from 'node:crypto';
 
 import { Hono } from 'hono';
 
-import { SattleError, groupDebts, isHeldBy, type Group, type GroupSnapshot, type SyncView } from '@sattle/core';
+import { SattleError, type Group, type GroupSnapshot, type SyncView } from '@sattle/core';
 
 import type { AppEnv, Ctx } from '../context';
 import { membersOf } from './groups';
 import { joinRequestsOfUser, pendingJoinsOf } from './joining';
-import { upiClaimsFor, upiProfileOf } from './upi';
+import { upiProfileOf } from './upi';
 
 export function syncRoutes(ctx: Ctx) {
   const { repo, wallets } = ctx;
@@ -62,17 +62,13 @@ export function syncRoutes(ctx: Ctx) {
     const view: SyncView = {
       user,
       groups: groupsFor(user.id, c.req.queries('group')).map((group): GroupSnapshot => {
-        const members = membersOf(ctx, group.id);
-        const me = members.find((m) => isHeldBy(m, user.id));
-        const expenses = repo.expenses(group.id);
-        const settlements = repo.settlements(group.id);
         return {
           group,
-          members,
-          expenses,
-          settlements,
-          // The debts are worked out once, from what was just read, rather than read again for the claims.
-          upiClaims: me ? upiClaimsFor(repo, group, me.id, groupDebts(group, expenses, settlements)) : [],
+          members: membersOf(ctx, group.id),
+          expenses: repo.expenses(group.id),
+          settlements: repo.settlements(group.id),
+          // App builds up to v0.2.9 read this on every debt row and crash without it. Nothing makes claims any more.
+          upiClaims: [],
           pendingJoins: pendingJoinsOf(repo, group.id, user.id),
           log: repo.groupLog(group.id),
           changes: repo.expenseChanges(group.id),

@@ -100,7 +100,7 @@ describe('GET /sync', () => {
     // Aman, a ghost, paid Riya back in cash; Om says he paid Riya by UPI.
     await t.call('POST', `${t.base}/settlements/manual`, { fromMemberId: t.aman, toMemberId: t.riyaMember, amount: 10000, note: 'cash' }, t.riya.token);
     expect(
-      (await t.call('POST', `${t.base}/upi-claims`, { fromMemberId: t.kabir, toMemberId: t.riyaMember, amount: 20000 }, t.om.token)).status
+      (await t.call('POST', `${t.base}/upi-payments`, { fromMemberId: t.kabir, toMemberId: t.riyaMember, amount: 20000, byPayer: true }, t.om.token)).status
     ).toBe(201);
     // Someone asks to be Aman, so there is a join waiting.
     await t.call('PUT', t.base, { approveJoins: true }, t.riya.token);
@@ -122,6 +122,8 @@ describe('GET /sync', () => {
         expect(JSON.stringify(g.members)).toBe(await get(`${at}/members`));
         expect(JSON.stringify(g.expenses)).toBe(await get(`${at}/expenses`));
         expect(JSON.stringify(g.settlements)).toBe(await get(`${at}/settlements`));
+        // Always empty, for app builds up to v0.2.9, which crash without it.
+        expect(g.upiClaims).toEqual([]);
         expect(JSON.stringify(g.upiClaims)).toBe(await get(`${at}/upi-claims`));
         expect(JSON.stringify(g.pendingJoins)).toBe(await get(`${at}/join-requests`));
         expect(JSON.stringify(g.log)).toBe(await get(`${at}/log`));
@@ -132,8 +134,7 @@ describe('GET /sync', () => {
     const riyas = await t.sync(t.riya.token);
     const manali = riyas.groups[0]!;
     expect(manali.expenses.map((e) => e.description)).toEqual(['Dinner', 'Cab']);
-    expect(manali.settlements).toHaveLength(1);
-    expect(manali.upiClaims).toHaveLength(1);
+    expect(manali.settlements).toHaveLength(2);
     expect(manali.pendingJoins.map((p) => p.name)).toEqual(['Aman']);
     expect(manali.members.find((m) => m.id === t.riyaMember)?.upi).toBe(true);
     expect((await t.sync(dev.token)).joinRequests.map((r) => r.groupName)).toEqual(['Manali']);

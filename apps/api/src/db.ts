@@ -27,9 +27,20 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { fixtures, upiIdHasPhoneNumber } from '@sattle/core';
 
+import { carryOverClaims } from './carryOverClaims';
+
 export type Db = DatabaseSync;
 
 export type DbKind = 'core' | 'analytics' | 'messages';
+
+/**
+ * What has to happen, in code, just before a migration runs, in the same
+ * transaction. For when SQL alone can't say it: 032 drops the UPI claims, and
+ * the ones still waiting are carried over as settlements first.
+ */
+const BEFORE: Partial<Record<DbKind, Record<string, (db: Db) => void>>> = {
+  core: { '032_no_upi_claims.sql': (db) => void carryOverClaims(db) },
+};
 
 const MIGRATIONS: Record<DbKind, string> = {
   core: fileURLToPath(new URL('./migrations', import.meta.url)),
@@ -61,6 +72,7 @@ export function migrate(db: Db, kind: DbKind = 'core') {
   for (const file of files) {
     if (applied.has(file)) continue;
     transaction(db, () => {
+      BEFORE[kind]?.[file]?.(db);
       db.exec(readFileSync(join(dir, file), 'utf8'));
       db.prepare('INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)').run(file, new Date().toISOString());
     });

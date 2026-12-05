@@ -191,11 +191,8 @@ test.describe('The group page', () => {
     await expect(join).toBeVisible();
     await expect(join).toContainText('Join group');
     await expect(guest.page.getByText('In this group?')).toHaveCount(0);
-    await expect(
-      guest.page.getByText(
-        'You’re seeing this group through its shared link. You can pay what you owe from here, but only the people in the group can change it.'
-      )
-    ).toBeVisible();
+    // No note at the foot of the page about what the link can and can't do.
+    await expect(guest.page.getByText(/^You’re seeing this group through its shared link/)).toHaveCount(0);
     // No tour on this page, and nothing of the app around it.
     await expect(guest.page.getByText('Skip', { exact: true })).toBeHidden();
     await expect(guest.page.getByText('Groups', { exact: true })).toBeHidden();
@@ -227,7 +224,7 @@ test.describe('The group page', () => {
     await expect(guest.page.getByText('Om can’t be paid here yet. Settle with them directly.')).toBeVisible();
     await expect(button(guest.page, 'Pay with Lightning')).toBeHidden();
     await expect(button(guest.page, 'Pay by UPI')).toBeHidden();
-    // Om has no account to confirm a payment made another way, so the page can't mark it paid either.
+    // Om has no account to undo a payment wrongly marked, so the page can't mark it paid either.
     await expect(button(guest.page, 'Mark as paid')).toBeHidden();
   });
 
@@ -890,7 +887,7 @@ test.describe('Joining from another device', () => {
 });
 
 test.describe('Paying from the group page by UPI', () => {
-  test('I’ve paid is a claim the person owed confirms, and then everyone sees it settled', async ({ person, device }) => {
+  test('I’ve paid settles it at once, and the person owed can undo it from History', async ({ person, device }) => {
     test.slow();
     const yash = await person('Yash');
     const { group } = await groupWhereGhostOwesMe(yash.api, { name: 'Goa trip', me: 'Yash', debtor: 'Om' });
@@ -912,7 +909,7 @@ test.describe('Paying from the group page by UPI', () => {
     await expect(button(guest.page, 'Open a UPI app on this phone')).toHaveCount(0);
     await expect(
       guest.page.getByText(
-        'Copy the ID, open your UPI app, paste it and pay ₹300. Then come back and tap I’ve paid. Yash confirms it arrived, and then it’s settled.'
+        'Copy the ID, open your UPI app, paste it and pay ₹300. Then come back and tap I’ve paid. That settles it, and Yash can undo it if it didn’t arrive.'
       )
     ).toBeVisible();
 
@@ -923,57 +920,33 @@ test.describe('Paying from the group page by UPI', () => {
     await expect(guest.page.getByText('Yash’s UPI ID')).toBeVisible();
 
     await button(guest.page, 'I’ve paid').click();
-    await expect(guest.page.getByText('Someone said this was paid by UPI. Waiting for Yash to confirm it arrived.')).toBeVisible();
+    await expect(guest.page.getByText('Marked as paid', { exact: true })).toBeVisible();
+    await expect(guest.page.getByText('Om paid Yash ₹300. Yash can undo it if it didn’t arrive.')).toBeVisible();
+    await expect(guest.page.getByText('All settled. Nobody owes anything.')).toBeVisible();
     await expect(button(guest.page, 'Pay by UPI')).toBeHidden();
-    await expect(button(guest.page, 'Pay with Lightning')).toBeHidden();
 
+    // Settled for Yash too, with nothing to confirm: it's in the history, said on the link.
     await openGroup(yash.page, 'Goa trip', { reload: true });
     await groupTab(yash.page, 'Settle up');
-    await expect(
-      yash.page.getByText('Someone on a shared link says Om paid you ₹300 by UPI', { exact: true })
-    ).toBeVisible({ timeout: 15_000 });
-    await button(yash.page, 'Got it').click();
-    await expect(yash.page.getByText('Everyone’s square. Nothing to pay.', { exact: true })).toBeVisible();
-    await expect(guest.page.getByText('All settled. Nobody owes anything.')).toBeVisible({ timeout: 15_000 });
-
+    await expect(yash.page.getByText('Everyone’s square. Nothing to pay.', { exact: true })).toBeVisible({ timeout: 15_000 });
     await button(yash.page, 'See all').click();
-    await expect(yash.page.getByText('Om paid Yash', { exact: true })).toBeVisible();
-    await expect(yash.page.getByText(/^Paid by UPI, confirmed by Yash · /)).toBeVisible();
-  });
+    await expect(yash.page.getByText(/^Paid by UPI, said on a shared link · /)).toBeVisible();
 
-  test('It didn’t arrive sends the guest back to paying, and the payee can still say it arrived after all', async ({
-    person,
-    device,
-  }) => {
-    test.slow();
-    const yash = await person('Yash');
-    const { group } = await groupWhereGhostOwesMe(yash.api, { name: 'Goa trip', me: 'Yash', debtor: 'Om' });
-    await yash.api.setUpiId('yash@okaxis');
-    const token = await groupLinkToken(yash.api, group.id);
+    // It never arrived: Yash undoes it.
+    await yash.page.getByText('Om paid Yash', { exact: true }).click();
+    await button(yash.page, 'Undo payment').click();
+    await expect(yash.page.getByText('Undo this?', { exact: true })).toBeVisible();
+    await button(yash.page, 'Yes, undo it').click();
+    await expect(yash.page.getByText('This was undone, so it no longer counts. What it paid is owed again.')).toBeVisible();
+    await expect(button(yash.page, 'Undo payment')).toBeHidden();
+    await button(yash.page, 'Close').click();
+    // Both are kept: the payment where it was, marked undone, and the undoing above it.
+    await expect(yash.page.getByText(/^Undone by Yash · /)).toBeVisible();
+    await expect(yash.page.getByText(/^Paid by UPI, said on a shared link, since undone · /)).toBeVisible();
 
-    const guest = await device();
-    await openGroupPage(guest.page, token);
-    await button(guest.page, 'Pay by UPI').click();
-    await button(guest.page, 'I’ve paid').click();
-    await expect(guest.page.getByText(/^Someone said this was paid by UPI\./)).toBeVisible();
-
-    await openGroup(yash.page, 'Goa trip', { reload: true });
-    await groupTab(yash.page, 'Settle up');
-    await expect(yash.page.getByText(/^Someone on a shared link says Om paid you/)).toBeVisible({ timeout: 15_000 });
-    await button(yash.page, 'Didn’t arrive').click();
-    await expect(yash.page.getByText('You said Om’s UPI payment of ₹300 didn’t arrive.')).toBeVisible();
-    await expect(button(yash.page, 'It arrived after all')).toBeVisible();
-    await expect(button(yash.page, 'Didn’t arrive')).toBeHidden();
-
-    await expect(
-      guest.page.getByText('Yash says the UPI payment didn’t arrive. Check with them before paying again.')
-    ).toBeVisible({ timeout: 15_000 });
-    await expect(button(guest.page, 'Pay by UPI')).toBeVisible();
-    await expect(button(guest.page, 'Pay with Lightning')).toBeVisible();
-
-    await button(yash.page, 'It arrived after all').click();
-    await expect(yash.page.getByText('Everyone’s square. Nothing to pay.', { exact: true })).toBeVisible();
-    await expect(guest.page.getByText('All settled. Nobody owes anything.')).toBeVisible({ timeout: 15_000 });
+    // Om owes it again, and the page offers it again.
+    await expect(button(guest.page, 'Pay by UPI')).toBeVisible({ timeout: 15_000 });
+    await expect(guest.page.getByText('All settled. Nobody owes anything.')).toBeHidden();
   });
 
   test('turning UPI off for shared links takes the button off the page', async ({ person, device, api }) => {
@@ -1018,7 +991,7 @@ test.describe('Paying from the group page by UPI', () => {
 });
 
 test.describe('Marking a debt as paid from the group page', () => {
-  test('Mark as paid is a claim the person owed confirms, and then everyone sees it settled', async ({ person, device }) => {
+  test('Mark as paid settles it at once, and everyone sees it settled', async ({ person, device }) => {
     test.slow();
     const yash = await person('Yash');
     // Yash has no UPI ID: the only ways the page offers are Lightning, which the simulator takes, and this.
@@ -1030,33 +1003,24 @@ test.describe('Marking a debt as paid from the group page', () => {
     await expect(button(guest.page, 'Pay by UPI')).toBeHidden();
     await button(guest.page, 'Mark as paid').click();
     await expect(guest.page.getByText('Paid Yash another way?')).toBeVisible();
-    await expect(
-      guest.page.getByText(
-        'Cash, UPI to their number, anything outside Sattle. If you paid Yash the ₹300, say so here. Yash confirms it arrived, and then it’s settled.'
-      )
-    ).toBeVisible();
+    // The question and its buttons, with no explanation under it.
+    await expect(guest.page.getByText(/^Cash, UPI to their number/)).toHaveCount(0);
 
     await button(guest.page, 'Yes, I’ve paid').click();
-    await expect(guest.page.getByText('Someone said this was paid another way. Waiting for Yash to confirm it arrived.')).toBeVisible();
-    await expect(button(guest.page, 'Pay with Lightning')).toBeHidden();
+    await expect(guest.page.getByText('Marked as paid', { exact: true })).toBeVisible();
+    await expect(guest.page.getByText('Om paid Yash ₹300. Yash can undo it if it didn’t arrive.')).toBeVisible();
+    await expect(guest.page.getByText('All settled. Nobody owes anything.')).toBeVisible();
     await expect(button(guest.page, 'Mark as paid')).toBeHidden();
 
     await openGroup(yash.page, 'Goa trip', { reload: true });
     await groupTab(yash.page, 'Settle up');
-    await expect(
-      yash.page.getByText('Someone on the group’s link says Om paid you ₹300 another way', { exact: true })
-    ).toBeVisible({ timeout: 15_000 });
-    await expect(yash.page.getByText(/ · Like cash or UPI to your number$/)).toBeVisible();
-    await button(yash.page, 'Got it').click();
-    await expect(yash.page.getByText('Everyone’s square. Nothing to pay.', { exact: true })).toBeVisible();
-    await expect(guest.page.getByText('All settled. Nobody owes anything.')).toBeVisible({ timeout: 15_000 });
-
+    await expect(yash.page.getByText('Everyone’s square. Nothing to pay.', { exact: true })).toBeVisible({ timeout: 15_000 });
     await button(yash.page, 'See all').click();
     await expect(yash.page.getByText('Om settled with Yash', { exact: true })).toBeVisible();
-    await expect(yash.page.getByText(/^Marked as settled by Yash · /)).toBeVisible();
+    await expect(yash.page.getByText(/^Marked as settled on a shared link · /)).toBeVisible();
   });
 
-  test('Cancel asks nothing, and Didn’t arrive sends the guest back with the right words', async ({ person, device }) => {
+  test('Cancel marks nothing, and once the person owed undoes it the page offers it again', async ({ person, device }) => {
     test.slow();
     const yash = await person('Yash');
     const { group } = await groupWhereGhostOwesMe(yash.api, { name: 'Goa trip', me: 'Yash', debtor: 'Om' });
@@ -1067,22 +1031,16 @@ test.describe('Marking a debt as paid from the group page', () => {
     await button(guest.page, 'Mark as paid').click();
     await button(guest.page, 'Cancel').click();
     await expect(guest.page.getByText('Paid Yash another way?')).toBeHidden();
-    expect(await yash.api.upiClaims(group.id)).toEqual([]);
+    expect(await yash.api.settlements(group.id)).toEqual([]);
 
     await button(guest.page, 'Mark as paid').click();
     await button(guest.page, 'Yes, I’ve paid').click();
-    await expect(guest.page.getByText(/^Someone said this was paid another way\./)).toBeVisible();
+    await expect(guest.page.getByText('All settled. Nobody owes anything.')).toBeVisible();
+    const [made] = await yash.api.settlements(group.id);
+    expect(made).toMatchObject({ rail: 'manual', status: 'manually_confirmed', note: 'Paid another way', viaLink: true });
 
-    await openGroup(yash.page, 'Goa trip', { reload: true });
-    await groupTab(yash.page, 'Settle up');
-    await expect(yash.page.getByText(/^Someone on the group’s link says Om paid you/)).toBeVisible({ timeout: 15_000 });
-    await button(yash.page, 'Didn’t arrive').click();
-    await expect(yash.page.getByText('You said Om’s payment of ₹300 didn’t arrive.')).toBeVisible();
-
-    await expect(guest.page.getByText('Yash says the payment didn’t arrive. Check with them before paying again.')).toBeVisible({
-      timeout: 15_000,
-    });
-    await expect(button(guest.page, 'Mark as paid')).toBeVisible();
+    await yash.api.post(`/settlements/${made.id}/undo`);
+    await expect(button(guest.page, 'Mark as paid')).toBeVisible({ timeout: 15_000 });
     await expect(button(guest.page, 'Pay with Lightning')).toBeVisible();
   });
 });
