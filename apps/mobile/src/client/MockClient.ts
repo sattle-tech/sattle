@@ -21,6 +21,7 @@ import {
   isHeldBy,
   isSettledUp,
   canReceive,
+  canUndo,
   groupDebts,
   isInProgress,
   fixtures,
@@ -35,7 +36,6 @@ import {
   toGuestSettlementFromElsewhere,
   type CreateGroupInput,
   type CreateSettlementInput,
-  type CreateUpiClaimInput,
   type Debt,
   type Expense,
   type ExpenseChange,
@@ -58,7 +58,6 @@ import {
   type Settlement,
   type SyncAnswer,
   type SyncView,
-  type UpiClaim,
   type UpiOnGroupLink,
   type UpiPayee,
   type UpiProfile,
@@ -105,9 +104,6 @@ export class MockClient implements SattleClient {
   private receiveAddress: string | null = null;
   /** user id → their UPI ID. Om has one, so the demo has someone to pay by UPI. */
   private upiIds: Record<string, string> = { 'u-om': 'om@okhdfcbank' };
-  private upiClaims: UpiClaim[] = [];
-  /** claim id → the pay link it was said from, which the claim itself doesn't carry. The server's upi_claims.pay_link_token. */
-  private upiClaimPayLinks: Record<string, string> = {};
   /** user id → whether shared group links may show their UPI ID, in every group they're in. On until they choose. */
   private upiOnLinks: Record<string, boolean> = {};
   /** member id → what that person chose for that one group, which wins. Absent while the group follows the other. */
@@ -261,7 +257,6 @@ export class MockClient implements SattleClient {
             members: this.membersOf(group.id),
             expenses: this.expenses.filter((e) => e.groupId === group.id),
             settlements: this.settlements.filter((st) => st.groupId === group.id),
-            upiClaims: this.claimsOf(group.id),
             pendingJoins: this.pendingJoinsOf(group.id),
             log: this.groupLog.filter((l) => l.groupId === group.id),
             changes: this.expenseChanges.filter((c) => c.groupId === group.id).map(({ groupId: _, ...c }) => c),
@@ -448,13 +443,6 @@ export class MockClient implements SattleClient {
       const g = this.findGroup(input.groupId);
       this.checkCaller(input, 'manual');
       this.checkNoPaymentUnderWay(g.id, input);
-      // Settling all that's owed answers a UPI payment someone said they made for it.
-      const owed = this.debtsOf(g.id).find((d) => d.fromMemberId === input.fromMemberId && d.toMemberId === input.toMemberId);
-      if (owed && input.amount >= owed.amount) {
-        this.upiClaims = this.upiClaims.filter(
-          (x) => !(x.groupId === g.id && x.fromMemberId === input.fromMemberId && x.toMemberId === input.toMemberId)
-        );
-      }
       const s: Settlement = {
         id: this.id('s'),
         groupId: input.groupId,
@@ -480,7 +468,7 @@ export class MockClient implements SattleClient {
         throw new SattleError('invalid_expense', 'Use markSettledManually for manual settlements.');
       }
       if (input.rail === 'upi') {
-        throw new SattleError('invalid_input', 'Use createUpiClaim for a UPI payment.');
+        throw new SattleError('invalid_input', 'Use reportUpiPayment for a UPI payment.');
       }
       const g = this.findGroup(input.groupId);
       // As the server: nothing settles a dollar debt by itself.
@@ -554,6 +542,29 @@ export class MockClient implements SattleClient {
     return this.call(() => this.prove(this.findSettlement(settlementId), preimage), idempotencyKey);
   }
 
+  /** As the server's POST /settlements/:id/undo: only one settled on someone's word, for whoever canUndo says. */
+  undoSettlement(settlementId: string, idempotencyKey?: string) {
+    return this.call(() => {
+      const s = this.findSettlement(settlementId);
+      this.findGroup(s.groupId);
+      if (s.status === 'undone') return s;
+      if (s.status !== 'manually_confirmed') {
+        throw new SattleError('conflict', 'A payment over Lightning can’t be undone. The money has already moved.');
+      }
+      if (!canUndo(s, this.membersOf(s.groupId), fixtures.currentUser.id)) {
+        const name = (id: string) => this.members.find((m) => m.id === id)!.displayName;
+        const recorder =
+          s.recordedByMemberId && s.recordedByMemberId !== s.fromMemberId && s.recordedByMemberId !== s.toMemberId
+            ? `, or ${name(s.recordedByMemberId)} who marked it,`
+            : '';
+        throw new SattleError('invalid_input', `Only ${name(s.fromMemberId)} or ${name(s.toMemberId)}${recorder} can undo this.`);
+      }
+      s.status = 'undone';
+      s.undone = { byMemberId: this.myMember(s.groupId)!.id, at: this.now() };
+      return s;
+    }, idempotencyKey);
+  }
+
   submitGuestProof(token: string, preimage: string, idempotencyKey?: string) {
     return this.call(() => {
       const link = this.findLink(token);
@@ -574,11 +585,10 @@ export class MockClient implements SattleClient {
     const member = (id: string) => this.members.find((m) => m.id === id)!;
     const g = this.findGroup(link.groupId);
     const payee = member(link.toMemberId);
-    const own = this.payLinkSettlements[link.token] ? this.findSettlement(this.payLinkSettlements[link.token]) : undefined;
+    const own = this.latestOfLink(link);
     // As the server: settled some other way since the link, the page shows that.
     const elsewhere = this.linkPaid(link) ? undefined : this.settledElsewhere(link);
     const shown = elsewhere ?? own;
-    const claim = elsewhere ? undefined : this.claimForLink(link);
     return {
       payerName: member(link.fromMemberId).displayName,
       payeeName: payee.displayName,
@@ -587,8 +597,6 @@ export class MockClient implements SattleClient {
       currency: g.currency,
       payable: this.payableIn(g, payee),
       ...(this.upiOnLink(g.id, payee) ? { upi: true } : {}),
-      ...(claim ? { upiClaim: claim.status } : {}),
-      ...(claim?.anotherWay ? { claimAnotherWay: true as const } : {}),
       settlement: elsewhere ? toGuestSettlementFromElsewhere(elsewhere) : shown ? toGuestSettlement(shown) : undefined,
     };
   }
@@ -601,27 +609,6 @@ export class MockClient implements SattleClient {
     );
   }
 
-  /** A payment someone has said they made for the link's debt, from the link or anywhere else, that the debt still has room for. */
-  private claimForLink(link: PayLink) {
-    return this.liveClaims(link.groupId).find(
-      (x) => x.fromMemberId === link.fromMemberId && x.toMemberId === link.toMemberId
-    );
-  }
-
-  /**
-   * The server's liveClaims: the group's claims a debt still has room for, the
-   * pair owing at least what was claimed. One without can't be confirmed, so it
-   * isn't shown, waited on or held against simplifying.
-   */
-  private liveClaims(groupId: string) {
-    const debts = this.debtsOf(groupId);
-    return this.upiClaims.filter(
-      (c) =>
-        c.groupId === groupId &&
-        debts.some((d) => d.fromMemberId === c.fromMemberId && d.toMemberId === c.toMemberId && d.amount >= c.amount)
-    );
-  }
-
   /** Whether what is owed between the link's two people still covers the link. */
   private linkOwed(link: PayLink) {
     const debt = this.debtsOf(link.groupId).find(
@@ -630,7 +617,17 @@ export class MockClient implements SattleClient {
     return Boolean(debt && debt.amount >= link.amount);
   }
 
-  /** Whether the link has been paid, over Lightning or by a UPI payment the person owed confirmed. A link pays once. */
+  /**
+   * The payment the link started last, unless it was undone: then the link is
+   * as it was before it, and can be paid again. As the server's latestOf.
+   */
+  private latestOfLink(link: PayLink) {
+    const sid = this.payLinkSettlements[link.token];
+    const latest = sid ? this.findSettlement(sid) : undefined;
+    return latest?.status === 'undone' ? undefined : latest;
+  }
+
+  /** Whether the link has been paid, over Lightning or by a UPI payment said on it. A link pays once. */
   private linkPaid(link: PayLink) {
     const sid = this.payLinkSettlements[link.token];
     return Boolean(sid) && LEDGER_STATUSES.includes(this.findSettlement(sid).status);
@@ -652,8 +649,8 @@ export class MockClient implements SattleClient {
       if (!lightning && !upi) {
         throw new SattleError('member_cannot_receive', `${payee.displayName} has nowhere to receive this yet.`);
       }
-      // Someone said it was paid by UPI, or it can be and the payer hasn't chosen Lightning: nothing is minted.
-      if (this.claimForLink(link)?.status === 'pending' || (upi && rail !== 'lightning')) return this.guestView(link);
+      // It can be paid by UPI and the payer hasn't chosen Lightning: nothing is minted.
+      if (upi && rail !== 'lightning') return this.guestView(link);
       if (!lightning) {
         throw new SattleError('member_cannot_receive', `${payee.displayName} can’t be paid over Lightning yet. Pay by UPI.`);
       }
@@ -707,28 +704,31 @@ export class MockClient implements SattleClient {
     });
   }
 
-  claimUpiFromPayLink(token: string, idempotencyKey?: string) {
+  /** As the server's /s/:token/paid-by-upi: settled at once, tied to the link. */
+  payLinkPaidByUpi(token: string, idempotencyKey?: string) {
     return this.call(() => {
       const { link } = this.payLinkForUpi(token);
-      const pair = (x: { groupId: string; fromMemberId: string; toMemberId: string }) =>
-        x.groupId === link.groupId && x.fromMemberId === link.fromMemberId && x.toMemberId === link.toMemberId;
-      if (this.settlements.some((s) => pair(s) && isInProgress(s))) {
+      const g = this.findGroup(link.groupId);
+      if (this.settlements.some((x) => x.groupId === link.groupId && x.fromMemberId === link.fromMemberId && x.toMemberId === link.toMemberId && isInProgress(x))) {
         throw new SattleError('conflict', 'A payment for this is already in progress. Wait for it to finish.');
       }
-      // What the payer said in the app stays.
-      if (this.claimForLink(link)?.status === 'pending') return;
-      const claim: UpiClaim = {
-        id: this.id('uc'),
-        groupId: link.groupId,
+      const s: Settlement = {
+        id: this.id('s'),
+        groupId: g.id,
         fromMemberId: link.fromMemberId,
         toMemberId: link.toMemberId,
         amount: link.amount,
-        status: 'pending',
+        currency: g.currency,
+        rail: 'upi',
+        status: 'manually_confirmed',
+        note: 'Paid by UPI',
         viaLink: true,
         createdAt: this.now(),
+        updatedAt: this.now(),
       };
-      this.upiClaims = [...this.upiClaims.filter((x) => !pair(x)), claim];
-      this.upiClaimPayLinks[claim.id] = token;
+      this.settlements.push(s);
+      this.payLinkSettlements[token] = s.id;
+      return this.guestView(link);
     }, idempotencyKey);
   }
 
@@ -1028,20 +1028,15 @@ export class MockClient implements SattleClient {
             shares: e.parts.map((p) => ({ name: member(p.memberId).displayName, amount: p.amount })),
             createdAt: e.createdAt,
           })),
-        debts: this.debtsOf(g.id).map((d) => {
-          const claim = this.liveClaims(g.id).find((x) => x.fromMemberId === d.fromMemberId && x.toMemberId === d.toMemberId);
-          return {
-            ref: this.debtRef(token, d),
-            from: member(d.fromMemberId).displayName,
-            to: member(d.toMemberId).displayName,
-            amount: d.amount,
-            payable: this.payableIn(g, member(d.toMemberId)),
-            ...(this.upiOnLink(g.id, member(d.toMemberId)) ? { upi: true } : {}),
-            ...(claim ? { upiClaim: claim.status } : {}),
-            ...(claim?.anotherWay ? { claimAnotherWay: true as const } : {}),
-            ...(member(d.toMemberId).claimedByUserId ? { markable: true as const } : {}),
-          };
-        }),
+        debts: this.debtsOf(g.id).map((d) => ({
+          ref: this.debtRef(token, d),
+          from: member(d.fromMemberId).displayName,
+          to: member(d.toMemberId).displayName,
+          amount: d.amount,
+          payable: this.payableIn(g, member(d.toMemberId)),
+          ...(this.upiOnLink(g.id, member(d.toMemberId)) ? { upi: true } : {}),
+          ...(member(d.toMemberId).claimedByUserId ? { markable: true as const } : {}),
+        })),
       };
     });
   }
@@ -1109,7 +1104,7 @@ export class MockClient implements SattleClient {
     });
   }
 
-  claimUpiFromGroupLink(token: string, ref: string, idempotencyKey?: string) {
+  groupLinkPaidByUpi(token: string, ref: string, idempotencyKey?: string) {
     return this.call(() => this.sayPaidFromGroupLink(this.groupLinkUpiDebt(token, ref).debt, false), idempotencyKey);
   }
 
@@ -1123,35 +1118,36 @@ export class MockClient implements SattleClient {
       if (!payee.claimedByUserId) {
         throw new SattleError(
           'conflict',
-          `${payee.displayName} hasn’t joined Sattle, so nobody can confirm it here. Settle with them directly.`
+          `${payee.displayName} hasn’t joined Sattle, so it can’t be marked from here. Settle with them directly.`
         );
       }
       this.sayPaidFromGroupLink(debt, true);
     }, idempotencyKey);
   }
 
-  /** The page's word on a debt, as a claim from the link. What the payer said in the app stays. */
+  /** The page's word on a debt, as the server's sayPaid: settled at once, all of it, marked as said on a link. */
   private sayPaidFromGroupLink(debt: Debt, anotherWay: boolean) {
-    const pair = (x: { fromMemberId: string; toMemberId: string }) =>
-      x.fromMemberId === debt.fromMemberId && x.toMemberId === debt.toMemberId;
-    if (this.settlements.some((s) => s.groupId === debt.groupId && pair(s) && isInProgress(s))) {
+    if (
+      this.settlements.some(
+        (s) => s.groupId === debt.groupId && s.fromMemberId === debt.fromMemberId && s.toMemberId === debt.toMemberId && isInProgress(s)
+      )
+    ) {
       throw new SattleError('conflict', 'A payment for this is already in progress. Wait for it to finish.');
     }
-    if (this.liveClaims(debt.groupId).some((x) => pair(x) && x.status === 'pending')) return;
-    this.upiClaims = [
-      ...this.upiClaims.filter((x) => !pair(x)),
-      {
-        id: this.id('uc'),
-        groupId: debt.groupId,
-        fromMemberId: debt.fromMemberId,
-        toMemberId: debt.toMemberId,
-        amount: debt.amount,
-        status: 'pending',
-        viaLink: true,
-        ...(anotherWay ? { anotherWay: true as const } : {}),
-        createdAt: this.now(),
-      },
-    ];
+    this.settlements.push({
+      id: this.id('s'),
+      groupId: debt.groupId,
+      fromMemberId: debt.fromMemberId,
+      toMemberId: debt.toMemberId,
+      amount: debt.amount,
+      currency: this.findGroup(debt.groupId).currency,
+      rail: anotherWay ? 'manual' : 'upi',
+      status: 'manually_confirmed',
+      note: anotherWay ? 'Paid another way' : 'Paid by UPI',
+      viaLink: true,
+      createdAt: this.now(),
+      updatedAt: this.now(),
+    });
   }
 
   // -- changing and removing ------------------------------------------------
@@ -1234,7 +1230,7 @@ export class MockClient implements SattleClient {
     }, idempotencyKey);
   }
 
-  /** The server's rule (checkDebtsCanChange): not while a payment is under way or a UPI payment isn't confirmed. */
+  /** The server's rule (checkDebtsCanChange): not while a payment is under way. */
   setSimplifyDebts(groupId: string, on: boolean, idempotencyKey?: string) {
     return this.call(() => {
       const g = this.findGroup(groupId);
@@ -1242,9 +1238,6 @@ export class MockClient implements SattleClient {
       const mine = (x: { groupId: string }) => x.groupId === groupId;
       if (this.settlements.some((s) => mine(s) && isInProgress(s))) {
         throw new SattleError('conflict', 'A payment in this group is still in progress. Wait for it to finish.');
-      }
-      if (this.liveClaims(groupId).some((c) => c.status === 'pending')) {
-        throw new SattleError('conflict', 'A payment someone said they made in this group hasn’t been confirmed yet. Wait until it has.');
       }
       g.simplifyDebts = on;
       this.noteGroupChange(groupId, { kind: 'simplify_debts', on });
@@ -1424,8 +1417,7 @@ export class MockClient implements SattleClient {
 
   // -- UPI ------------------------------------------------------------------
   //
-  // The same rules as the server's routes/upi.ts. The mock has one user, so a
-  // claim they make waits forever: nobody else is here to confirm it.
+  // The same rules as the server's routes/upi.ts.
 
   /** The account a member is paid through by UPI: the first of theirs with a UPI ID. */
   private upiAccountOf(member: Member) {
@@ -1440,12 +1432,6 @@ export class MockClient implements SattleClient {
 
   private takesUpi(member: Member) {
     return Boolean(this.upiIdOf(member));
-  }
-
-  private findUpiClaim(id: string) {
-    const claim = this.upiClaims.find((x) => x.id === id);
-    if (!claim) throw new SattleError('not_found', 'That UPI payment isn’t waiting any more.');
-    return claim;
   }
 
   private checkRupees(groupId: string) {
@@ -1523,50 +1509,6 @@ export class MockClient implements SattleClient {
     });
   }
 
-  getUpiClaims(groupId: string) {
-    return this.call(() => this.claimsOf(groupId));
-  }
-
-  private claimsOf(groupId: string): UpiClaim[] {
-    const me = this.myMember(groupId)?.id;
-    return this.liveClaims(groupId).filter((x) => x.fromMemberId === me || x.toMemberId === me);
-  }
-
-  createUpiClaim(input: CreateUpiClaimInput, idempotencyKey?: string) {
-    return this.call(() => {
-      this.findGroup(input.groupId);
-      this.checkCaller(input, 'payer');
-      const debt = this.debtsOf(input.groupId).find(
-        (d) => d.fromMemberId === input.fromMemberId && d.toMemberId === input.toMemberId
-      );
-      if (!debt) throw new SattleError('conflict', 'Nothing is owed here any more.');
-      if (input.amount > debt.amount) throw new SattleError('conflict', 'That’s more than is owed. Refresh and try again.');
-      this.checkRupees(input.groupId);
-      const payee = this.members.find((m) => m.id === input.toMemberId)!;
-      if (!this.takesUpi(payee)) {
-        throw new SattleError('member_cannot_receive', `${payee.displayName} hasn’t added a UPI ID.`);
-      }
-      const claim: UpiClaim = {
-        id: this.id('uc'),
-        groupId: input.groupId,
-        fromMemberId: input.fromMemberId,
-        toMemberId: input.toMemberId,
-        amount: input.amount,
-        ...(input.reference?.trim() ? { reference: input.reference.trim() } : {}),
-        status: 'pending',
-        createdAt: this.now(),
-      };
-      // One per pair: the new claim takes the place of the last.
-      this.upiClaims = [
-        ...this.upiClaims.filter(
-          (x) => !(x.groupId === claim.groupId && x.fromMemberId === claim.fromMemberId && x.toMemberId === claim.toMemberId)
-        ),
-        claim,
-      ];
-      return claim;
-    }, idempotencyKey);
-  }
-
   /** As the server's /upi-payments: settled on the spot, on the word of the payer's UPI app or of the payer. */
   reportUpiPayment(input: ReportUpiPaymentInput, idempotencyKey?: string) {
     return this.call(() => {
@@ -1582,10 +1524,6 @@ export class MockClient implements SattleClient {
       if (!this.takesUpi(payee)) {
         throw new SattleError('member_cannot_receive', `${payee.displayName} hasn’t added a UPI ID.`);
       }
-      // The later word on this debt: a claim that was waiting on it goes.
-      this.upiClaims = this.upiClaims.filter(
-        (x) => !(x.groupId === g.id && x.fromMemberId === input.fromMemberId && x.toMemberId === input.toMemberId)
-      );
       // Typed in by the payer, where no app reported, if they gave one. Checked before anything moves.
       let reference: string | undefined;
       if (input.reference?.trim()) {
@@ -1622,68 +1560,6 @@ export class MockClient implements SattleClient {
       };
       this.settlements.push(s);
       return s;
-    }, idempotencyKey);
-  }
-
-  confirmUpiClaim(claimId: string, idempotencyKey?: string) {
-    return this.call(() => {
-      const claim = this.findUpiClaim(claimId);
-      const g = this.findGroup(claim.groupId);
-      const payee = this.members.find((m) => m.id === claim.toMemberId)!;
-      if (!isHeldBy(payee, fixtures.currentUser.id)) {
-        throw new SattleError('invalid_input', `Only ${payee.displayName} can confirm this.`);
-      }
-      const debt = this.debtsOf(claim.groupId).find(
-        (d) => d.fromMemberId === claim.fromMemberId && d.toMemberId === claim.toMemberId
-      );
-      if (!debt) throw new SattleError('conflict', 'Nothing is owed here any more.');
-      if (claim.amount > debt.amount) throw new SattleError('conflict', 'That’s more than is owed. Refresh and try again.');
-      this.checkNoPaymentUnderWay(claim.groupId, claim);
-      const s: Settlement = {
-        id: this.id('s'),
-        groupId: claim.groupId,
-        fromMemberId: claim.fromMemberId,
-        toMemberId: claim.toMemberId,
-        amount: claim.amount,
-        currency: g.currency,
-        // Marked as paid another way on the group's page: settled outside the app, as the server does.
-        rail: claim.anotherWay ? 'manual' : 'upi',
-        status: 'manually_confirmed',
-        note: claim.anotherWay ? 'Paid another way' : claim.reference ? `Paid by UPI, ref ${claim.reference}` : 'Paid by UPI',
-        recordedByMemberId: payee.id,
-        createdAt: this.now(),
-        updatedAt: this.now(),
-      };
-      this.settlements.push(s);
-      this.upiClaims = this.upiClaims.filter((x) => x !== claim);
-      // Said from a pay link: that link now shows this as what paid it.
-      const token = this.upiClaimPayLinks[claim.id];
-      if (token && this.payLinks.some((l) => l.token === token)) this.payLinkSettlements[token] = s.id;
-      delete this.upiClaimPayLinks[claim.id];
-      return s;
-    }, idempotencyKey);
-  }
-
-  declineUpiClaim(claimId: string, idempotencyKey?: string) {
-    return this.call(() => {
-      const claim = this.findUpiClaim(claimId);
-      const payee = this.members.find((m) => m.id === claim.toMemberId)!;
-      if (!isHeldBy(payee, fixtures.currentUser.id)) {
-        throw new SattleError('invalid_input', `Only ${payee.displayName} can say whether this arrived.`);
-      }
-      claim.status = 'declined';
-      return claim;
-    }, idempotencyKey);
-  }
-
-  withdrawUpiClaim(claimId: string, idempotencyKey?: string) {
-    return this.call(() => {
-      const claim = this.findUpiClaim(claimId);
-      const payer = this.members.find((m) => m.id === claim.fromMemberId)!;
-      if (!isHeldBy(payer, fixtures.currentUser.id)) {
-        throw new SattleError('invalid_input', `Only ${payer.displayName} can take this back.`);
-      }
-      this.upiClaims = this.upiClaims.filter((x) => x !== claim);
     }, idempotencyKey);
   }
 

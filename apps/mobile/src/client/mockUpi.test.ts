@@ -28,46 +28,6 @@ describe('MockClient UPI', () => {
     await expect(c.getUpiPayee('g-goa', 'm-goa-yash')).rejects.toMatchObject({ code: 'conflict' });
   });
 
-  it('records a claim without moving the balance, one per debt', async () => {
-    const c = client();
-    const debt = await yashOwesOm(c);
-    const input = { groupId: 'g-goa', fromMemberId: debt.fromMemberId, toMemberId: debt.toMemberId, amount: debt.amount };
-
-    const first = await c.createUpiClaim({ ...input, reference: ' 4123 ' });
-    expect(first).toMatchObject({ ...input, reference: '4123', status: 'pending' });
-    expect((await yashOwesOm(c)).amount).toBe(debt.amount);
-
-    const second = await c.createUpiClaim(input);
-    expect(second).not.toHaveProperty('reference');
-    expect(await c.getUpiClaims('g-goa')).toEqual([second]);
-  });
-
-  it('refuses a claim for more than is owed, or to someone with no UPI ID', async () => {
-    const c = client();
-    const debt = await yashOwesOm(c);
-    const input = { groupId: 'g-goa', fromMemberId: debt.fromMemberId, toMemberId: debt.toMemberId };
-    await expect(c.createUpiClaim({ ...input, amount: debt.amount + 1 })).rejects.toMatchObject({ code: 'conflict' });
-
-    const toAman = (await c.getDebts('g-goa')).find((d) => d.fromMemberId === 'm-goa-yash' && d.toMemberId === 'm-goa-aman');
-    if (toAman) {
-      await expect(c.createUpiClaim({ ...toAman, groupId: 'g-goa' })).rejects.toMatchObject({ code: 'member_cannot_receive' });
-    }
-    expect(await c.getUpiClaims('g-goa')).toEqual([]);
-  });
-
-  it('leaves confirming and declining to the person owed, and taking back to the payer', async () => {
-    const c = client();
-    const debt = await yashOwesOm(c);
-    const claim = await c.createUpiClaim({ groupId: 'g-goa', fromMemberId: debt.fromMemberId, toMemberId: debt.toMemberId, amount: debt.amount });
-
-    // Yash made it; Om is the one owed, and Om isn't here.
-    await expect(c.confirmUpiClaim(claim.id)).rejects.toMatchObject({ code: 'invalid_input' });
-    await expect(c.declineUpiClaim(claim.id)).rejects.toMatchObject({ code: 'invalid_input' });
-    await c.withdrawUpiClaim(claim.id);
-    expect(await c.getUpiClaims('g-goa')).toEqual([]);
-    await expect(c.withdrawUpiClaim(claim.id)).rejects.toMatchObject({ code: 'not_found' });
-  });
-
   it('won’t start a direct payment on the UPI rail', async () => {
     const c = client();
     const debt = await yashOwesOm(c);
@@ -111,40 +71,54 @@ describe('MockClient: a pay link paid by UPI', () => {
 
     expect((await c.openPayLink(token, 'lightning')).settlement).toBeDefined();
     // With that invoice out, UPI waits: the two together could pay it twice.
-    await expect(c.claimUpiFromPayLink(token)).rejects.toMatchObject({ code: 'conflict' });
+    await expect(c.payLinkPaidByUpi(token)).rejects.toMatchObject({ code: 'conflict' });
   });
 
-  it('lets the page say it was paid, and shows the link paid once the person owed confirms', async () => {
+  it('settles at once when the page says it was paid, and shows the link paid', async () => {
     const c = client();
     await c.setUpiId('yash@okaxis');
     const { token, amount } = await linkToPriya(c);
 
-    await c.claimUpiFromPayLink(token);
-    const [claim] = await c.getUpiClaims('g-flat');
-    expect(claim).toMatchObject({ fromMemberId: 'm-flat-priya', toMemberId: 'm-flat-yash', amount, status: 'pending', viaLink: true });
-    // Nothing is minted while that waits, whichever way is asked for.
-    expect(await c.openPayLink(token, 'lightning')).toMatchObject({ upiClaim: 'pending', settlement: undefined });
+    const paid = await c.payLinkPaidByUpi(token);
+    expect(paid.settlement).toMatchObject({ amount, status: 'manually_confirmed' });
+    const settled = (await c.getSettlements('g-flat')).find((x) => x.id === paid.settlement!.id)!;
+    expect(settled).toMatchObject({ rail: 'upi', note: 'Paid by UPI', viaLink: true, fromMemberId: 'm-flat-priya', toMemberId: 'm-flat-yash' });
+    expect(settled.recordedByMemberId).toBeUndefined();
+    expect((await c.getDebts('g-flat')).some((d) => d.fromMemberId === 'm-flat-priya')).toBe(false);
 
-    const settled = await c.confirmUpiClaim(claim.id);
-    const paid = await c.openPayLink(token);
-    expect(paid.settlement).toMatchObject({ id: settled.id, status: 'manually_confirmed' });
-    expect(paid.upiClaim).toBeUndefined();
-    await expect(c.claimUpiFromPayLink(token)).rejects.toMatchObject({ code: 'link_expired' });
+    // A link pays once: nothing is minted for it now, and saying it again is too late.
+    expect((await c.openPayLink(token, 'lightning')).settlement).toMatchObject({ id: settled.id, status: 'manually_confirmed' });
+    await expect(c.payLinkPaidByUpi(token)).rejects.toMatchObject({ code: 'link_expired' });
   });
 
-  it('shows the link settled once the person owed marks it settled, with the UPI payment they were told of gone', async () => {
+  it('can be paid again once the person owed undoes a UPI payment said on it', async () => {
+    const c = client();
+    await c.setUpiId('yash@okaxis');
+    const { token, amount } = await linkToPriya(c);
+    const paid = await c.payLinkPaidByUpi(token);
+
+    // Yash, the one here, is the person owed.
+    expect(await c.undoSettlement(paid.settlement!.id)).toMatchObject({ status: 'undone', undone: { byMemberId: 'm-flat-yash' } });
+    const reopened = await c.getGuestView(token);
+    expect(reopened).toMatchObject({ amount, upi: true });
+    expect(reopened.settlement).toBeUndefined();
+    expect((await c.getDebts('g-flat')).find((d) => d.fromMemberId === 'm-flat-priya')?.amount).toBe(amount);
+
+    const again = await c.payLinkPaidByUpi(token);
+    expect(again.settlement).toMatchObject({ status: 'manually_confirmed' });
+    expect(again.settlement!.id).not.toBe(paid.settlement!.id);
+  });
+
+  it('shows the link settled once the person owed marks it settled', async () => {
     const c = client();
     await c.setUpiId('yash@okaxis');
     const { token, groupId, fromMemberId, toMemberId, amount } = await linkToPriya(c);
-    await c.claimUpiFromPayLink(token);
 
     await c.markSettledManually({ groupId, fromMemberId, toMemberId, amount, note: 'cash' });
-    expect(await c.getUpiClaims('g-flat')).toEqual([]);
     const view = await c.getGuestView(token);
     expect(view.settlement).toMatchObject({ amount, status: 'manually_confirmed' });
-    expect(view.upiClaim).toBeUndefined();
     expect((await c.openPayLink(token)).settlement?.status).toBe('manually_confirmed');
-    await expect(c.claimUpiFromPayLink(token)).rejects.toMatchObject({ code: 'link_expired' });
+    await expect(c.payLinkPaidByUpi(token)).rejects.toMatchObject({ code: 'link_expired' });
   });
 
   it('won’t be marked settled while an invoice for it can still be paid', async () => {
@@ -154,31 +128,6 @@ describe('MockClient: a pay link paid by UPI', () => {
     await expect(c.markSettledManually({ groupId, fromMemberId, toMemberId, amount })).rejects.toMatchObject({
       code: 'conflict',
     });
-  });
-
-  it('won’t confirm a UPI payment that was turned down while an invoice for it can still be paid', async () => {
-    const c = client();
-    await c.setUpiId('yash@okaxis');
-    const { token } = await linkToPriya(c);
-    await c.claimUpiFromPayLink(token);
-    const [claim] = await c.getUpiClaims('g-flat');
-    await c.declineUpiClaim(claim.id);
-    // Priya pays the other way: an invoice is out.
-    expect((await c.openPayLink(token, 'lightning')).settlement).toBeDefined();
-    await expect(c.confirmUpiClaim(claim.id)).rejects.toMatchObject({ code: 'conflict' });
-    expect(await c.getUpiClaims('g-flat')).toHaveLength(1);
-  });
-
-  it('shows the person owed turning it down, and can be said again', async () => {
-    const c = client();
-    await c.setUpiId('yash@okaxis');
-    const { token } = await linkToPriya(c);
-    await c.claimUpiFromPayLink(token);
-    await c.declineUpiClaim((await c.getUpiClaims('g-flat'))[0].id);
-    expect((await c.openPayLink(token)).upiClaim).toBe('declined');
-
-    await c.claimUpiFromPayLink(token);
-    expect((await c.getGuestView(token)).upiClaim).toBe('pending');
   });
 
   it('doesn’t offer UPI once it is turned off for shared links', async () => {
@@ -206,7 +155,6 @@ describe('MockClient: a UPI payment the payer’s UPI app reported', () => {
     expect(paid.upi).toEqual({ txnId: 'AXI8f2c9d', approvalRef: '412345678901' });
 
     expect(await yashOwesOm(c)).toBeUndefined();
-    expect(await c.getUpiClaims('g-goa')).toEqual([]);
     expect((await c.getHistory('g-goa'))[0]).toMatchObject({ kind: 'settled', byMemberId: 'm-goa-yash', settlement: { id: paid.id, upi: paid.upi } });
   });
 
@@ -241,14 +189,12 @@ describe('MockClient: a UPI payment the payer’s UPI app reported', () => {
     expect(await yashOwesOm(c)).toBeUndefined();
   });
 
-  it('takes the place of a claim that was waiting, and follows the same rules as one', async () => {
+  it('refuses more than is owed, and someone with no UPI ID to have been paid at', async () => {
     const c = client();
     const { groupId, fromMemberId, toMemberId, amount } = await yashOwesOm(c);
-    await c.createUpiClaim({ groupId, fromMemberId, toMemberId, amount });
     await expect(c.reportUpiPayment({ groupId, fromMemberId, toMemberId, amount: amount + 1, txnId: 'AXI1' })).rejects.toMatchObject({ code: 'conflict' });
+    expect((await yashOwesOm(c)).amount).toBe(amount);
 
-    await c.reportUpiPayment({ groupId, fromMemberId, toMemberId, amount, txnId: 'AXI1' });
-    expect(await c.getUpiClaims('g-goa')).toEqual([]);
     // Aman is owed too, and has no UPI ID to have been paid at.
     const toAman = (await c.getDebts('g-goa')).find((d) => d.fromMemberId === 'm-goa-yash' && d.toMemberId === 'm-goa-aman')!;
     await expect(

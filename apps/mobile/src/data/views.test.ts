@@ -61,7 +61,6 @@ function snapshot(
     members,
     expenses,
     settlements,
-    upiClaims: [],
     pendingJoins: [],
     log,
     changes,
@@ -153,11 +152,58 @@ describe('activityOf', () => {
     expect(by('Dinner').detail).toBe('Added by Om · You paid');
     expect(by('Cab').detail).toBe('Added by you');
     expect(by('Kabir settled with you').detail).toBe('Marked as settled by you');
-    expect(by('Om paid Kabir').detail).toBe('UPI, confirmed by Kabir');
+    expect(by('Om paid Kabir').detail).toBe('UPI');
     expect(items.slice(0, 2)).toMatchObject([
       { kind: 'change', title: 'You renamed the group to “Goa 2026”', detail: '', amount: 0, mine: null, groupName: 'Goa' },
       { kind: 'change', title: 'Om turned on Simplify debts', mine: null },
     ]);
+  });
+
+  it('keeps an undone payment where it was, marked undone, and lists its undoing as a line of its own', () => {
+    const items = activityOf(
+      view([
+        snapshot('g-goa', 'Goa', goaMembers, [], [
+          settlement('s1', 'g-goa', 'm-om', 'm-riya', 100, '2026-11-03T10:00:00.000Z', {
+            status: 'undone',
+            recordedByMemberId: 'm-om',
+            upi: { byPayer: true },
+            undone: { byMemberId: 'm-riya', at: '2026-11-04T10:00:00.000Z' },
+          }),
+          settlement('s2', 'g-goa', 'm-kabir', 'm-om', 50, '2026-11-03T11:00:00.000Z', {
+            rail: 'manual',
+            status: 'undone',
+            viaLink: true,
+            undone: { byMemberId: 'm-om', at: '2026-11-04T11:00:00.000Z' },
+          }),
+        ]),
+      ])
+    );
+    expect(items.map((i) => [i.kind, i.title, i.detail, i.amount, i.mine, i.undone ?? false])).toEqual([
+      ['undone', 'Kabir settled with Om', 'Undone by Om', 50, null, false],
+      ['undone', 'Om paid you', 'Undone by you', 100, null, false],
+      // The payments, still there as they read, but no longer moving anything for the user.
+      ['payment', 'Kabir settled with Om', 'Marked as settled on a shared link', 50, null, true],
+      ['payment', 'Om paid you', 'UPI', 100, null, true],
+    ]);
+    expect(items.map((i) => i.at)).toEqual([
+      '2026-11-04T11:00:00.000Z',
+      '2026-11-04T10:00:00.000Z',
+      '2026-11-03T11:00:00.000Z',
+      '2026-11-03T10:00:00.000Z',
+    ]);
+    expect(new Set(items.map((i) => i.id)).size).toBe(4);
+  });
+
+  it('says a payment said on a shared link was, since nobody there signed in', () => {
+    const items = activityOf(
+      view([
+        snapshot('g-goa', 'Goa', goaMembers, [], [
+          settlement('s1', 'g-goa', 'm-om', 'm-riya', 100, '2026-11-03T10:00:00.000Z', { status: 'manually_confirmed', viaLink: true }),
+        ]),
+      ])
+    );
+    expect(items).toMatchObject([{ kind: 'payment', title: 'Om paid you', detail: 'UPI, said on a shared link', mine: 100 }]);
+    expect(items[0].undone).toBeUndefined();
   });
 
   it('reads a group with no log, from a server that keeps none, as one with nothing changed', () => {

@@ -10,7 +10,6 @@ import type {
   JoinView,
   Member,
   Settlement,
-  UpiClaim,
   UpiOnGroupLink,
   UpiPayee,
   UpiProfile,
@@ -79,14 +78,11 @@ async function setup() {
   );
   await call('PUT', '/me/upi', { upiId: 'riya@okhdfcbank' }, riya.token);
 
-  const claim = (amount = 1000, as = kabir.token, extra: Record<string, unknown> = {}, headers?: Record<string, string>) =>
-    call<UpiClaim & Err>('POST', `${base}/upi-claims`, { fromMemberId: mKabir, toMemberId: mRiya, amount, ...extra }, as, headers);
-  const claims = async (as: string) => (await call<UpiClaim[]>('GET', `${base}/upi-claims`, undefined, as)).body;
   const debts = async () => (await call<Debt[]>('GET', `${base}/debts`, undefined, riya.token)).body;
   const kabirOwes = async () => (await debts()).find((d) => d.fromMemberId === mKabir && d.toMemberId === mRiya)?.amount ?? 0;
   const count = (table: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
 
-  return { db, call, signUp, join, riya, kabir, group, base, mRiya, mKabir, mAman, claim, claims, debts, kabirOwes, count };
+  return { db, call, signUp, join, riya, kabir, group, base, mRiya, mKabir, mAman, debts, kabirOwes, count };
 }
 
 describe('/me/upi', () => {
@@ -236,84 +232,13 @@ describe('who can see a UPI ID', () => {
     );
     const res = await call<Err>('GET', `/groups/${usd.id}/members/${usd.memberIds[0]}/upi`, undefined, k2.token);
     expect(res.status).toBe(400);
-    const claimed = await call<Err>(
+    const paid = await call<Err>(
       'POST',
-      `/groups/${usd.id}/upi-claims`,
-      { fromMemberId: usd.memberIds[1], toMemberId: usd.memberIds[0], amount: 1000 },
+      `/groups/${usd.id}/upi-payments`,
+      { fromMemberId: usd.memberIds[1], toMemberId: usd.memberIds[0], amount: 1000, byPayer: true },
       k2.token
     );
-    expect(claimed.status).toBe(400);
-  });
-});
-
-describe('POST /groups/:id/upi-claims', () => {
-  it('records the payer’s word, with the reference their app gave, and moves nothing', async () => {
-    const { claim, claims, kabirOwes, riya, kabir, group, mRiya, mKabir, count } = await setup();
-    const res = await claim(1000, kabir.token, { reference: ' 412345678901 ' });
-    expect(res.status).toBe(201);
-    expect(res.body).toEqual({
-      id: expect.any(String),
-      groupId: group.id,
-      fromMemberId: mKabir,
-      toMemberId: mRiya,
-      amount: 1000,
-      reference: '412345678901',
-      status: 'pending',
-      createdAt: expect.any(String),
-    });
-    expect(await kabirOwes()).toBe(1000);
-    expect(count('settlements')).toBe(0);
-    expect(await claims(riya.token)).toEqual([res.body]);
-    expect(await claims(kabir.token)).toEqual([res.body]);
-  });
-
-  it('shows a claim only to the two people in it', async () => {
-    const { claim, claims, signUp, join, group } = await setup();
-    await claim();
-    const dev = await signUp('Dev');
-    await join(group.id, 'Dev', dev.token);
-    expect(await claims(dev.token)).toEqual([]);
-  });
-
-  it('is the payer’s to make, for no more than is owed, to someone who takes UPI', async () => {
-    const { call, claim, riya, kabir, base, mAman, mRiya, mKabir, count } = await setup();
-    expect((await claim(1000, riya.token)).status).toBe(400);
-    expect((await claim(1001)).status).toBe(409);
-    expect((await call('POST', `${base}/upi-claims`, { fromMemberId: mRiya, toMemberId: mKabir, amount: 100 }, riya.token)).status).toBe(409);
-    expect((await call('POST', `${base}/upi-claims`, { fromMemberId: mAman, toMemberId: mRiya, amount: 1000 }, kabir.token)).status).toBe(400);
-    expect((await call('POST', `${base}/upi-claims`, { fromMemberId: mKabir, toMemberId: mRiya, amount: 1000 })).status).toBe(401);
-
-    await call('DELETE', '/me/upi', undefined, riya.token);
-    expect((await claim()).body).toMatchObject({ code: 'member_cannot_receive' });
-    expect(count('upi_claims')).toBe(0);
-  });
-
-  it('takes the place of the last claim for the same debt', async () => {
-    const { claim, claims, kabir, count } = await setup();
-    const first = (await claim(400)).body;
-    const second = (await claim(1000, kabir.token, { reference: 'R2' })).body;
-    expect(second.id).not.toBe(first.id);
-    expect(count('upi_claims')).toBe(1);
-    expect(await claims(kabir.token)).toEqual([second]);
-  });
-
-  it('answers a retry of the same claim with the same claim', async () => {
-    const { claim, kabir, count } = await setup();
-    const key = { 'idempotency-key': 'claim-1' };
-    const first = await claim(1000, kabir.token, {}, key);
-    const again = await claim(1000, kabir.token, {}, key);
-    expect(again.body.id).toBe(first.body.id);
-    expect(count('upi_claims')).toBe(1);
-  });
-
-  it('waits for a Lightning payment that is under way for the same debt', async () => {
-    const { db, claim, group, mRiya, mKabir } = await setup();
-    const now = new Date().toISOString();
-    db.prepare(
-      `INSERT INTO settlements (id, group_id, from_member_id, to_member_id, amount, currency, rail, status, created_at, updated_at)
-       VALUES ('s-open', ?, ?, ?, 100, 'INR', 'invoice', 'created', ?, ?)`
-    ).run(group.id, mKabir, mRiya, now, now);
-    expect((await claim()).status).toBe(409);
+    expect(paid.status).toBe(400);
   });
 });
 
@@ -347,7 +272,6 @@ describe('POST /groups/:id/upi-payments', () => {
 
     // It has moved, and nothing is waiting on Riya.
     expect(await t.kabirOwes()).toBe(0);
-    expect(await t.claims(t.riya.token)).toEqual([]);
   });
 
   it('keeps the link’s own reference when the app sent one back, and shows all three in the history', async () => {
@@ -394,7 +318,6 @@ describe('POST /groups/:id/upi-payments', () => {
     // A reference only comes from the payer, so sending one says it was him and not an app.
     expect(res.body.upi).toEqual({ byPayer: true, reference: '412345678901' });
     expect(await t.kabirOwes()).toBe(0);
-    expect(await t.claims(t.riya.token)).toEqual([]);
   });
 
   it('settles on the payer’s word with no reference at all, and keeps it apart from what an app reported', async () => {
@@ -455,16 +378,6 @@ describe('POST /groups/:id/upi-payments', () => {
     expect(res.status).toBe(400);
   });
 
-  it('takes the place of a claim that was waiting on the same debt', async () => {
-    const t = await setup();
-    await t.claim(1000, t.kabir.token, { reference: 'UPI123' });
-    expect(await t.claims(t.riya.token)).toHaveLength(1);
-
-    expect((await report(t, { txnId: 'AXI8f2c9d' })).status).toBe(201);
-    expect(await t.claims(t.riya.token)).toEqual([]);
-    expect(await t.kabirOwes()).toBe(0);
-  });
-
   it('answers a retry with the same settlement, not a second one', async () => {
     const t = await setup();
     const key = { 'idempotency-key': 'paid-1' };
@@ -487,155 +400,6 @@ describe('POST /groups/:id/upi-payments', () => {
   });
 });
 
-describe('POST /upi-claims/:id/confirm', () => {
-  it('is the payee’s word: the debt is settled, and the claim is gone', async () => {
-    const { call, claim, claims, kabirOwes, riya, kabir, mRiya, mKabir, base } = await setup();
-    const { id } = (await claim(1000, kabir.token, { reference: '412345678901' })).body;
-
-    const res = await call<Settlement>('POST', `/upi-claims/${id}/confirm`, undefined, riya.token);
-    expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({
-      fromMemberId: mKabir,
-      toMemberId: mRiya,
-      amount: 1000,
-      currency: 'INR',
-      rail: 'upi',
-      status: 'manually_confirmed',
-      note: 'Paid by UPI, ref 412345678901',
-    });
-    expect(await kabirOwes()).toBe(0);
-    expect(await claims(riya.token)).toEqual([]);
-    expect((await call<Settlement[]>('GET', `${base}/settlements`, undefined, kabir.token)).body.map((s) => s.id)).toEqual([res.body.id]);
-    expect((await call('POST', `/upi-claims/${id}/confirm`, undefined, riya.token)).status).toBe(404);
-  });
-
-  it('settles part of a debt when that is what was paid', async () => {
-    const { call, claim, kabirOwes, riya } = await setup();
-    const { id } = (await claim(400)).body;
-    expect((await call<Settlement>('POST', `/upi-claims/${id}/confirm`, undefined, riya.token)).body.note).toBe('Paid by UPI');
-    expect(await kabirOwes()).toBe(600);
-  });
-
-  it('can’t be given by the payer, or by anyone else', async () => {
-    const { call, claim, kabirOwes, signUp, join, group, kabir, count } = await setup();
-    const { id } = (await claim()).body;
-    const dev = await signUp('Dev');
-    await join(group.id, 'Dev', dev.token);
-    expect((await call('POST', `/upi-claims/${id}/confirm`, undefined, kabir.token)).status).toBe(400);
-    expect((await call('POST', `/upi-claims/${id}/confirm`, undefined, dev.token)).status).toBe(400);
-    expect((await call('POST', `/upi-claims/${id}/confirm`, undefined, (await signUp('Stranger')).token)).status).toBe(404);
-    expect((await call('POST', `/upi-claims/${id}/confirm`)).status).toBe(401);
-    expect(await kabirOwes()).toBe(1000);
-    expect(count('upi_claims')).toBe(1);
-  });
-
-  it('won’t settle more than is still owed, and stops showing a claim the debt no longer has room for', async () => {
-    const { call, claim, claims, kabirOwes, riya, base, mRiya, mKabir } = await setup();
-    const { id } = (await claim(1000)).body;
-    await call('POST', `${base}/settlements/manual`, { fromMemberId: mKabir, toMemberId: mRiya, amount: 600 }, riya.token);
-
-    const res = await call<Err>('POST', `/upi-claims/${id}/confirm`, undefined, riya.token);
-    expect(res.status).toBe(409);
-    expect(await kabirOwes()).toBe(400);
-    // Shown, it could only be turned down, and it would keep Mark as settled off the ₹4 still owed.
-    expect(await claims(riya.token)).toEqual([]);
-  });
-
-  it('answers a retry with the same settlement, not a second one', async () => {
-    const { call, claim, riya, count } = await setup();
-    const { id } = (await claim(500)).body;
-    const key = { 'idempotency-key': 'confirm-1' };
-    const first = await call<Settlement>('POST', `/upi-claims/${id}/confirm`, undefined, riya.token, key);
-    const again = await call<Settlement>('POST', `/upi-claims/${id}/confirm`, undefined, riya.token, key);
-    expect(again.status).toBe(200);
-    expect(again.body.id).toBe(first.body.id);
-    expect(count('settlements')).toBe(1);
-  });
-});
-
-describe('declining and taking back', () => {
-  it('lets the payee say it didn’t arrive, which the payer then sees', async () => {
-    const { call, claim, claims, kabirOwes, riya, kabir } = await setup();
-    const { id } = (await claim()).body;
-    const res = await call<UpiClaim>('POST', `/upi-claims/${id}/decline`, undefined, riya.token);
-    expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ id, status: 'declined' });
-    expect((await claims(kabir.token))[0]).toMatchObject({ id, status: 'declined' });
-    expect(await kabirOwes()).toBe(1000);
-  });
-
-  it('still lets a declined one be confirmed, if it turned up after all', async () => {
-    const { call, claim, kabirOwes, riya } = await setup();
-    const { id } = (await claim()).body;
-    await call('POST', `/upi-claims/${id}/decline`, undefined, riya.token);
-    expect((await call('POST', `/upi-claims/${id}/confirm`, undefined, riya.token)).status).toBe(200);
-    expect(await kabirOwes()).toBe(0);
-  });
-
-  it('won’t confirm a declined one while a Lightning invoice for the debt could still be paid', async () => {
-    const { db, call, claim, claims, kabirOwes, riya, group, mRiya, mKabir } = await setup();
-    const { id } = (await claim()).body;
-    await call('POST', `/upi-claims/${id}/decline`, undefined, riya.token);
-    // Kabir then opens a link and picks Lightning: an invoice is out.
-    const now = new Date().toISOString();
-    db.prepare(
-      `INSERT INTO settlements (id, group_id, from_member_id, to_member_id, amount, currency, rail, status, created_at, updated_at)
-       VALUES ('s-open', ?, ?, ?, 1000, 'INR', 'invoice', 'awaiting_payment', ?, ?)`
-    ).run(group.id, mKabir, mRiya, now, now);
-
-    const res = await call<Err>('POST', `/upi-claims/${id}/confirm`, undefined, riya.token);
-    expect(res.status).toBe(409);
-    expect(res.body.message).toMatch(/under way/);
-    expect(await kabirOwes()).toBe(1000);
-    expect(await claims(riya.token)).toHaveLength(1);
-  });
-
-  it('lets the payer take a claim back, pending or declined, and nobody else', async () => {
-    const { call, claim, claims, riya, kabir } = await setup();
-    const { id } = (await claim()).body;
-    expect((await call('POST', `/upi-claims/${id}/decline`, undefined, kabir.token)).status).toBe(400);
-    expect((await call('DELETE', `/upi-claims/${id}`, undefined, riya.token)).status).toBe(400);
-    expect((await call('DELETE', `/upi-claims/${id}`, undefined, kabir.token)).status).toBe(200);
-    expect(await claims(riya.token)).toEqual([]);
-    expect((await call('DELETE', `/upi-claims/${id}`, undefined, kabir.token)).status).toBe(404);
-
-    const second = (await claim()).body.id;
-    await call('POST', `/upi-claims/${second}/decline`, undefined, riya.token);
-    expect((await call('DELETE', `/upi-claims/${second}`, undefined, kabir.token)).status).toBe(200);
-  });
-});
-
-describe('claims and people going', () => {
-  it('drops a claim when either person leaves the group', async () => {
-    const { call, claim, base, riya, kabir, count } = await setup();
-    await claim();
-    // Nobody leaves with a debt. The cab goes, so nobody owes anything, and the claim is left behind about a debt that isn't there.
-    const [cab] = (await call<{ id: string }[]>('GET', `${base}/expenses`, undefined, riya.token)).body;
-    expect((await call('DELETE', `${base}/expenses/${cab.id}`, undefined, riya.token)).status).toBe(200);
-    expect(count('upi_claims')).toBe(1);
-    expect((await call('POST', `${base}/leave`, undefined, kabir.token)).status).toBe(200);
-    expect(count('upi_claims')).toBe(0);
-  });
-
-  it('drops them when an account is deleted', async () => {
-    const { call, claim, kabir, count } = await setup();
-    await claim();
-    expect((await call('DELETE', '/me', undefined, kabir.token)).status).toBe(200);
-    expect(count('upi_claims')).toBe(0);
-  });
-
-  it('goes with the group when the group is deleted', async () => {
-    const { call, claim, base, riya, count } = await setup();
-    await claim(400);
-    // The cab goes, so nobody owes anything, and the claim is left behind about a debt that isn't there.
-    const [cab] = (await call<{ id: string }[]>('GET', `${base}/expenses`, undefined, riya.token)).body;
-    expect((await call('DELETE', `${base}/expenses/${cab.id}`, undefined, riya.token)).status).toBe(200);
-    expect(count('upi_claims')).toBe(1);
-    expect((await call('DELETE', base, undefined, riya.token)).status).toBe(200);
-    expect(count('upi_claims')).toBe(0);
-  });
-});
-
 describe('UPI on a group link', () => {
   /** Riya shares the group link. Answers with helpers for the page. */
   async function shared() {
@@ -645,7 +409,7 @@ describe('UPI on a group link', () => {
     const debtOf = async (from: string) => (await view()).debts.find((d) => d.from === from)!;
     const payee = async (from: string) => t.call<UpiPayee & Err>('GET', `/g/${token}/debts/${(await debtOf(from)).ref}/upi`);
     const say = async (from: string, headers?: Record<string, string>) =>
-      t.call<Err>('POST', `/g/${token}/debts/${(await debtOf(from)).ref}/upi-claims`, undefined, undefined, headers);
+      t.call<Err>('POST', `/g/${token}/debts/${(await debtOf(from)).ref}/paid-by-upi`, undefined, undefined, headers);
     const onLinks = (on: boolean) => t.call<UpiProfile>('PUT', '/me/upi/group-links', { on }, t.riya.token);
     return { ...t, token, view, debtOf, payee, say, onLinks };
   }
@@ -667,9 +431,9 @@ describe('UPI on a group link', () => {
     for (const d of toKabir) {
       expect(d.upi).toBeUndefined();
       expect((await call('GET', `/g/${token}/debts/${d.ref}/upi`)).status).toBe(409);
-      expect((await call('POST', `/g/${token}/debts/${d.ref}/upi-claims`)).status).toBe(409);
+      expect((await call('POST', `/g/${token}/debts/${d.ref}/paid-by-upi`)).status).toBe(409);
     }
-    expect(count('upi_claims')).toBe(0);
+    expect(count('settlements')).toBe(0);
   });
 
   it('offers it on each debt to them, and gives the ID only for the debt someone asks to pay', async () => {
@@ -702,33 +466,34 @@ describe('UPI on a group link', () => {
     expect((await call('GET', `/g/${token}/debts/${debt.ref}/upi`)).status).toBe(409);
   });
 
-  it('lets the page say it was paid, which the person owed confirms like any claim, marked as from the link', async () => {
-    const { call, riya, mAman, mRiya, view, debtOf, say, claims, debts } = await shared();
+  it('settles the debt at once when the page says it was paid, marked as said on the link', async () => {
+    const { call, base, riya, mAman, mRiya, view, say, debts } = await shared();
     expect((await say('Aman')).status).toBe(201);
-    expect((await debtOf('Aman')).upiClaim).toBe('pending');
-    // Nothing moved yet.
-    expect((await debts()).find((d) => d.fromMemberId === mAman)?.amount).toBe(1000);
-
-    const [made] = await claims(riya.token);
-    expect(made).toMatchObject({ fromMemberId: mAman, toMemberId: mRiya, amount: 1000, status: 'pending', viaLink: true });
-    expect((await call('POST', `/upi-claims/${made.id}/confirm`, undefined, riya.token)).status).toBe(200);
     expect((await view()).debts.map((d) => d.from)).toEqual(['Kabir']);
+    expect((await debts()).find((d) => d.fromMemberId === mAman)).toBeUndefined();
+
+    const [made] = (await call<Settlement[]>('GET', `${base}/settlements`, undefined, riya.token)).body;
+    expect(made).toMatchObject({
+      fromMemberId: mAman,
+      toMemberId: mRiya,
+      amount: 1000,
+      rail: 'upi',
+      status: 'manually_confirmed',
+      note: 'Paid by UPI',
+      viaLink: true,
+    });
+    // Whoever held the link isn't known, so nobody is named as having said it.
+    expect(made.recordedByMemberId).toBeUndefined();
   });
 
-  it('shows the person owed turning it down, and lets the page say so again', async () => {
-    const { call, riya, debtOf, say, claims } = await shared();
+  it('can be undone by the person owed, and the page can then say it again', async () => {
+    const { call, base, riya, view, say } = await shared();
     await say('Aman');
-    await call('POST', `/upi-claims/${(await claims(riya.token))[0].id}/decline`, undefined, riya.token);
-    expect((await debtOf('Aman')).upiClaim).toBe('declined');
+    const [made] = (await call<Settlement[]>('GET', `${base}/settlements`, undefined, riya.token)).body;
+    expect((await call('POST', `/settlements/${made.id}/undo`, undefined, riya.token)).status).toBe(200);
+    expect((await view()).debts.map((d) => d.from).sort()).toEqual(['Aman', 'Kabir']);
     expect((await say('Aman')).status).toBe(201);
-    expect((await debtOf('Aman')).upiClaim).toBe('pending');
-  });
-
-  it('won’t replace what the payer said in the app', async () => {
-    const { kabir, claim, claims, say } = await shared();
-    const theirs = (await claim(600, kabir.token, { reference: 'UPI123' })).body;
-    expect((await say('Kabir')).status).toBe(201);
-    expect(await claims(kabir.token)).toEqual([theirs]);
+    expect((await view()).debts.map((d) => d.from)).toEqual(['Kabir']);
   });
 
   it('is 410 for a debt that has been settled, and 404 on a link that was turned off', async () => {
@@ -736,7 +501,7 @@ describe('UPI on a group link', () => {
     const { ref } = await debtOf('Aman');
     await call('POST', `${base}/settlements/manual`, { fromMemberId: mAman, toMemberId: mRiya, amount: 1000 }, riya.token);
     expect((await call('GET', `/g/${token}/debts/${ref}/upi`)).status).toBe(410);
-    expect((await call('POST', `/g/${token}/debts/${ref}/upi-claims`)).status).toBe(410);
+    expect((await call('POST', `/g/${token}/debts/${ref}/paid-by-upi`)).status).toBe(410);
 
     await call('DELETE', `${base}/link`, undefined, riya.token);
     expect((await call('GET', `/g/${token}/debts/${ref}/upi`)).status).toBe(404);
@@ -776,32 +541,18 @@ describe('UPI on a group link', () => {
 });
 
 describe('a debt that could be paid by UPI or Lightning, settled some other way', () => {
-  it('drops a UPI payment someone said they made once the person owed marks it settled', async () => {
-    const { call, riya, base, mRiya, mKabir, claim, claims, kabirOwes } = await setup();
-    expect((await claim()).status).toBe(201);
-    expect(await claims(riya.token)).toHaveLength(1);
-
-    const res = await call('POST', `${base}/settlements/manual`, { fromMemberId: mKabir, toMemberId: mRiya, amount: 1000 }, riya.token);
-    expect(res.status).toBe(201);
-    expect(await kabirOwes()).toBe(0);
-    // Nothing is left asking Riya whether it arrived.
-    expect(await claims(riya.token)).toEqual([]);
-  });
-
-  it('shows a pay link settled, with nothing left to pay or claim, once it is marked settled', async () => {
+  it('shows a pay link settled, with nothing left to pay, once it is marked settled', async () => {
     const { call, riya, base, mRiya, mKabir } = await setup();
     // The link the group's page hands out for Kabir's debt.
     const page = (await call<GroupLink>('POST', `${base}/link`, undefined, riya.token)).body.token;
     const ref = (await call<GroupGuestView>('GET', `/g/${page}`)).body.debts.find((d) => d.from === 'Kabir' && d.to === 'Riya')!.ref;
     const link = (await call<{ token: string }>('POST', `/g/${page}/debts/${ref}/pay-link`)).body;
-    // Kabir says on the link he paid by UPI; then Riya marks it settled from the app instead of confirming.
-    expect((await call('POST', `/s/${link.token}/upi-claims`)).status).toBe(201);
+    // Kabir paid Riya in cash, and she marks it settled from the app.
     await call('POST', `${base}/settlements/manual`, { fromMemberId: mKabir, toMemberId: mRiya, amount: 1000 }, riya.token);
 
     const view = (await call<GuestView>('GET', `/s/${link.token}`)).body;
     expect(view.settlement).toMatchObject({ amount: 1000, status: 'manually_confirmed' });
-    expect(view.upiClaim).toBeUndefined();
     expect((await call<Err>('GET', `/s/${link.token}/upi`)).body.code).toBe('link_expired');
-    expect((await call<Err>('POST', `/s/${link.token}/upi-claims`)).body.code).toBe('link_expired');
+    expect((await call<Err>('POST', `/s/${link.token}/paid-by-upi`)).body.code).toBe('link_expired');
   });
 });

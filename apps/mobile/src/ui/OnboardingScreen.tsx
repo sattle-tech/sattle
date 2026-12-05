@@ -192,7 +192,7 @@ function Settle() {
           <>
             <Way
               title="UPI"
-              body="From GPay, PhonePe or any UPI app. It’s settled once the person you paid confirms it arrived."
+              body="From GPay, PhonePe or any UPI app. It’s settled when you say it went through, and the person you paid can undo it if it didn’t arrive."
             />
             <Divider />
           </>

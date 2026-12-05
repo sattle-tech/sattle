@@ -71,7 +71,7 @@ describe('a group kept in dollars', () => {
     expect(await debts()).toEqual([]);
   });
 
-  it('offers no payment on its link: only marking it paid, for the person owed to confirm', async () => {
+  it('offers no payment on its link: only marking it paid', async () => {
     const { call, base, riya } = await setup('USD');
     const token = (await call<GroupLink>('POST', `${base}/link`, undefined, riya.token)).body.token;
     // Kabir has an address, which pays him in a rupee group. Here it doesn't.
@@ -90,9 +90,9 @@ describe('a group kept in dollars', () => {
     expect((await inr.call('POST', `/g/${inrToken}/debts/${inrDebt.ref}/pay-link`)).status).toBe(201);
   });
 
-  it('lets the link mark a debt to someone who has joined as paid, which waits for them to confirm', async () => {
+  it('lets the link mark a debt to someone who has joined as paid, which settles it at once', async () => {
     const { call, base, riya, mKabir, mRiya } = await setup('USD');
-    // Riya pays for the hotel: now Kabir owes her, and she has joined, so there is someone to confirm.
+    // Riya pays for the hotel: now Kabir owes her, and she has joined, so there is someone who could undo it.
     await call(
       'POST',
       `${base}/expenses`,
@@ -103,8 +103,8 @@ describe('a group kept in dollars', () => {
     const [debt] = (await call<GroupGuestView>('GET', `/g/${token}`)).body.debts;
     expect(debt).toMatchObject({ from: 'Kabir', to: 'Riya', payable: false, markable: true });
     expect((await call('POST', `/g/${token}/debts/${debt.ref}/paid-another-way`)).status).toBe(201);
-    // A word from the page, not a payment: the debt stands until Riya confirms it.
-    expect((await call<GroupGuestView>('GET', `/g/${token}`)).body.debts[0]).toMatchObject({ upiClaim: 'pending', claimAnotherWay: true });
-    expect((await call<Debt[]>('GET', `${base}/debts`, undefined, riya.token)).body).toHaveLength(1);
+    // The page's word settles it, outside the app; Riya can undo it if it never arrived.
+    expect((await call<GroupGuestView>('GET', `/g/${token}`)).body.debts).toEqual([]);
+    expect((await call<Debt[]>('GET', `${base}/debts`, undefined, riya.token)).body).toEqual([]);
   });
 });

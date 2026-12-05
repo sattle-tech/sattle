@@ -69,9 +69,7 @@ import {
   type PaymentMode,
   type PayWays,
   type PendingJoin,
-  type Settlement,
   type SupportedCurrency,
-  type UpiClaim,
   type UpiProfile,
 } from '@sattle/core';
 import { analytics } from '../analytics/analytics';
@@ -246,9 +244,7 @@ export function GroupDetailScreen({
       .filter(
         (d) =>
           d.fromMemberId === data.myMemberId &&
-          Boolean(data.members.find((m) => m.id === d.toMemberId)?.upi) &&
-          // A payment they've said they made is waiting on the other person: there's no Pay to tap.
-          !data.claims.some((c) => c.fromMemberId === d.fromMemberId && c.toMemberId === d.toMemberId && c.status === 'pending')
+          Boolean(data.members.find((m) => m.id === d.toMemberId)?.upi)
       )
       .slice(0, PAYEES_AHEAD)
       .map((d) => d.toMemberId);
@@ -413,7 +409,6 @@ export function GroupDetailScreen({
                     onRemind={canBePaid ? () => !held() && setOver({ kind: 'remind', debt }) : undefined}
                     held={held}
                     onChanged={refresh}
-                    onToast={showToast}
                   />
                 ))
               )}
@@ -634,9 +629,8 @@ function Cover({
  * One debt in Who pays whom. The user's own act: what they owe has Pay, or
  * Options when the person can't be paid here yet, or Settle in a group kept
  * in dollars, where marking it settled is all there is; what they're owed has
- * Remind, and a payment someone says they made to answer when there is one.
- * Every debt but the user's own has Mark as settled, unless a payment someone
- * says they made is waiting on it. The user's own has it behind Pay.
+ * Remind. Every debt but the user's own has Mark as settled. The user's own
+ * has it behind Pay.
  */
 function DebtRow({
   debt,
@@ -647,7 +641,6 @@ function DebtRow({
   onPay,
   onRemind,
   onChanged,
-  onToast,
   held,
 }: {
   debt: Debt;
@@ -659,7 +652,6 @@ function DebtRow({
   /** Absent while the user has nowhere to be paid: the card above says to set that up first. */
   onRemind?: () => void;
   onChanged: () => void;
-  onToast: (line: string) => void;
   /** True, having said so, while the group has changes still to be confirmed. */
   held: () => boolean;
 }) {
@@ -669,8 +661,6 @@ function DebtRow({
   const mineIn = debt.toMemberId === data.myMemberId;
   const fromName = nameOf(debt.fromMemberId);
   const toName = nameOf(debt.toMemberId);
-  const claim = data.claims.find((x) => x.fromMemberId === debt.fromMemberId && x.toMemberId === debt.toMemberId);
-  const claimWaiting = claim?.status === 'pending';
 
   const payee = data.members.find((m) => m.id === debt.toMemberId);
   // UPI is a way to pay someone who has no wallet here, as long as the group is in rupees.
@@ -693,7 +683,7 @@ function DebtRow({
         <Text style={[s.debtAmount, { color: mineIn ? color.owed : mineOut ? color.owe : color.ink }]}>
           {formatAmount(debt.amount, data.currency)}
         </Text>
-        {mineOut && !claimWaiting && (
+        {mineOut && (
           <Pill
             label={cannotReceive ? 'Options' : byMarking ? 'Settle' : 'Pay'}
             variant={cannotReceive ? 'outline' : 'primary'}
@@ -703,7 +693,7 @@ function DebtRow({
             onPress={onPay}
           />
         )}
-        {mineIn && !claimWaiting && onRemind && (
+        {mineIn && onRemind && (
           <Pill
             label={sentAt ? 'Reminded' : 'Remind'}
             variant={sentAt ? 'soft' : 'outline'}
@@ -713,18 +703,8 @@ function DebtRow({
           />
         )}
       </View>
-      {claim && (
-        <UpiClaimPanel
-          claim={claim}
-          mine={mineOut}
-          otherName={mineOut ? toName : fromName}
-          currency={data.currency}
-          onChanged={onChanged}
-          onToast={onToast}
-        />
-      )}
       {cannotReceive && payee && <Text style={s.rowNote}>{cannotReceiveNote(payee, mode, ways)}</Text>}
-      {!mineOut && !claimWaiting && (
+      {!mineOut && (
         <MarkSettled debt={debt} owedToMe={mineIn} byMarking={byMarking} onSettled={onChanged} held={held} />
       )}
     </View>
@@ -1717,153 +1697,6 @@ function MarkSettled({
   );
 }
 
-/**
- * A UPI payment someone says they made, on the debt it is for, or one the
- * group's page marked as paid another way (`anotherWay`: cash, UPI to a phone
- * number). Sattle can't see either, so the person owed is asked whether it
- * arrived; that is what settles it. The payer sees that it is waiting, or
- * that it was turned down, and can take it back.
- */
-function UpiClaimPanel({
-  claim,
-  mine,
-  otherName,
-  currency,
-  onChanged,
-  onToast,
-}: {
-  claim: UpiClaim;
-  /** The user is the one who paid. Otherwise they are the one owed. */
-  mine: boolean;
-  otherName: string;
-  currency: string;
-  onChanged: () => void;
-  onToast: (line: string) => void;
-}) {
-  const s = useStyles();
-  const mode = useColorMode();
-  const client = useClient();
-  const appData = useAppData();
-  const keys = useActionKeys();
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const amount = formatAmount(claim.amount, currency);
-  const declined = claim.status === 'declined';
-  // Marked as paid another way, which only the group's page does, so it is always from a link.
-  const another = Boolean(claim.anotherWay);
-  const payment = another ? 'payment' : 'UPI payment';
-
-  // What the server answered, shown at once: a confirmed claim becomes its settlement, a declined
-  // one shows as declined, one taken back goes.
-  const shown = (answer: unknown) =>
-    appData.known(
-      (v) =>
-        withGroup(v, claim.groupId, (g) => {
-          if (answer && typeof answer === 'object' && 'fromMemberId' in answer && 'rail' in answer) {
-            return { ...g, upiClaims: without(g.upiClaims, claim.id), settlements: upsert(g.settlements, answer as Settlement) };
-          }
-          if (answer && typeof answer === 'object' && 'status' in answer && (answer as UpiClaim).id === claim.id) {
-            return { ...g, upiClaims: upsert(g.upiClaims, answer as UpiClaim) };
-          }
-          return { ...g, upiClaims: without(g.upiClaims, claim.id) };
-        }),
-      claim.groupId
-    );
-
-  const act = async (action: string, fn: (key: string) => Promise<unknown>, done?: string) => {
-    setBusy(action);
-    setError(null);
-    try {
-      shown(await keys.run(action, { id: claim.id }, fn));
-      if (done) onToast(done);
-      onChanged();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'That didn’t work. Try again.');
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  if (mine) {
-    return (
-      <View style={s.under}>
-        <Text style={declined ? s.error : s.note}>
-          {declined
-            ? `${otherName} says the ${payment} of ${amount} didn’t arrive.`
-            : another
-              ? `Marked as paid${settledByMarking(currency) ? '' : ' another way'} from the group’s link. Waiting for ${otherName} to confirm they got ${amount}.`
-              : claim.viaLink
-                ? `Waiting for ${otherName} to confirm this UPI payment of ${amount}.`
-                : `Waiting for ${otherName} to confirm your UPI payment of ${amount}.`}
-        </Text>
-        <View style={{ alignSelf: 'flex-start' }}>
-          <Pill
-            label={declined ? 'OK' : 'I didn’t pay after all'}
-            busy={busy === 'upi-withdraw'}
-            onPress={() => act('upi-withdraw', (k) => client.withdrawUpiClaim(claim.id, k))}
-          />
-        </View>
-        {error && <Text style={s.error}>{error}</Text>}
-      </View>
-    );
-  }
-
-  if (declined) {
-    return (
-      <View style={s.under}>
-        <Text style={s.note}>You said {otherName}’s {payment} of {amount} didn’t arrive.</Text>
-        <View style={{ alignSelf: 'flex-start' }}>
-          <Pill
-            label="It arrived after all"
-            busy={busy === 'upi-confirm'}
-            onPress={() => act('upi-confirm', (k) => client.confirmUpiClaim(claim.id, k), `Marked as paid. ${amount} from ${otherName} is in the history.`)}
-          />
-        </View>
-        {error && <Text style={s.error}>{error}</Text>}
-      </View>
-    );
-  }
-
-  return (
-    <View style={[s.claim, { backgroundColor: wash('paid', mode) }]}>
-      <View style={{ gap: 2 }}>
-        <Text style={s.claimTitle}>
-          {another
-            ? `Someone on the group’s link says ${otherName} paid you ${amount}${settledByMarking(currency) ? '' : ' another way'}`
-            : `${claim.viaLink ? `Someone on a shared link says ${otherName} paid` : `${otherName} says they paid`} you ${amount} by UPI`}
-        </Text>
-        <Text style={s.claimMeta}>
-          {claim.reference ? `UPI ref ${claim.reference} · ` : ''}
-          {ago(claim.createdAt)} ·{' '}
-          {another
-            ? settledByMarking(currency)
-              ? 'Like cash or a bank transfer'
-              : 'Like cash or UPI to your number'
-            : 'Check your UPI app'}
-        </Text>
-      </View>
-      <View style={s.pair}>
-        <Pill
-          label="Didn’t arrive"
-          grow
-          busy={busy === 'upi-decline'}
-          disabled={busy !== null}
-          onPress={() => act('upi-decline', (k) => client.declineUpiClaim(claim.id, k), `${otherName} will see it didn’t arrive.`)}
-        />
-        <Pill
-          label="Got it"
-          variant="primary"
-          grow
-          busy={busy === 'upi-confirm'}
-          disabled={busy !== null}
-          onPress={() => act('upi-confirm', (k) => client.confirmUpiClaim(claim.id, k), `Marked as paid. ${amount} from ${otherName} is in the history.`)}
-        />
-      </View>
-      {error && <Text style={s.error}>{error}</Text>}
-    </View>
-  );
-}
-
 const useStyles = makeStyles((color) => ({
   screen: { flex: 1, backgroundColor: color.paper },
 
@@ -1951,16 +1784,6 @@ const useStyles = makeStyles((color) => ({
   settledUnder: { marginTop: -space.md },
   settledRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, flexWrap: 'wrap' },
   rowNote: { ...type.caption, color: color.inkMuted, marginLeft: space.lg + 32 + space.sm + 2, marginBottom: space.sm },
-  claim: {
-    marginLeft: space.lg + 32 + space.sm + 2,
-    marginRight: space.md,
-    marginBottom: space.md,
-    padding: space.md,
-    borderRadius: radius.md + 2,
-    gap: space.sm + 2,
-  },
-  claimTitle: { fontSize: 14, fontWeight: '600', color: color.ink },
-  claimMeta: { fontSize: 12, color: color.inkMuted },
   pair: { flexDirection: 'row', gap: space.sm },
 
   activityHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },

@@ -18,8 +18,8 @@ import {
   type GroupSnapshot,
   type Member,
   type PendingJoin,
+  type Settlement,
   type SyncView,
-  type UpiClaim,
   type UpiProfile,
   type User,
 } from '@sattle/core';
@@ -49,7 +49,7 @@ export function groupRowsOf(view: SyncView): GroupRow[] {
 
 /**
  * One line of the Activity tab: an expense added, edited or removed, a debt
- * settled, or a change to one of the user's groups.
+ * settled or a payment undone, or a change to one of the user's groups.
  */
 export interface ActivityItem {
   /** Unique across groups. */
@@ -58,8 +58,17 @@ export interface ActivityItem {
   groupName: string;
   currency: string;
   at: string;
-  /** `edited` and `removed` are an expense that was changed or taken out after it was added. */
-  kind: 'expense' | 'edited' | 'removed' | 'payment' | 'change';
+  /**
+   * `edited` and `removed` are an expense that was changed or taken out after it was added.
+   * `undone` is a payment undone after it was settled: a line of its own, as an edit is, while the
+   * payment keeps its line, marked `undone`.
+   */
+  kind: 'expense' | 'edited' | 'removed' | 'payment' | 'undone' | 'change';
+  /**
+   * On a `payment`: it was undone since, so it no longer counts. The line stays where it was, saying
+   * what it said, and the undoing is a line of its own.
+   */
+  undone?: true;
   /**
    * The expense's description, who paid whom, or what changed and who changed
    * it ("Om turned on Simplify debts"), with "You" for the user.
@@ -68,8 +77,9 @@ export interface ActivityItem {
   /**
    * Who did it, where the title doesn't say: who added, edited or removed an
    * expense (and who paid it, if someone else; what it was, if an edit
-   * changed the amount), who marked a debt settled or confirmed a UPI
-   * payment. Empty for a change, whose title says it all.
+   * changed the amount), who marked a debt settled, or that it was said on a
+   * shared link, and who undid a payment. Empty for a change, whose title
+   * says it all.
    */
   detail: string;
   /** 0 for a change. For an edit, the amount after it; for a removal, the amount that was taken out. */
@@ -78,19 +88,21 @@ export interface ActivityItem {
    * What it did for the user, signed as a balance is: more than 0 they're owed
    * it, or it came to them; less than 0 they owe it, or they paid it. 0 for
    * an expense that was only theirs: they paid it and all of it was their
-   * part. Null when they weren't in it, and for a change, an edit or a
-   * removal: those say what changed, not where anyone stands.
+   * part. Null when they weren't in it, and for a change, an edit, a
+   * removal, an undoing or a payment since undone: those say what changed,
+   * not where anyone stands.
    */
   mine: number | null;
 }
 
 /**
- * Every group's expenses, their edits and removals, settled debts and changes
- * to the group itself (its log), newest first, as one list, each saying who
- * did it. Read from what the app already has from sync, so it needs nothing
- * of its own from the server. It is each group's History run together, so an
- * expense that was edited shows as it was added, and the edit as a line of
- * its own.
+ * Every group's expenses, their edits and removals, settled debts, payments
+ * undone, and changes to the group itself (its log), newest first, as one
+ * list, each saying who did it. Read from what the app already has from sync,
+ * so it needs nothing of its own from the server. It is each group's History
+ * run together, so an expense that was edited shows as it was added, and the
+ * edit as a line of its own; a payment that was undone stays where it was
+ * paid, marked undone, and the undoing is a line of its own.
  */
 export function activityOf(view: SyncView, limit = 200): ActivityItem[] {
   const items: ActivityItem[] = [];
@@ -101,6 +113,9 @@ export function activityOf(view: SyncView, limit = 200): ActivityItem[] {
     const name = (id: string | undefined, start = true) =>
       id === undefined ? undefined : id === me ? (start ? 'You' : 'you') : (members.find((m) => m.id === id)?.displayName ?? 'Someone');
     const money = (minor: number) => formatAmount(minor, group.currency);
+    // Marked as settled covers cash and a debt let go, so it doesn't say that anything was paid.
+    const paymentTitle = (st: Settlement) =>
+      `${name(st.fromMemberId)} ${st.rail === 'manual' ? 'settled with' : 'paid'} ${name(st.toMemberId, false)}`;
     for (const entry of buildHistory(expenses, changes, settlements, log)) {
       const base = { id: `${group.id}:${entry.id}`, groupId: group.id, groupName: group.name, currency: group.currency, at: entry.at };
       if (entry.kind === 'expense_added') {
@@ -144,23 +159,37 @@ export function activityOf(view: SyncView, limit = 200): ActivityItem[] {
       } else if (entry.kind === 'settled') {
         const st = entry.settlement;
         const by = name(st.recordedByMemberId, false);
+        const undone = st.status === 'undone';
         items.push({
           ...base,
           kind: 'payment',
-          // Marked as settled covers cash and a debt let go, so it doesn't say that anything was paid.
-          title: `${name(st.fromMemberId)} ${st.rail === 'manual' ? 'settled with' : 'paid'} ${name(st.toMemberId, false)}`,
-          detail:
-            st.rail === 'manual'
+          title: paymentTitle(st),
+          detail: st.viaLink
+            ? st.rail === 'manual'
+              ? 'Marked as settled on a shared link'
+              : 'UPI, said on a shared link'
+            : st.rail === 'manual'
               ? by
                 ? `Marked as settled by ${by}`
                 : 'Marked as settled'
               : st.rail === 'upi'
-                ? by && !st.upi
-                  ? `UPI, confirmed by ${by}`
-                  : 'UPI'
+                ? 'UPI'
                 : 'Lightning',
           amount: st.amount,
-          mine: st.fromMemberId === me ? -st.amount : st.toMemberId === me ? st.amount : null,
+          // Undone since: it no longer moved anything for anyone.
+          mine: undone ? null : st.fromMemberId === me ? -st.amount : st.toMemberId === me ? st.amount : null,
+          ...(undone ? { undone: true as const } : {}),
+        });
+      } else if (entry.kind === 'settlement_undone') {
+        const by = name(entry.byMemberId, false);
+        items.push({
+          ...base,
+          kind: 'undone',
+          // Titled as the payment is, so it's clear which one.
+          title: paymentTitle(entry.settlement),
+          detail: by ? `Undone by ${by}` : 'Undone',
+          amount: entry.settlement.amount,
+          mine: null,
         });
       } else if (entry.kind === 'group_changed') {
         items.push({
@@ -188,8 +217,6 @@ export interface GroupView {
   /** What the debts would be with Simplify debts the other way, for "Why these payments?". */
   otherDebts: Debt[];
   simplifyDebts: boolean;
-  /** UPI payments someone says they made, to or from the user, that the person owed hasn't confirmed. */
-  claims: UpiClaim[];
   /** People asking to join, waiting on someone here to let them in. */
   waiting: PendingJoin[];
   /** Group.approveJoins: whether the link lets people in, or lets them ask. */
@@ -220,7 +247,7 @@ export function groupViewOf(view: SyncView, groupId: string): GroupView | undefi
 
 /** The same, from the group's entry and the two things about the user it needs. */
 export function groupViewFrom(g: GroupSnapshot, user: User, upiProfile: UpiProfile): GroupView {
-  const { group, members, expenses, settlements, upiClaims, pendingJoins } = g;
+  const { group, members, expenses, settlements, pendingJoins } = g;
 
   const balances = computeBalances(group.memberIds, expenses, settlements);
   const mine = members.find((m) => isHeldBy(m, user.id)) ?? null;
@@ -242,7 +269,6 @@ export function groupViewFrom(g: GroupSnapshot, user: User, upiProfile: UpiProfi
     debts: groupDebts(group, expenses, settlements),
     otherDebts: groupDebts({ ...group, simplifyDebts: !group.simplifyDebts }, expenses, settlements),
     simplifyDebts: group.simplifyDebts,
-    claims: upiClaims,
     waiting: pendingJoins,
     approveJoins: group.approveJoins,
     removable: new Set(members.filter((m) => !m.claimedByUserId && !named.has(m.id)).map((m) => m.id)),

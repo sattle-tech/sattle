@@ -6,8 +6,12 @@
  * part) shows what it cost and says "just you", as the group does. A line that
  * didn't involve them shows its amount, quietly. An expense edited or
  * removed is a line of its own, saying who did it, with the amount after the
- * edit, or the one taken out struck through. A change to a group ("Om turned
- * on Simplify debts") has no amount. Tapping one opens its group.
+ * edit, or the one taken out struck through. A payment that was undone keeps
+ * its line, as it read, with its amount struck through and "undone" under
+ * it, and the undoing is a line of its own, titled as the payment is, saying
+ * who undid it, with "undone" in the colour of money owed: it means a debt is
+ * back. A change to a group ("Om turned on Simplify debts") has no amount.
+ * Tapping one opens its group.
  *
  * It's drawn from what the app already has, so it opens at once and follows
  * the groups as they change.
@@ -80,6 +84,18 @@ function Row({ item, onPress }: { item: ActivityItem; onPress: () => void }) {
           <Text style={[s.quiet, item.kind === 'removed' && s.gone]}>{formatAmount(item.amount, item.currency)}</Text>
           <Text style={s.effect}>{item.kind}</Text>
         </View>
+      ) : item.kind === 'undone' ? (
+        // The undoing: what it took back, and that the debt is owed again.
+        <View style={s.mine}>
+          <Text style={s.quiet}>{formatAmount(item.amount, item.currency)}</Text>
+          <Text style={[s.effect, { color: color.owe }]}>undone</Text>
+        </View>
+      ) : item.undone ? (
+        // The payment as it was made, no longer counting: struck through, as History shows it.
+        <View style={s.mine}>
+          <Text style={[s.quiet, s.gone]}>{formatAmount(item.amount, item.currency)}</Text>
+          <Text style={s.effect}>undone</Text>
+        </View>
       ) : mine === null ? (
         <Text style={s.quiet}>{formatAmount(item.amount, item.currency)}</Text>
       ) : mine === 0 ? (
@@ -100,7 +116,7 @@ function Row({ item, onPress }: { item: ActivityItem; onPress: () => void }) {
   );
 }
 
-const effect = (kind: 'expense' | 'payment', mine: number) =>
+const effect = (kind: ActivityItem['kind'], mine: number) =>
   kind === 'expense' ? (mine > 0 ? 'you lent' : 'you borrowed') : mine > 0 ? 'you got' : 'you paid';
 
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();

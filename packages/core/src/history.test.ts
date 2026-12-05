@@ -47,6 +47,19 @@ describe('buildHistory', () => {
     ]);
   });
 
+  it('keeps an undone payment where it was paid, and puts its undoing in as an entry of its own', () => {
+    const undone = settlement('s1', 2, {
+      rail: 'manual',
+      status: 'undone',
+      recordedByMemberId: 'b',
+      undone: { byMemberId: 'a', at: at(5) },
+    });
+    expect(buildHistory([], [], [undone])).toEqual([
+      { kind: 'settlement_undone', id: 'undone-s1', at: at(5), byMemberId: 'a', settlement: undone },
+      { kind: 'settled', id: 'settled-s1', at: at(2), byMemberId: 'b', settlement: undone },
+    ]);
+  });
+
   it('lists what was added and what was settled, newest first', () => {
     const cab = expense('cab', 1);
     const tea = expense('tea', 3);

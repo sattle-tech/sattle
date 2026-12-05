@@ -428,7 +428,7 @@ test.describe('FAQ', () => {
     await page.getByRole('button', { name: /^What can someone with the group’s link do\?/ }).click();
     await expect(
       page.getByText(
-        /can pay a debt by UPI, or mark it as paid if they paid another way, like cash\. They can’t add or change anything, and a payment they say they made counts only once/
+        /can pay a debt by UPI, or mark it as paid if they paid another way, like cash\. A payment they say they made counts at once, marked as said on the link, and the person owed can undo it/
       )
     ).toBeVisible();
   });

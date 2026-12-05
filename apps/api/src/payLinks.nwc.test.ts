@@ -6,7 +6,7 @@ import { createHash, randomBytes } from 'node:crypto';
 
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { fixtures, type Debt, type GroupGuestView, type GroupLink, type GuestView, type Settlement, type UpiClaim, type UpiPayee } from '@sattle/core';
+import { fixtures, type Debt, type GroupGuestView, type GroupLink, type GuestView, type Settlement, type UpiPayee } from '@sattle/core';
 
 import { createApp } from './app';
 import { openDb, seedIfEmpty, type Db } from './db';
@@ -155,8 +155,8 @@ describe('a pay link paid by UPI', () => {
   };
   const open = (token: string, body?: unknown) => call<GuestView & Err>(undefined, 'POST', `/s/${token}/open`, body);
   const view = async (token: string) => (await call<GuestView>(undefined, 'GET', `/s/${token}`)).body;
-  const sayPaid = (token: string) => call<Err>(undefined, 'POST', `/s/${token}/upi-claims`);
-  const claims = async () => (await call<UpiClaim[]>('u-yash', 'GET', '/groups/g-flat/upi-claims')).body;
+  const sayPaid = (token: string) => call<GuestView & Err>(undefined, 'POST', `/s/${token}/paid-by-upi`);
+  const settlements = async () => (await call<Settlement[]>('u-yash', 'GET', '/groups/g-flat/settlements')).body;
   const omOwes = async () =>
     (await call<Debt[]>('u-yash', 'GET', '/groups/g-flat/debts')).body.find((d) => d.fromMemberId === 'm-flat-om')?.amount ?? 0;
   const invoicesFor = (token: string) =>
@@ -218,31 +218,21 @@ describe('a pay link paid by UPI', () => {
     expect(opened.body.settlement).toBeDefined();
   });
 
-  it('lets the page say it was paid; the person owed confirms, and the link shows it paid for good', async () => {
+  it('settles it at once when the page says it was paid, and the link shows it paid for good', async () => {
     await addUpi();
     const token = makeLink();
 
-    expect((await sayPaid(token)).status).toBe(201);
-    expect((await view(token)).upiClaim).toBe('pending');
-    // A claim moves nothing.
-    expect(await omOwes()).toBe(120_000);
-    const [made] = await claims();
-    expect(made).toMatchObject({ ...OM_OWES_YASH, status: 'pending', viaLink: true });
-
-    // Saying it again, or opening the link again, changes nothing while Yash hasn't answered.
-    expect((await sayPaid(token)).status).toBe(201);
-    expect((await claims()).map((c) => c.id)).toEqual([made.id]);
-    expect((await open(token)).body).toMatchObject({ upiClaim: 'pending' });
-
-    const settled = (await call<Settlement>('u-yash', 'POST', `/upi-claims/${made.id}/confirm`)).body;
-    expect(settled).toMatchObject({ rail: 'upi', status: 'manually_confirmed', amount: 120_000 });
+    const said = await sayPaid(token);
+    expect(said.status).toBe(201);
+    expect(said.body.settlement).toMatchObject({ amount: 120_000, status: 'manually_confirmed' });
     expect(await omOwes()).toBe(0);
+    const made = (await settlements()).find((s) => s.id === said.body.settlement!.id);
+    expect(made).toMatchObject({ ...OM_OWES_YASH, rail: 'upi', status: 'manually_confirmed', note: 'Paid by UPI', viaLink: true });
 
-    // The page now has a payment to show, where a debt that was merely gone would be "nothing to pay".
+    // The page has a payment to show, where a debt that was merely gone would be "nothing to pay".
     const paid = await open(token);
     expect(paid.status).toBe(200);
-    expect(paid.body.settlement).toMatchObject({ id: settled.id, status: 'manually_confirmed' });
-    expect(paid.body.upiClaim).toBeUndefined();
+    expect(paid.body.settlement).toMatchObject({ id: made!.id, status: 'manually_confirmed' });
     expect((await sayPaid(token)).status).toBe(410);
     expect((await call(undefined, 'GET', `/s/${token}/upi`)).status).toBe(410);
     expect(minted).toBe(0);
@@ -252,32 +242,25 @@ describe('a pay link paid by UPI', () => {
     await addUpi();
     const token = makeLink(50_000);
     await sayPaid(token);
-    await call('u-yash', 'POST', `/upi-claims/${(await claims())[0].id}/confirm`);
     expect(await omOwes()).toBe(70_000);
 
     expect((await sayPaid(token)).status).toBe(410);
-    expect((await claims())).toEqual([]);
     expect((await open(token)).body.settlement?.status).toBe('manually_confirmed');
   });
 
-  it('shows the person owed turning it down, and lets the page say so again', async () => {
+  it('can be paid again once the person owed undoes it', async () => {
     await addUpi();
     const token = makeLink();
-    await sayPaid(token);
-    await call('u-yash', 'POST', `/upi-claims/${(await claims())[0].id}/decline`);
-    expect((await open(token)).body).toMatchObject({ upiClaim: 'declined', upi: true });
+    const { settlement } = (await sayPaid(token)).body;
+    expect((await call('u-yash', 'POST', `/settlements/${settlement!.id}/undo`)).status).toBe(200);
+    expect(await omOwes()).toBe(120_000);
 
+    // The link is as it was before it was paid: offering UPI, with no payment to show.
+    const reopened = await open(token);
+    expect(reopened.body).toMatchObject({ upi: true });
+    expect(reopened.body.settlement).toBeUndefined();
     expect((await sayPaid(token)).status).toBe(201);
-    expect((await view(token)).upiClaim).toBe('pending');
-  });
-
-  it('leaves what the payer said in the app as it is', async () => {
-    await addUpi();
-    const token = makeLink();
-    const theirs = (await call<UpiClaim>('u-om', 'POST', '/groups/g-flat/upi-claims', { ...OM_OWES_YASH, reference: 'UPI123' })).body;
-
-    expect((await sayPaid(token)).status).toBe(201);
-    expect(await claims()).toEqual([theirs]);
+    expect(await omOwes()).toBe(0);
   });
 
   it('stops offering UPI once it is turned off for shared links', async () => {
