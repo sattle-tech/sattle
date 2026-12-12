@@ -7,7 +7,7 @@
  * offers only Mark as paid, which the person owed confirms.
  */
 
-import { accountPage, button, debtCard, groupTab, makeAccount, openGroup, tab } from '../src/actions';
+import { accountPage, button, debtCard, groupTab, makeAccount, openGroup, sheet, tab } from '../src/actions';
 import { expect, test } from '../src/fixtures';
 import { groupLinkToken, groupWhereGhostOwesMe, openGroupPage } from '../src/links.helpers';
 import { duo, intoGroup } from '../src/settle.helpers';
@@ -80,6 +80,7 @@ test.describe('a group kept in dollars', () => {
     ).toBeVisible();
     await expect(button(a.page, 'Pay with Lightning')).toHaveCount(0);
     await expect(button(a.page, 'Pay by UPI')).toHaveCount(0);
+    await expect(sheet(a.page).getByText('$40', { exact: true })).toBeVisible();
     await button(a.page, 'Mark as settled').click();
     await expect(a.page.getByText('Settled', { exact: true })).toBeVisible();
     await expect(a.page.getByText('$40 to Priya is settled.')).toBeVisible();

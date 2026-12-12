@@ -198,9 +198,15 @@ function groupFaqs({ lightning, upi }: PayWays, nostr: boolean): Faq[] {
     {
       question: 'Who can mark a debt settled by hand?',
       answer: [
-        'Anyone in the group, in the app: the person owed, the person paying, or someone else. Mark as settled records it with no proof asked, and it counts at once. On a debt you owe, it’s in the sheet that Pay, Options or Settle opens. On any other debt it’s under the debt in Who pays whom, and on one between two other people it asks first.',
+        'Anyone in the group, in the app: the person owed, the person paying, or someone else. Mark as settled records it with no proof asked, and it counts at once. On a debt you owe, it’s in the sheet that Pay, Options or Settle opens. On any other debt it’s under the debt in Who pays whom. It asks how much was paid: all of it, unless you say part.',
         'Someone paying from the group’s link who paid another way, in cash or by UPI to a phone number, can tap Mark as paid there. It needs nothing set up by the person owed, only that they’ve joined, so they can undo it in the app if it never arrived. It counts at once too.',
         'Either way it shows in the group’s history as settled outside the app, with the name of whoever marked it, or as marked on a shared link.',
+      ],
+    },
+    {
+      question: 'Can I pay part of what I owe?',
+      answer: [
+        'Yes. The sheet that Pay or Settle opens on a debt asks how much, and starts on all of it. Tap Part of it and type what you’re paying now: every way to pay under it is then for that much, and the rest stays owed until it’s paid too. Mark as settled asks the same, for part paid in cash.',
       ],
     },
     {

@@ -44,6 +44,12 @@
  * It always asks, even with one way to pay: Mark as settled is there beside
  * it, for a debt settled outside the app.
  *
+ * What is paid can be part of the debt: the sheet asks how much, all of it
+ * unless the payer says otherwise, and choose and markManual are given that
+ * amount. It is the payment's from then on (`amount`): the UPI link asks for
+ * it, the invoice is for it, and it is what's reported. Whatever is left
+ * stays owed. The server takes any amount up to what's owed, and no more.
+ *
  * Who to pay by UPI, and the phone's UPI apps, are read ahead: by the group's
  * screen, for the debts the user can pay there, and again as this sheet
  * opens. So Pay by UPI opens on them at once instead of waiting with a
@@ -108,10 +114,16 @@ export interface SettleFlow {
   /** Which ways to pay this payer is shown here: what they use, and what this group can be settled in. */
   ways: PayWays;
   settlement: Settlement | null;
+  /** What this payment is for: the debt, or the part of it the payer chose. Set by choose and markManual. */
+  amount: number;
+  /** Whether that is less than the whole debt. */
+  partial: boolean;
   error: Error | null;
   busy: boolean;
-  choose: (rail: Rail) => Promise<void>;
-  markManual: (note?: string) => Promise<void>;
+  /** Pays `amount` of the debt, all of it when left out, on `rail`. */
+  choose: (rail: Rail, amount?: number) => Promise<void>;
+  /** Marks `amount` of the debt settled, all of it when left out. */
+  markManual: (note?: string, amount?: number) => Promise<void>;
   startAddressEntry: () => void;
   cancelAddressEntry: () => void;
   savePayoutAddress: (raw: string) => Promise<void>;
@@ -201,6 +213,9 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
   const [recipient, setRecipient] = useState(() => members.find((m) => m.id === debt.toMemberId));
   const [step, setStep] = useState<SettleStep>('choosing');
   const [settlement, setSettlement] = useState<Settlement | null>(null);
+  // What is being paid. Everything that pays or reports reads it, so it is set before any of them runs.
+  const [amount, setAmount] = useState(debt.amount);
+  const paying: Debt = { ...debt, amount };
   const [error, setError] = useState<Error | null>(null);
   const [busy, setBusy] = useState(false);
   const [upi, setUpi] = useState<UpiSession | null>(null);
@@ -244,9 +259,9 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
     warmUpiApps(UPI_SHEET_FRESH_MS);
   }, [upiOffered, appData, client, payeeRead]);
 
-  const sessionFor = (payee: UpiPayee, apps: UpiApp[] | null): UpiSession => ({
+  const sessionFor = (payee: UpiPayee, apps: UpiApp[] | null, paid: number): UpiSession => ({
     payee,
-    uri: upiPayUri({ upiId: payee.upiId, name: payee.name, amount: debt.amount, note: `Sattle ${groupName}` }),
+    uri: upiPayUri({ upiId: payee.upiId, name: payee.name, amount: paid, note: `Sattle ${groupName}` }),
     apps,
     outcome: null,
   });
@@ -324,7 +339,7 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
    */
   const settleByUpi = async ({ txnId, approvalRef, txnRef, paidWith }: UpiOutcome) => {
     const input = {
-      ...pick(debt),
+      ...pick(paying),
       ...(txnId && { txnId }),
       ...(approvalRef && { approvalRef }),
       ...(txnRef && { txnRef }),
@@ -333,8 +348,10 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
     onUpdate(await keys.run('upi-paid', input, (k) => client.reportUpiPayment(input, k)));
   };
 
-  const choose = (rail: Rail) =>
+  const choose = (rail: Rail, paid = debt.amount) =>
     run(async () => {
+      setAmount(paid);
+      const part: Debt = { ...debt, amount: paid };
       if (rail === 'upi') {
         // Read ahead, and not long ago: the step opens on it at once (upi/ahead.ts).
         const opening = upiOpening({
@@ -344,7 +361,7 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
           now: Date.now(),
         });
         if (opening.open) {
-          setUpi(sessionFor(opening.payee, opening.apps));
+          setUpi(sessionFor(opening.payee, opening.apps, paid));
           setStep('upi');
           return;
         }
@@ -355,20 +372,21 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
         const [payee, apps] = await Promise.all([readNow(appData, client, payeeRead), upiApps.ask()]);
         // The sheet was closed while that was on its way.
         if (!live.current) return;
-        setUpi(sessionFor(payee, apps ? apps.apps : null));
+        setUpi(sessionFor(payee, apps ? apps.apps : null, paid));
         setStep('upi');
         return;
       }
       if (rail === 'manual') {
-        const input = { ...pick(debt), note: 'Settled outside the app' };
+        const input = { ...pick(part), note: 'Settled outside the app' };
         onUpdate(await keys.run('settle-manual', input, (k) => client.markSettledManually(input, k)));
         return;
       }
-      const input = { ...pick(debt), rail };
-      // The server makes one invoice at a time for a debt. One still out, from this sheet
-      // before it was closed or from a pay link, is the one to pay.
+      const input = { ...pick(part), rail };
+      // The server makes one invoice at a time for a debt. One still out for this amount, from this
+      // sheet before it was closed or from a pay link, is the one to pay. One for another amount is
+      // refused by the server, which says why.
       const s =
-        (rail === 'invoice' ? liveInvoiceFor(await client.getSettlements(debt.groupId), debt) : undefined) ??
+        (rail === 'invoice' ? liveInvoiceFor(await client.getSettlements(debt.groupId), part) : undefined) ??
         (await keys.run('settle', input, (k) => client.createSettlement(input, k)));
       // The sheet was closed while that was on its way. Opened again, it picks the invoice up.
       if (!live.current) return;
@@ -383,7 +401,7 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
   // The app's name only when they were sent to one: "I've paid" out of nowhere names none.
   const report = async (reference?: string) => {
     const input = {
-      ...pick(debt),
+      ...pick(paying),
       byPayer: true as const,
       ...(reference && { reference }),
       ...(paidByHand && copiedFor && { paidWith: copiedFor.name }),
@@ -397,6 +415,8 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
     options,
     ways,
     settlement,
+    amount,
+    partial: amount < debt.amount,
     error,
     busy,
     upi,
@@ -452,9 +472,10 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
 
     choose,
 
-    markManual: (note) =>
+    markManual: (note, paid = debt.amount) =>
       run(async () => {
-        const input = { ...pick(debt), note };
+        setAmount(paid);
+        const input = { ...pick({ ...debt, amount: paid }), note };
         onUpdate(await keys.run('settle-manual', input, (k) => client.markSettledManually(input, k)));
       }),
 

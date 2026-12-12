@@ -15,8 +15,8 @@
  *    Pay on what they owe; Remind, and a payment to confirm (by UPI, or marked
  *    as paid on the group's link), on what they're owed. Every other row has
  *    Mark as settled, for a debt settled outside the app: anyone in the group
- *    may record that, and the history says who did. The payer has it in the
- *    sheet Pay opens.
+ *    may record that, all of it or part, and the history says who did. The
+ *    payer has it in the sheet Pay opens, which asks how much too.
  * 4. Activity: the expenses by day, each with what it meant for the user.
  *    See all opens the full history, which has payments and changes too.
  *
@@ -113,6 +113,7 @@ import { useBack } from './backNavigation';
 import { CoverArt } from './CoverArt';
 import { currencyName } from './CurrencyPicker';
 import { QrCode } from './QrCode';
+import { MarkSettledForm } from './SettleAmount';
 import { ShareVia } from './ShareVia';
 import { coverFor, initialOf, makeStyles, radius, shadow, space, type, useColorMode, useColors, wash } from './theme';
 
@@ -142,7 +143,7 @@ export interface GroupDetailScreenProps {
 }
 
 /** What's open over the screen. */
-type Over = { kind: 'people' } | { kind: 'remind'; debt: Debt } | { kind: 'why' } | null;
+type Over = { kind: 'people' } | { kind: 'remind'; debt: Debt } | { kind: 'mark'; debt: Debt } | { kind: 'why' } | null;
 
 /**
  * How many of the user's own debts in a group have who to pay by UPI read
@@ -407,8 +408,7 @@ export function GroupDetailScreen({
                       if (!held()) onSettle(debt, data.members, data.name, data.currency);
                     }}
                     onRemind={canBePaid ? () => !held() && setOver({ kind: 'remind', debt }) : undefined}
-                    held={held}
-                    onChanged={refresh}
+                    onMark={() => !held() && setOver({ kind: 'mark', debt })}
                   />
                 ))
               )}
@@ -507,6 +507,25 @@ export function GroupDetailScreen({
               reminded.set(remindKey(data.userId, groupId, over.debt.fromMemberId), Date.now());
               setOver(null);
               showToast(note);
+            }}
+            onClose={() => setOver(null)}
+          />
+        )}
+      </Sheet>
+
+      {/* Out here, not in the row: a sheet inside the scroll would have its first tap taken to put the keyboard away. */}
+      <Sheet visible={over?.kind === 'mark'} onClose={() => setOver(null)}>
+        {over?.kind === 'mark' && (
+          <MarkSettledSheet
+            // What's owed now, if it changed while the sheet was up. Gone, the server says so.
+            debt={data.debts.find((d) => d.id === over.debt.id) ?? over.debt}
+            currency={data.currency}
+            fromName={nameOf(over.debt.fromMemberId)}
+            toName={over.debt.toMemberId === data.myMemberId ? null : nameOf(over.debt.toMemberId)}
+            held={held}
+            onSettled={() => {
+              setOver(null);
+              refresh();
             }}
             onClose={() => setOver(null)}
           />
@@ -640,8 +659,7 @@ function DebtRow({
   ways,
   onPay,
   onRemind,
-  onChanged,
-  held,
+  onMark,
 }: {
   debt: Debt;
   data: GroupView;
@@ -651,9 +669,8 @@ function DebtRow({
   onPay: () => void;
   /** Absent while the user has nowhere to be paid: the card above says to set that up first. */
   onRemind?: () => void;
-  onChanged: () => void;
-  /** True, having said so, while the group has changes still to be confirmed. */
-  held: () => boolean;
+  /** Mark as settled, on any debt but the user's own: it asks how much (MarkSettledSheet). */
+  onMark: () => void;
 }) {
   const color = useColors();
   const s = useStyles();
@@ -705,7 +722,16 @@ function DebtRow({
       </View>
       {cannotReceive && payee && <Text style={s.rowNote}>{cannotReceiveNote(payee, mode, ways)}</Text>}
       {!mineOut && (
-        <MarkSettled debt={debt} owedToMe={mineIn} byMarking={byMarking} onSettled={onChanged} held={held} />
+        <View style={[s.under, !mineIn && s.settledUnder]}>
+          <View style={s.settledRow}>
+            <Text style={s.note}>
+              {mineIn ? (byMarking ? 'Paid you back?' : 'Paid you another way?') : byMarking ? 'Already paid?' : 'Paid another way?'}
+            </Text>
+            <Pressable onPress={onMark} accessibilityRole="button" style={s.linkBtn}>
+              <Text style={s.link}>Mark as settled</Text>
+            </Pressable>
+          </View>
+        </View>
       )}
     </View>
   );
@@ -1620,39 +1646,45 @@ function AddMember({
 
 /**
  * "Paid another way": a debt settled outside the app, in cash or let go.
- * Anyone in the group may record it, and the history says who did. On what's
- * owed to the user it is one tap, since it is their money to give. Anyone
- * else's debt asks first: nothing undoes a settlement, and a stray tap would
- * wipe out what someone is owed.
+ * Anyone in the group may record it, and the history says who did. It asks
+ * how much first: all of it unless they say part, and a part leaves the rest
+ * owed (MarkSettledForm). On anyone else's debt it also says the history will
+ * name them, since it wipes out what someone is owed on their word.
  */
-function MarkSettled({
+function MarkSettledSheet({
   debt,
-  owedToMe,
-  byMarking,
-  onSettled,
+  currency,
+  fromName,
+  toName,
   held,
+  onSettled,
+  onClose,
 }: {
   debt: Debt;
-  owedToMe: boolean;
-  /** The group is kept in dollars, so every payment is another way: the question says paid, not paid another way. */
-  byMarking: boolean;
-  onSettled: () => void;
+  currency: string;
+  fromName: string;
+  /** Who it's owed to; null when that's the user. */
+  toName: string | null;
+  /** True, having said so, while the group has changes still to be confirmed. */
   held: () => boolean;
+  onSettled: () => void;
+  onClose: () => void;
 }) {
-  const s = useStyles();
   const client = useClient();
   const appData = useAppData();
   const keys = useActionKeys();
-  const [state, setState] = useState<'idle' | 'asking' | 'busy' | { failed: string }>('idle');
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
 
-  const settle = async () => {
+  const settle = async (amount: number) => {
     if (held()) return;
-    setState('busy');
+    setBusy(true);
+    setFailed(null);
     const input = {
       groupId: debt.groupId,
       fromMemberId: debt.fromMemberId,
       toMemberId: debt.toMemberId,
-      amount: debt.amount,
+      amount,
       note: 'Settled outside the app',
     };
     try {
@@ -1661,39 +1693,23 @@ function MarkSettled({
       appData.known((v) => withGroup(v, debt.groupId, (g) => ({ ...g, settlements: upsert(g.settlements, settlement) })), debt.groupId);
       onSettled();
     } catch (e) {
-      setState({ failed: e instanceof Error ? e.message : 'Couldn’t mark it settled. Try again.' });
+      setFailed(e instanceof Error ? e.message : 'Couldn’t mark it settled. Try again.');
+    } finally {
+      setBusy(false);
     }
   };
 
   return (
-    <View style={[s.under, !owedToMe && s.settledUnder]}>
-      {state === 'asking' ? (
-        <View style={s.settledRow}>
-          <Text style={s.note}>Settled outside the app? The group’s history will say you marked it.</Text>
-          <Pressable onPress={settle} accessibilityRole="button" style={s.linkBtn}>
-            <Text style={s.link}>Yes, it’s settled</Text>
-          </Pressable>
-          <Pressable onPress={() => setState('idle')} accessibilityRole="button" style={s.linkBtn}>
-            <Text style={[s.link, s.muted]}>Cancel</Text>
-          </Pressable>
-        </View>
-      ) : (
-        <View style={s.settledRow}>
-          <Text style={s.note}>
-            {owedToMe ? (byMarking ? 'Paid you back?' : 'Paid you another way?') : byMarking ? 'Already paid?' : 'Paid another way?'}
-          </Text>
-          <Pressable
-            onPress={owedToMe ? settle : () => !held() && setState('asking')}
-            disabled={state === 'busy'}
-            accessibilityRole="button"
-            style={s.linkBtn}
-          >
-            <Text style={[s.link, state === 'busy' && { opacity: 0.4 }]}>Mark as settled</Text>
-          </Pressable>
-        </View>
-      )}
-      {typeof state === 'object' && <Text style={s.error}>{state.failed}</Text>}
-    </View>
+    <MarkSettledForm
+      question={toName === null ? `How much did ${fromName} pay you?` : `How much did ${fromName} pay ${toName}?`}
+      owed={debt.amount}
+      currency={currency}
+      note={toName === null ? undefined : 'The group’s history will say you marked it.'}
+      busy={busy}
+      error={failed}
+      onSettle={settle}
+      onCancel={onClose}
+    />
   );
 }
 
