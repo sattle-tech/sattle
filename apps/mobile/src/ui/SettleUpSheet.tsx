@@ -4,7 +4,10 @@
  * Three screens in one sheet, chosen by flow.step:
  *
  *   opening           nothing to ask yet: the server hasn't said which payments it makes
- *   choosing          rails, or the blocked screen if the recipient can't receive
+ *   choosing          how much, all of it unless the payer says part (SettleAmount),
+ *                     and the rails under it, which pay that much. Or the blocked
+ *                     screen if the recipient can't receive, whose Mark as settled
+ *                     asks how much on its own (MarkSettledForm)
  *   entering_address  paste an address for someone who never installed the app
  *   paying / done     lifecycle; on the invoice rail, the invoice to pay
  *   upi               what to pay in a UPI app. On Android, the phone's UPI
@@ -33,6 +36,9 @@
  * In a group kept in dollars there is nothing to pay with here
  * (settledByMarking): the sheet says to pay however they like, and Mark as
  * settled is its one button. That records it at once, like anywhere else.
+ *
+ * From the UPI step on, the amount is the one chosen: the link asks for it,
+ * and Settled says what's still owed when it was part.
  */
 
 import React, { useEffect, useState } from 'react';
@@ -45,6 +51,7 @@ import { InvoicePanel } from './InvoicePanel';
 import { Button, Card, Dialog, ErrorState, QuoteBreakdown, SatLine } from './primitives';
 import { share } from './share';
 import { makeStyles, radius, space, type, useColors } from './theme';
+import { MarkSettledForm, SettleAmount, useAmountChoice } from './SettleAmount';
 import { copyToPayLine, UpiPanel } from './UpiPanel';
 import { UpiReceiptRows } from './UpiReceiptRows';
 
@@ -77,6 +84,10 @@ export function SettleUpSheet({
   const [invite, setInvite] = useState<
     { kind: 'idle' } | { kind: 'busy' } | { kind: 'sent'; url: string; note: string } | { kind: 'failed'; message: string }
   >({ kind: 'idle' });
+  // How much to pay, above the ways to pay. Kept here, so coming back from UPI finds it as it was left.
+  const choice = useAmountChoice(debt.amount, currency);
+  // On the blocked screen, Mark as settled asking how much.
+  const [marking, setMarking] = useState(false);
 
   const sendInvite = async () => {
     setInvite({ kind: 'busy' });
@@ -89,13 +100,16 @@ export function SettleUpSheet({
   };
 
   const recipient = members.find((m) => m.id === debt.toMemberId);
-  const amount = formatAmount(debt.amount, currency);
+  // What this payment is for, once one has started: all of the debt, or the part chosen.
+  const amount = formatAmount(flow.amount, currency);
+  // What's owed, all of it.
+  const owed = formatAmount(debt.amount, currency);
   const sats = isBitcoin(currency);
   const [reminder, setReminder] = useState<string | null>(null);
 
   const sendReminder = async () => {
     if (!recipient) return;
-    const message = `${recipient.displayName}, I want to pay you ${amount} for ${groupName} on Sattle. ${howToGetPaid(flow.ways)}`;
+    const message = `${recipient.displayName}, I want to pay you ${owed} for ${groupName} on Sattle. ${howToGetPaid(flow.ways)}`;
     setReminder(await share(message, 'Sent.'));
   };
 
@@ -273,18 +287,20 @@ export function SettleUpSheet({
     const done = flow.step === 'done';
     // Set when it was settled because the payer's UPI app said the payment went through.
     const upiReceipt = done ? flow.settlement?.upi : undefined;
+    // Paid in part: what that leaves. All of the payer's debt goes down by what they paid, whoever it's owed to after.
+    const left = flow.partial ? ` The other ${formatAmount(debt.amount - flow.amount, currency)} is still owed.` : '';
     return (
       <View style={s.sheet}>
-        <Text style={s.title}>{done ? 'Settled' : 'Waiting for payment'}</Text>
+        <Text style={s.title}>{done ? (flow.partial ? 'Part settled' : 'Settled') : 'Waiting for payment'}</Text>
         <Text style={s.body}>
           {upiReceipt
             ? `${
                 upiReceipt.byPayer
                   ? `${amount} to ${recipient.displayName} is settled.`
                   : `Your UPI app says ${amount} went to ${recipient.displayName}, so it’s settled.`
-              } ${recipient.displayName} has nothing to confirm.`
+              }${left} ${recipient.displayName} has nothing to confirm.`
             : done
-              ? `${amount} to ${recipient.displayName} is settled.`
+              ? `${amount} to ${recipient.displayName} is settled.${left}`
               : `Sending ${amount} to ${recipient.displayName}.`}
         </Text>
 
@@ -364,7 +380,7 @@ export function SettleUpSheet({
   if (flow.opening) {
     return (
       <View style={s.sheet}>
-        <Text style={s.title}>Pay {recipient.displayName} {amount}</Text>
+        <Text style={s.title}>Pay {recipient.displayName}</Text>
         <View style={s.waiting}>
           <ActivityIndicator color={color.accent} />
         </View>
@@ -377,9 +393,26 @@ export function SettleUpSheet({
   if (flow.options.blocked) {
     const { message, remedies } = flow.options.blocked;
     const first = remedies[0];
+    if (marking) {
+      return (
+        <MarkSettledForm
+          question={`How much did you pay ${recipient.displayName}?`}
+          owed={debt.amount}
+          currency={currency}
+          busy={flow.busy}
+          error={flow.error?.message}
+          onSettle={(paid) => flow.markManual('Settled outside the app', paid)}
+          onCancel={() => {
+            flow.clearError();
+            setMarking(false);
+          }}
+          cancelLabel="Back"
+        />
+      );
+    }
     return (
       <View style={s.sheet}>
-        <Text style={s.title}>You owe {recipient.displayName} {amount}</Text>
+        <Text style={s.title}>You owe {recipient.displayName} {owed}</Text>
         <Text style={s.body}>{message}</Text>
 
         {remedies.includes('add_address') && (
@@ -423,13 +456,7 @@ export function SettleUpSheet({
           </>
         )}
 
-        {remedies.includes('mark_settled') && (
-          <Button
-            label="Mark as settled"
-            busy={flow.busy}
-            onPress={() => flow.markManual('Settled outside the app')}
-          />
-        )}
+        {remedies.includes('mark_settled') && <Button label="Mark as settled" onPress={() => setMarking(true)} />}
 
         <Button label="Close" variant="quiet" onPress={onClose} />
       </View>
@@ -440,13 +467,14 @@ export function SettleUpSheet({
 
   return (
     <View style={s.sheet}>
-      <Text style={s.title}>Pay {recipient.displayName} {amount}</Text>
+      <Text style={s.title}>Pay {recipient.displayName}</Text>
       {settledByMarking(currency) && (
         <Text style={s.body}>
           Pay {recipient.displayName} however you like: cash, a bank transfer, any app. Sattle doesn’t move dollars, so
           once you’ve paid, mark it settled.
         </Text>
       )}
+      <SettleAmount choice={choice} />
 
       {flow.options.rails.map((option) => (
         <Button
@@ -458,8 +486,9 @@ export function SettleUpSheet({
           hint={option.availability.available ? option.detail : (option.availability.reason ?? option.detail)}
           variant={option.rank === 1 ? 'primary' : 'secondary'}
           busy={flow.busy}
-          disabled={!option.availability.available}
-          onPress={() => flow.choose(option.rail)}
+          // Nothing to pay until the part typed in is one that can be.
+          disabled={!option.availability.available || choice.amount === null}
+          onPress={() => choice.amount !== null && flow.choose(option.rail, choice.amount)}
         />
       ))}
 

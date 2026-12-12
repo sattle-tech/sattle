@@ -55,7 +55,7 @@ test.describe('the rails, once the payee has a UPI ID', () => {
     const card = debtCard(a.page, 'You pay Priya');
     await expect(button(card, 'Pay')).toBeVisible();
     await button(card, 'Pay').click();
-    await expect(a.page.getByText('Pay Priya ₹300')).toBeVisible();
+    await expect(a.page.getByText('Pay Priya', { exact: true })).toBeVisible();
 
     const lightning = button(a.page, 'Pay with Lightning');
     await expect(lightning).toBeVisible();
@@ -74,7 +74,7 @@ test.describe('the rails, once the payee has a UPI ID', () => {
     // Tapping a greyed-out rail does nothing. A forced tap doesn't scroll to it, so that's done first.
     await balance.scrollIntoViewIfNeeded();
     await balance.click({ force: true });
-    await expect(a.page.getByText('Pay Priya ₹300')).toBeVisible();
+    await expect(a.page.getByText('Pay Priya', { exact: true })).toBeVisible();
     await expect(a.page.getByText('Settled', { exact: true })).toBeHidden();
   });
 
@@ -118,7 +118,7 @@ test.describe('the UPI panel', () => {
     await expect(ancestor(paid, 1)).toHaveCSS('background-color', ACCENT);
 
     await button(modal, 'Back').click();
-    await expect(a.page.getByText('Pay Priya ₹300')).toBeVisible();
+    await expect(a.page.getByText('Pay Priya', { exact: true })).toBeVisible();
     await expect(button(a.page, 'Pay by UPI')).toBeVisible();
     await expect(a.page.getByText('Pay Priya by UPI')).toBeHidden();
   });
@@ -296,6 +296,67 @@ test.describe('I’ve paid', () => {
   });
 });
 
+test.describe('paying part of it', () => {
+  test('asks how much, all of it to start with, and the UPI link and the payment are for the part', async ({ api, device }) => {
+    const { a, b, group, groupName } = await owingByUpi(api, device);
+    await intoGroup(a, groupName, 'Settle up');
+    await button(debtCard(a.page, 'You pay Priya'), 'Pay').click();
+    const pay = a.page.locator('[aria-modal="true"]').last();
+    await expect(pay.getByRole('radio', { name: 'All of it' })).toBeChecked();
+    await expect(pay.getByText('₹300', { exact: true })).toBeVisible();
+
+    await button(pay, 'Part of it').click();
+    const field = pay.getByLabel('How much, in rupees');
+    await expect(field).toBeFocused();
+    await expect(pay.getByText('Up to ₹300.')).toBeVisible();
+    // Nothing to pay until there's an amount that can be.
+    await expect(ancestor(button(pay, 'Pay by UPI'), 1)).toHaveCSS('opacity', '0.4');
+    await field.fill('400');
+    await expect(pay.getByText('That’s more than the ₹300 owed.')).toBeVisible();
+    await expect(ancestor(button(pay, 'Pay by UPI'), 1)).toHaveCSS('opacity', '0.4');
+    await expect(ancestor(button(pay, 'Mark as settled'), 1)).toHaveCSS('opacity', '0.4');
+    await field.fill('100');
+    await expect(pay.getByText('The other ₹200 stays owed.')).toBeVisible();
+
+    await button(pay, 'Pay by UPI').click();
+    await expect(a.page.getByText('Pay Priya by UPI')).toBeVisible();
+    await expect(pay.getByText('₹100', { exact: true })).toBeVisible();
+    await expect(pay.getByText('Copy the ID, open your UPI app, paste it and pay ₹100. Then come back and tap I’ve paid.')).toBeVisible();
+    // Back keeps what was typed.
+    await button(pay, 'Back').click();
+    await expect(field).toHaveValue('100');
+    await button(pay, 'Pay by UPI').click();
+
+    await button(a.page, 'I’ve paid').click();
+    await expect(a.page.getByText('Part settled', { exact: true })).toBeVisible();
+    await expect(
+      a.page.getByText('₹100 to Priya is settled. The other ₹200 is still owed. Priya has nothing to confirm.')
+    ).toBeVisible();
+    await button(a.page, 'Done').click();
+    await expect(debtCard(a.page, 'You pay Priya').getByText('₹200')).toBeVisible();
+
+    const [settlement] = await a.api.settlements(group.id);
+    expect(settlement).toMatchObject({ rail: 'upi', status: 'manually_confirmed', amount: 10_000, upi: { byPayer: true } });
+
+    // The person owed sees the rest still owed, and can mark part of that settled too.
+    await intoGroup(b, groupName, 'Settle up');
+    const owed = debtCard(b.page, 'Yash pays you');
+    await expect(owed.getByText('₹200')).toBeVisible();
+    await button(owed, 'Mark as settled').click();
+    const ask = b.page.locator('[aria-modal="true"]').last();
+    await expect(ask.getByText('How much did Yash pay you?')).toBeVisible();
+    await expect(ask.getByText('₹200', { exact: true })).toBeVisible();
+    await button(ask, 'Part of it').click();
+    await ask.getByLabel('How much, in rupees').fill('50.50');
+    await expect(ask.getByText('The other ₹149.50 stays owed.')).toBeVisible();
+    await button(ask, 'Mark as settled').click();
+    await expect(ask).toBeHidden();
+    await expect(debtCard(b.page, 'Yash pays you').getByText('₹149.50')).toBeVisible();
+    const amounts = (await b.api.settlements(group.id)).map((s) => s.amount).sort((x, y) => x - y);
+    expect(amounts).toEqual([5_050, 10_000]);
+  });
+});
+
 test.describe('a payer who uses only rupees', () => {
   test('is offered UPI alone', async ({ api, device }) => {
     const { a, groupName } = await owingByUpi(api, device, { currencies: ['INR'] });
@@ -303,7 +364,7 @@ test.describe('a payer who uses only rupees', () => {
     await expect(memberRow(a.page, 'Priya').getByText('Joined · takes UPI')).toBeVisible();
     await groupTab(a.page, 'Settle up');
     await button(debtCard(a.page, 'You pay Priya'), 'Pay').click();
-    await expect(a.page.getByText('Pay Priya ₹300')).toBeVisible();
+    await expect(a.page.getByText('Pay Priya', { exact: true })).toBeVisible();
     const upi = button(a.page, 'Pay by UPI');
     await expect(ancestor(upi, 1)).toHaveCSS('background-color', ACCENT);
     await expect(button(a.page, 'Pay with Lightning')).toBeHidden();

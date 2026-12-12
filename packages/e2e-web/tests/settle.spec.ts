@@ -2,7 +2,7 @@
  * Settling up inside the app: the Settle up tab, paying someone who has
  * joined over (simulated) Lightning, the blocked sheet and its remedies for
  * someone who hasn't, marking a debt settled from either side or by someone
- * else in the group, what a payer
+ * else in the group, all of it or part, paying part of a debt, what a payer
  * who uses only rupees is offered, simplifying debts, and a group kept in
  * bitcoin. Pay links have their own file: nothing here sends one, since the
  * group's link is what the person owed shares.
@@ -25,6 +25,7 @@ import {
   openManage,
   screenText,
   section,
+  sheet,
   waitForSettled,
 } from '../src/actions';
 import { WEB_URL } from '../src/env';
@@ -220,8 +221,9 @@ test.describe('paying someone who has joined, over Lightning', () => {
     await expect(a.page.getByText('Waiting for payment').or(a.page.getByText('Pay Priya', { exact: true }))).toBeVisible();
 
     await button(owed, 'Mark as settled').click();
+    await button(sheet(b.page), 'Mark as settled').click();
     await expect(
-      owed.getByText('A Lightning payment for this is under way. Wait for it to finish or its invoice to expire, then try again.')
+      sheet(b.page).getByText('A Lightning payment for this is under way. Wait for it to finish or its invoice to expire, then try again.')
     ).toBeVisible();
 
     await expect(a.page.getByText('Settled', { exact: true })).toBeVisible({ timeout: 15_000 });
@@ -292,7 +294,7 @@ test.describe('someone who hasn’t joined: the blocked sheet', () => {
     await field.fill('  Aman@WalletOfSatoshi.com ');
     await button(yash.page, 'Save address').click();
     // Back on the rails: the address can be paid from the phone's wallet only, and cash is still an option.
-    await expect(yash.page.getByText('Pay Aman ₹250')).toBeVisible();
+    await expect(yash.page.getByText('Pay Aman', { exact: true })).toBeVisible();
     const address = button(yash.page, 'Pay aman@walletofsatoshi.com');
     await expect(address).toBeVisible();
     await expect(ancestor(address, 2).getByText('Paying an address needs the mobile wallet.')).toBeVisible();
@@ -302,7 +304,7 @@ test.describe('someone who hasn’t joined: the blocked sheet', () => {
     await expect(ancestor(manual, 2).getByText(/Paid in cash/)).toHaveCount(0);
     await expect(button(yash.page, 'Pay with Lightning')).toBeHidden();
     await address.click({ force: true });
-    await expect(yash.page.getByText('Pay Aman ₹250')).toBeVisible();
+    await expect(yash.page.getByText('Pay Aman', { exact: true })).toBeVisible();
 
     const aman = (await yash.api.members(group.id)).find((m) => m.displayName === 'Aman')!;
     expect(aman).toMatchObject({ status: 'ghost', lightningAddress: 'aman@walletofsatoshi.com' });
@@ -339,6 +341,13 @@ test.describe('someone who hasn’t joined: the blocked sheet', () => {
     await intoGroup(yash, 'Goa trip', 'Settle up');
     await button(debtCard(yash.page, 'You pay Aman'), 'Options').click();
     await button(yash.page, 'Mark as settled').click();
+    // It asks how much, starting on all of it. Back goes to the blocked screen.
+    await expect(yash.page.getByText('How much did you pay Aman?')).toBeVisible();
+    await button(yash.page, 'Back').click();
+    await expect(yash.page.getByText('You owe Aman ₹250')).toBeVisible();
+    await button(yash.page, 'Mark as settled').click();
+    await expect(sheet(yash.page).getByText('₹250', { exact: true })).toBeVisible();
+    await button(yash.page, 'Mark as settled').click();
     await expect(yash.page.getByText('Settled', { exact: true })).toBeVisible();
     await expect(yash.page.getByText('₹250 to Aman is settled.')).toBeVisible();
     await expect(yash.page.getByText('Payment proof')).toBeHidden();
@@ -360,7 +369,7 @@ test.describe('someone who hasn’t joined: the blocked sheet', () => {
 });
 
 test.describe('the payee’s side', () => {
-  test('marks a debt settled in one tap, once, however many times it is tapped', async ({ api, device }) => {
+  test('marks a debt settled, all of it unless told otherwise, once however many times it is tapped', async ({ api, device }) => {
     const { a, b, group, groupName } = await duo(api, device, {
       spends: [{ description: 'Villa', amount: 60_000, paidBy: 'Priya' }],
     });
@@ -369,7 +378,17 @@ test.describe('the payee’s side', () => {
 
     await intoGroup(b, groupName, 'Settle up');
     const owed = debtCard(b.page, 'Yash pays you');
-    await button(owed, 'Mark as settled').dblclick();
+    await button(owed, 'Mark as settled').click();
+    // It asks how much, and nothing is recorded until it's answered.
+    const ask = sheet(b.page);
+    await expect(ask.getByText('How much did Yash pay you?')).toBeVisible();
+    await expect(ask.getByText('₹300', { exact: true })).toBeVisible();
+    await expect(ask.getByText('The group’s history will say you marked it.')).toHaveCount(0);
+    await button(ask, 'Cancel').click();
+    await expect(ask).toBeHidden();
+    expect(await b.api.settlements(group.id)).toHaveLength(0);
+    await button(owed, 'Mark as settled').click();
+    await button(sheet(b.page), 'Mark as settled').dblclick();
     await expect(b.page.getByText('Everyone’s square. Nothing to pay.', { exact: true })).toBeVisible();
     await expect(a.page.getByText('Everyone’s square. Nothing to pay.', { exact: true })).toBeVisible({ timeout: 15_000 });
 
@@ -394,6 +413,8 @@ test.describe('anyone else in the group', () => {
     });
     await intoGroup(a, groupName, 'Settle up');
     await button(debtCard(a.page, 'You pay Priya'), 'Pay').click();
+    // All of it, unless they say otherwise.
+    await expect(sheet(a.page).getByText('₹300', { exact: true })).toBeVisible();
     await button(a.page, 'Mark as settled').click();
     await expect(a.page.getByText('₹300 to Priya is settled.')).toBeVisible();
     await expect(a.page.getByText('Payment proof')).toBeHidden();
@@ -408,7 +429,7 @@ test.describe('anyone else in the group', () => {
     await expect(b.page.getByText(/^Marked as settled by Yash · /)).toBeVisible();
   });
 
-  test('someone else marks it settled once they’ve said yes, and the history names them', async ({ api, device }) => {
+  test('someone else marks it settled once they’ve said how much, and the history names them', async ({ api, device }) => {
     // Aman, who never joined, owes Priya. Yash is neither of them.
     const { a, b, groupName } = await duo(api, device, {
       others: ['Aman'],
@@ -419,13 +440,15 @@ test.describe('anyone else in the group', () => {
     await expect(card.getByText('Paid another way?')).toBeVisible();
     await expect(button(card, 'Pay')).toBeHidden();
 
-    // Nothing undoes it, so on someone else's debt it asks first.
+    // It asks how much first, and says the history will name them.
     await button(card, 'Mark as settled').click();
-    await expect(card.getByText('Settled outside the app? The group’s history will say you marked it.')).toBeVisible();
-    await button(card, 'Cancel').click();
-    await expect(button(card, 'Mark as settled')).toBeVisible();
+    const ask = sheet(a.page);
+    await expect(ask.getByText('How much did Aman pay Priya?')).toBeVisible();
+    await expect(ask.getByText('The group’s history will say you marked it.')).toBeVisible();
+    await button(ask, 'Cancel').click();
+    await expect(ask).toBeHidden();
     await button(card, 'Mark as settled').click();
-    await button(card, 'Yes, it’s settled').click();
+    await button(sheet(a.page), 'Mark as settled').click();
     await expect(a.page.getByText('Everyone’s square. Nothing to pay.', { exact: true })).toBeVisible();
 
     await intoGroup(b, groupName, 'Settle up');

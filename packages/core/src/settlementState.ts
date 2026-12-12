@@ -19,8 +19,9 @@ export function isInProgress(s: Pick<Settlement, 'status' | 'quote'>): boolean {
 /**
  * The invoice already out for this debt, if it can still be paid. The server
  * makes one at a time for a pair, so a sheet that is opened again picks this
- * up instead of asking for another and being refused. Only when it is for what
- * is owed now: after the debt has changed, it is no longer the one to pay.
+ * up instead of asking for another and being refused. Only when it is for the
+ * amount being paid now, all of the debt or the part chosen: after the debt
+ * has changed, or for another part of it, it is no longer the one to pay.
  */
 export function liveInvoiceFor(
   settlements: Settlement[],
