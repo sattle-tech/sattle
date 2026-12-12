@@ -198,7 +198,7 @@ test.describe('A pay link paid by UPI', () => {
     await openPayPage(guest.page, link.token);
     await expect(guest.page.getByText('Om, you owe Yash')).toBeVisible();
     await expect(button(guest.page, 'Pay by UPI')).toBeVisible();
-    await expect(guest.page.getByText('GPay, PhonePe or any UPI app', { exact: true })).toBeVisible();
+    await expect(guest.page.getByText('GPay, PhonePe or any UPI app', { exact: true })).toHaveCount(0);
     await expect(button(guest.page, 'Pay with Lightning')).toBeVisible();
     await expect(guest.page.getByText('Any Lightning wallet', { exact: true })).toBeVisible();
     await expect(guest.page.getByText('Getting a fresh invoice…')).toBeHidden();

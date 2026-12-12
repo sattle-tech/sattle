@@ -39,7 +39,7 @@ import type { Member, Rail } from './types';
 export interface RailOption {
   rail: Rail;
   label: string;
-  /** Said under the button. Mark as settled has none: its label says it. */
+  /** Said under the button. Pay by UPI and Mark as settled have none: their labels say it. */
   detail?: string;
   /** 1 is the recommended option. Only available rails are ranked first. */
   rank: number;
@@ -155,7 +155,6 @@ export function resolveSettlementOptions({
     candidates.push({
       rail: 'upi',
       label: 'Pay by UPI',
-      detail: 'GPay, PhonePe or any UPI app',
       availability: { available: true },
     });
   }

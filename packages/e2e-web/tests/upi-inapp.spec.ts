@@ -62,7 +62,7 @@ test.describe('the rails, once the payee has a UPI ID', () => {
     await expect(ancestor(lightning, 1)).toHaveCSS('background-color', ACCENT);
     await expect(ancestor(lightning, 2).getByText('Any Lightning wallet')).toBeVisible();
     const upi = button(a.page, 'Pay by UPI');
-    await expect(ancestor(upi, 2).getByText('GPay, PhonePe or any UPI app')).toBeVisible();
+    await expect(ancestor(upi, 2).getByText('GPay, PhonePe or any UPI app')).toHaveCount(0);
     await expect(ancestor(upi, 1)).not.toHaveCSS('background-color', ACCENT);
     const balance = button(a.page, 'Pay from your balance');
     await expect(ancestor(balance, 2).getByText('The wallet needs the mobile app.')).toBeVisible();
