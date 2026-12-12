@@ -189,12 +189,7 @@ function GuestPay({ token }: { token: string }) {
         {header}
         {owed}
         <Text style={s.reason}>{view.reason}</Text>
-        <Button
-          label="Pay by UPI"
-          variant="primary"
-          hint={`GPay, PhonePe or any UPI app`}
-          onPress={() => setByUpi(true)}
-        />
+        <Button label="Pay by UPI" variant="primary" onPress={() => setByUpi(true)} />
         <Button
           label="Pay with Lightning"
           hint="Any Lightning wallet"
