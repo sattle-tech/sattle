@@ -6,7 +6,7 @@
  * asks it to: a group, or what the user owes someone, to pay it.
  */
 
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { Platform } from 'react-native';
 import { requireOptionalNativeModule } from 'expo';
 import * as AppIntents from 'expo-app-intents';
@@ -50,6 +50,9 @@ export function siriSignedOut(): void {
   void publish({ groups: [], people: [] });
 }
 
+/** How long a Pay from Siri waits for the account to load before it's too old to act on. */
+const PAY_WAITS_MS = 2 * 60_000;
+
 /** What was last published, so the same catalogs aren't published again on every sync. */
 let published = '';
 /** One publication at a time, in order: an older one can't land over a newer one. */
@@ -80,15 +83,20 @@ export function useSiri(view: SyncView | null | undefined, opens: SiriOpens): vo
   // The handler is kept once; it reads what's current through these.
   const current = useRef({ view, opens });
   current.current = { view, opens };
+  // Delivery is at least once, and the queue is read in two places (below): each is acted on once.
+  const handled = useRef(new Set<string>());
 
-  AppIntents.useAppIntents(async (pending) => {
-    if (!siriAvailable) return;
+  const handle = useCallback(async (pending: AppIntents.AppIntentInvocation[]) => {
     for (const invocation of pending) {
-      // Opening something twice is harmless, so these need no record of being done beyond leaving the queue.
+      if (handled.current.has(invocation.id)) continue;
       const { view: v, opens: o } = current.current;
       const { groupId, name } = invocation.params;
+      const fresh = Date.now() - invocation.createdAt < PAY_WAITS_MS;
+      // Siri opening the app from cold gets here before the account's view: Pay waits for it.
+      if (invocation.name === 'pay' && !v && fresh) continue;
+      handled.current.add(invocation.id);
       if (invocation.name === 'openGroup' && typeof groupId === 'string') o.openGroup(groupId);
-      else if (invocation.name === 'pay' && typeof name === 'string' && v) {
+      else if (invocation.name === 'pay' && typeof name === 'string' && v && fresh) {
         const owed = debtToPay(v, name);
         if (owed) o.pay(owed.snapshot, owed.debt);
       } else if (invocation.name !== 'openGroup' && invocation.name !== 'pay') {
@@ -96,5 +104,20 @@ export function useSiri(view: SyncView | null | undefined, opens: SiriOpens): vo
       }
       await AppIntents.removePendingInvocationAsync(invocation.id).catch(() => {});
     }
+  }, []);
+
+  AppIntents.useAppIntents(async (pending) => {
+    if (siriAvailable) await handle(pending);
   });
+
+  // The hook hands the queue over again only when Siri sends something new, so a Pay left
+  // waiting is picked up here, once the view is in.
+  const loaded = view != null;
+  useEffect(() => {
+    if (siriAvailable && loaded) {
+      AppIntents.getPendingInvocationsAsync()
+        .then(handle)
+        .catch((e) => console.warn('Siri’s waiting requests couldn’t be read', e));
+    }
+  }, [loaded, handle]);
 }

@@ -456,12 +456,15 @@ export function addSpend(ctx: Pick<Ctx, 'db' | 'repo' | 'wallets'>, userId: stri
 
   const adding = fit ? fit.missing : people;
   if ((making || adding.length > 0) && !ask.confirmed) {
-    const between = andList(['you', ...(fit ? fit.found.map((m) => m.displayName) : []), ...adding]);
+    // A payer not named among the people still gets a share (see below), so they're said here too.
+    const payerToo = payer && !fit?.found.some((m) => m.id === payer.id) ? [payer.displayName] : [];
+    const between = andList(['you', ...(fit ? fit.found.map((m) => m.displayName) : []), ...adding, ...payerToo]);
+    const paidBy = payer ? `, paid by ${payer.displayName}` : '';
     return {
       kind: 'confirm',
       say: making
         ? `Make a new group, ${making}, and add ${money} for ${description}, split between ${between}?`
-        : `Add ${andList(adding)} to ${fit!.group.name}, and ${money} for ${description}, split between ${between}?`,
+        : `Add ${andList(adding)} to ${fit!.group.name}, and ${money} for ${description}${paidBy}, split between ${between}?`,
     };
   }
 
@@ -620,21 +623,24 @@ export function balance(repo: Repo, userId: string, ask: { with?: string; groupI
   const groups = groupsOf(repo, userId);
   if (groups.length === 0) return { kind: 'done', say: 'You’re not in any group yet.' };
 
-  if (ask.groupId) {
-    const g = chosenGroup(groups, ask.groupId);
-    const ds = myDebts(repo, userId, [g]);
-    if (ds.length === 0) return { kind: 'done', say: `You’re settled up in ${g.name}.`, groupId: g.id };
-    return { kind: 'done', say: `In ${g.name}: ${ds.map((d) => sentenceOf(d, false)).join('. ')}.`, groupId: g.id };
-  }
+  // A group, when one is named, bounds everything below, the person included.
+  const g = ask.groupId ? chosenGroup(groups, ask.groupId) : undefined;
+  const scope = g ? [g] : groups;
+  const where = g ? { groupId: g.id } : {};
+  const all = myDebts(repo, userId, scope);
 
-  const all = myDebts(repo, userId, groups);
   if (ask.with?.trim()) {
     const name = ask.with.trim();
-    const known = groups.some((g) => membersNamed(name, repo.members(g.id).filter((m) => !isHeldBy(m, userId))).length > 0);
-    if (!known) return { kind: 'unclear', say: `I couldn’t find ${name} in any of your groups.` };
+    const known = scope.some((s) => membersNamed(name, repo.members(s.id).filter((m) => !isHeldBy(m, userId))).length > 0);
+    if (!known) return { kind: 'unclear', say: `I couldn’t find ${name} in ${g ? g.name : 'any of your groups'}.` };
     const ds = all.filter((d) => membersNamed(name, [d.other]).length > 0);
-    if (ds.length === 0) return { kind: 'done', say: `You and ${name} are settled up.`, youOwe: false };
-    return { kind: 'done', say: `${ds.map((d) => sentenceOf(d)).join('. ')}.`, youOwe: ds.some((d) => !d.owedToMe) };
+    if (ds.length === 0) return { kind: 'done', say: `You and ${name} are settled up${g ? ` in ${g.name}` : ''}.`, ...where, youOwe: false };
+    return { kind: 'done', say: `${ds.map((d) => sentenceOf(d)).join('. ')}.`, ...where, youOwe: ds.some((d) => !d.owedToMe) };
+  }
+
+  if (g) {
+    if (all.length === 0) return { kind: 'done', say: `You’re settled up in ${g.name}.`, groupId: g.id };
+    return { kind: 'done', say: `In ${g.name}: ${all.map((d) => sentenceOf(d, false)).join('. ')}.`, groupId: g.id };
   }
 
   if (all.length === 0) return { kind: 'done', say: 'You’re all settled up.' };
