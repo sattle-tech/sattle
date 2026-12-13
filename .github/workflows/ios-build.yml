@@ -57,7 +57,7 @@ jobs:
           node -e '
             const d = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
             const want = ["AskIntent", "AddSpendIntent", "UndoLastSpendIntent", "BalanceIntent", "RecordPaymentIntent", "TheyPaidMeIntent",
-              "IPaidIntent", "PayIntent", "OpenGroupIntent", "SetDefaultGroupIntent", "NewGroupIntent"];
+              "IPaidIntent", "PayIntent", "OpenGroupIntent", "SetDefaultGroupIntent", "NewGroupIntent", "AddMemberIntent"];
             const missing = want.filter((a) => !d.actions[a]);
             if (missing.length) { console.error(`::error::Not in the app: ${missing.join(", ")}`); process.exit(1); }
             console.log(`All ${want.length} actions, and ${(d.autoShortcuts || []).length} App Shortcuts`);

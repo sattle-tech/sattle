@@ -56,7 +56,7 @@ const GroupBody = z.object({
 /** One turn of a conversation: see AskRequest. */
 const AskBody = z.object({
   text: said.optional(),
-  hint: z.enum(['spend', 'settle', 'group']).optional(),
+  hint: z.enum(['spend', 'settle', 'group', 'member']).optional(),
   topic: z.enum(TOPICS).optional(),
   carry: z.string().max(6000).optional(),
   groupId: z.string().max(80).optional(),
