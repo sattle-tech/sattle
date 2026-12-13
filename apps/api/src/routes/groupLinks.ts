@@ -15,6 +15,11 @@
  * says it was paid, the debt is settled at once, marked as said on a link
  * (Settlement.viaLink), as a UPI payment said in the app is (upi.ts).
  *
+ * Each way can pay part of a debt, as in the app: the page sends `{ amount }`,
+ * more than nothing and no more than is owed, and the rest stays owed. With
+ * no amount it is all of it, as it always was: app builds up to v0.2.9 send
+ * none.
+ *
  * Any debt to someone who has joined can also be marked as paid from here,
  * for money that went another way: cash, or UPI to their phone number. It
  * needs no UPI ID or Lightning address, and in any currency, and it settles
@@ -44,14 +49,30 @@ import {
   type UpiPayee,
 } from '@sattle/core';
 
+import { z } from 'zod';
+
 import type { AppEnv, Ctx } from '../context';
 import { transaction } from '../db';
+import { minor, parse } from '../http';
 import { idempotency } from '../middleware';
 import { payableIn } from '../payments';
 import { nowIso } from '../repo';
 import { debtsOf, inProgressFor, newSettlement } from '../settlementRules';
 import { newPayLinkToken } from './payLinks';
 import { upiIdFor, upiOnLink } from './upi';
+
+/** What the page sends to pay part of a debt. Nothing, for all of it. */
+const PartBody = z.object({ amount: minor.optional() });
+
+/** The part of the debt the request names, if it names one. */
+const partAsked = async (c: Context<AppEnv>) => parse(PartBody, await c.req.json().catch(() => ({}))).amount;
+
+/** All of the debt, or the part asked for. 409 conflict for more than is owed, as checkSettlement. */
+const partOf = (debt: Debt, amount: number | undefined): Debt => {
+  if (amount === undefined) return debt;
+  if (amount > debt.amount) throw new SattleError('conflict', 'That’s more than is owed. Refresh and try again.');
+  return { ...debt, amount };
+};
 
 /** 16 random bytes, base64url: 22 characters, unguessable. */
 export const newGroupLinkToken = () => randomBytes(16).toString('base64url');
@@ -164,21 +185,25 @@ export function groupLinkRoutes({ db, repo, payments, wallets }: Ctx) {
 
   /**
    * Public. Someone on the group page chose a debt to pay. Returns `{ token }`,
-   * a pay link for that debt at what it is right now; the page opens it like
-   * any pay link, which is where the invoice is minted and the rules about
-   * amounts and payments in progress are applied.
+   * a pay link for that debt at what it is right now, or for the part of it in
+   * `{ amount }`; the page opens it like any pay link, which is where the
+   * invoice is minted and the rules about amounts and payments in progress are
+   * applied.
    *   unknown group link                 → 404 not_found
    *   that debt is no longer owed        → 410 link_expired
+   *   more than is owed                  → 409 conflict
    *   the person owed can't receive      → 409 member_cannot_receive
    * Asking again for the same debt and amount returns the same pay link, so
    * a public route can't be used to pile up rows, unless that link has been
    * paid or settled some other way since.
    */
-  r.post('/g/:token/debts/:ref/pay-link', once, (c) => {
+  r.post('/g/:token/debts/:ref/pay-link', once, async (c) => {
     const link = findLink(c.req.param('token'));
+    const amount = await partAsked(c);
 
     const token = transaction(db, () => {
-      const { g, debt } = findDebt(link, c.req.param('ref'));
+      const { g, debt: owed } = findDebt(link, c.req.param('ref'));
+      const debt = partOf(owed, amount);
       const payee = repo.member(debt.toMemberId)!;
       if (!payableIn(payments, g, payee)) {
         throw new SattleError('member_cannot_receive', `${payee.displayName} has nowhere to receive this yet.`);
@@ -217,9 +242,9 @@ export function groupLinkRoutes({ db, repo, payments, wallets }: Ctx) {
   });
 
   /**
-   * The page's word on a debt: it is settled, all of it, marked as said on a
-   * link. Not while a Lightning payment for it is under way, which could still
-   * be paid, and then it's paid twice.
+   * The page's word on a debt: it is settled, all of it or the part said,
+   * marked as said on a link. Not while a Lightning payment for it is under
+   * way, which could still be paid, and then it's paid twice.
    */
   const sayPaid = (g: Group, debt: Debt, anotherWay: boolean) => {
     if (inProgressFor(repo, g, debt)) {
@@ -233,19 +258,21 @@ export function groupLinkRoutes({ db, repo, payments, wallets }: Ctx) {
   };
 
   /**
-   * Public. Someone on the page says the debt was paid by UPI. It is settled
-   * at once; the person owed can undo it if it never arrived. Returns 201
-   * `{ ok: true }`.
+   * Public. Someone on the page says the debt was paid by UPI: all of it, or
+   * the part in `{ amount }`. It is settled at once; the person owed can undo
+   * it if it never arrived. Returns 201 `{ ok: true }`.
    *   as for /upi above
+   *   more than is owed                          → 409 conflict
    *   a Lightning payment for it is under way    → 409 conflict
    * Also at /g/:token/debts/:ref/upi-claims, where app builds up to v0.2.9,
    * which open group links themselves, send it.
    */
-  const paidByUpi = (c: Context<AppEnv>) => {
+  const paidByUpi = async (c: Context<AppEnv>) => {
     const link = findLink(c.req.param('token')!);
+    const amount = await partAsked(c);
     transaction(db, () => {
       const { g, debt } = upiPayee(link, c.req.param('ref')!);
-      sayPaid(g, debt, false);
+      sayPaid(g, partOf(debt, amount), false);
     });
     return c.json({ ok: true }, 201);
   };
@@ -253,17 +280,20 @@ export function groupLinkRoutes({ db, repo, payments, wallets }: Ctx) {
   r.post('/g/:token/debts/:ref/upi-claims', once, paidByUpi);
 
   /**
-   * Public. Someone on the page marks the debt as paid, for money that went
-   * another way: cash, or UPI to the person's phone number. It needs no UPI
-   * ID or Lightning address. It is settled at once, outside the app; the
-   * person owed can undo it if it never arrived. Returns 201 `{ ok: true }`.
+   * Public. Someone on the page marks the debt as paid, all of it or the part
+   * in `{ amount }`, for money that went another way: cash, or UPI to the
+   * person's phone number. It needs no UPI ID or Lightning address. It is
+   * settled at once, outside the app; the person owed can undo it if it never
+   * arrived. Returns 201 `{ ok: true }`.
    *   unknown group link                         → 404 not_found
    *   that debt is no longer owed                → 410 link_expired
    *   the person owed hasn't joined              → 409 conflict: nobody could undo it
+   *   more than is owed                          → 409 conflict
    *   a Lightning payment for it is under way    → 409 conflict
    */
-  r.post('/g/:token/debts/:ref/paid-another-way', once, (c) => {
+  r.post('/g/:token/debts/:ref/paid-another-way', once, async (c) => {
     const link = findLink(c.req.param('token'));
+    const amount = await partAsked(c);
     transaction(db, () => {
       const { g, debt } = findDebt(link, c.req.param('ref'));
       const payee = repo.member(debt.toMemberId)!;
@@ -273,7 +303,7 @@ export function groupLinkRoutes({ db, repo, payments, wallets }: Ctx) {
           `${payee.displayName} hasn’t joined Sattle, so it can’t be marked from here. Settle with them directly.`
         );
       }
-      sayPaid(g, debt, true);
+      sayPaid(g, partOf(debt, amount), true);
     });
     return c.json({ ok: true }, 201);
   });

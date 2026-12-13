@@ -3,7 +3,8 @@
  * part of it, typed in. Settle up asks this above the ways to pay, so Pay by
  * UPI, an invoice and Mark as settled are all for what was chosen here. Mark
  * as settled asks it on its own too, everywhere else it is offered
- * (MarkSettledForm). Whatever isn't paid stays owed, to be paid later the
+ * (MarkSettledForm), and so does each way to pay on the group's shared page
+ * (GroupGuestScreen). Whatever isn't paid stays owed, to be paid later the
  * same way.
  *
  * A part is more than nothing and no more than is owed. The server holds to
@@ -29,6 +30,8 @@ export interface AmountChoice {
   setText: (text: string) => void;
   /** What would be paid, or null while the part typed in can't be: nothing yet, or more than is owed. */
   amount: number | null;
+  /** Back to all of it, with nothing typed. */
+  reset: () => void;
 }
 
 export function useAmountChoice(owed: number, currency: string): AmountChoice {
@@ -36,7 +39,11 @@ export function useAmountChoice(owed: number, currency: string): AmountChoice {
   const [text, setText] = useState('');
   const typed = parseAmount(text, currency);
   const amount = !part ? owed : typed > 0 && typed <= owed ? typed : null;
-  return { owed, currency, part, setPart, text, setText, amount };
+  const reset = () => {
+    setPart(false);
+    setText('');
+  };
+  return { owed, currency, part, setPart, text, setText, amount, reset };
 }
 
 const WAYS = [

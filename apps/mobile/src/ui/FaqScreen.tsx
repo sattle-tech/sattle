@@ -206,7 +206,7 @@ function groupFaqs({ lightning, upi }: PayWays, nostr: boolean): Faq[] {
     {
       question: 'Can I pay part of what I owe?',
       answer: [
-        'Yes. The sheet that Pay or Settle opens on a debt asks how much, and starts on all of it. Tap Part of it and type what you’re paying now: every way to pay under it is then for that much, and the rest stays owed until it’s paid too. Mark as settled asks the same, for part paid in cash.',
+        'Yes. The sheet that Pay or Settle opens on a debt asks how much, and starts on all of it. Tap Part of it and type what you’re paying now: every way to pay under it is then for that much, and the rest stays owed until it’s paid too. Mark as settled asks the same, for part paid in cash, and so does each way to pay on a group’s shared page.',
       ],
     },
     {

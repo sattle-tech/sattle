@@ -298,6 +298,34 @@ describe('POST /g/:token/debts/:ref/pay-link', () => {
     expect(row).toEqual({ owner: riya.user.id });
   });
 
+  it('pays part of a debt: a pay link for that much, one per amount, and the rest stays owed', async () => {
+    const { call, share, view, count } = await setup();
+    const token = await share();
+    const path = `/g/${token}/debts/${kabirs((await view(token)).body).ref}/pay-link`;
+
+    const part = (await call<{ token: string }>('POST', path, { amount: 400 })).body.token;
+    const opened = await call<GuestView>('POST', `/s/${part}/open`);
+    expect(opened.body).toMatchObject({ amount: 400, settlement: { amount: 400 } });
+    // Asked again for the same part, the same link; for all of it, another.
+    expect((await call<{ token: string }>('POST', path, { amount: 400 })).body.token).toBe(part);
+    const all = (await call<{ token: string }>('POST', path)).body.token;
+    expect(all).not.toBe(part);
+    expect((await call<GuestView>('GET', `/s/${all}`)).body.amount).toBe(1000);
+    expect(count('pay_links')).toBe(2);
+    expect(kabirs((await view(token)).body).amount).toBe(1000);
+  });
+
+  it('won’t make a pay link for more than is owed, or for nothing', async () => {
+    const { call, share, view, count } = await setup();
+    const token = await share();
+    const path = `/g/${token}/debts/${kabirs((await view(token)).body).ref}/pay-link`;
+    expect(await call('POST', path, { amount: 1001 })).toMatchObject({ status: 409, body: { code: 'conflict' } });
+    for (const amount of [0, -5, 2.5, '400']) {
+      expect(await call('POST', path, { amount })).toMatchObject({ status: 400, body: { code: 'invalid_input' } });
+    }
+    expect(count('pay_links')).toBe(0);
+  });
+
   it('won’t take a debt’s ref from another link, or a ref it never gave out', async () => {
     const { call, share, view } = await setup();
     const old = await share();
@@ -408,6 +436,27 @@ describe('POST /g/:token/debts/:ref/paid-another-way', () => {
 
     await call('DELETE', `${base}/link`, undefined, riya.token);
     expect((await call('POST', `/g/${token}/debts/${ref}/paid-another-way`)).status).toBe(404);
+  });
+
+  it('marks part of it paid, and the rest stays owed, on the page and in the app', async () => {
+    const { call, token, view, debtOf, settlements, owes, mAman } = await marking();
+    const { ref } = await debtOf('Aman');
+    expect((await call('POST', `/g/${token}/debts/${ref}/paid-another-way`, { amount: 400 })).status).toBe(201);
+    expect((await settlements())[0]).toMatchObject({ amount: 400, rail: 'manual', note: 'Paid another way', viaLink: true });
+    expect(await owes(mAman)).toBe(600);
+    // The same debt, under the same ref, for what is left.
+    expect((await view(token)).body.debts.find((d) => d.ref === ref)).toMatchObject({ from: 'Aman', amount: 600 });
+
+    expect((await call('POST', `/g/${token}/debts/${ref}/paid-another-way`, { amount: 600 })).status).toBe(201);
+    expect(await owes(mAman)).toBeUndefined();
+  });
+
+  it('won’t mark more than is owed, or nothing', async () => {
+    const { call, token, debtOf, count } = await marking();
+    const path = `/g/${token}/debts/${(await debtOf('Aman')).ref}/paid-another-way`;
+    expect(await call('POST', path, { amount: 1001 })).toMatchObject({ status: 409, body: { code: 'conflict' } });
+    expect(await call('POST', path, { amount: 0 })).toMatchObject({ status: 400, body: { code: 'invalid_input' } });
+    expect(count('settlements')).toBe(0);
   });
 
   it('shows a pay link for the same debt settled once the page marks it paid', async () => {
