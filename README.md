@@ -554,6 +554,7 @@ On iOS 27 and later, Sattle's actions are in Siri, Shortcuts and Spotlight (`app
 - **The default group.** `users.default_group_id` (migration 033), set with `PUT /me/default-group` and carried in `/sync` as `defaultGroupId`. A group the user left, or one that's gone, counts as none. The app shows it (Account, Manage group, and "Default" in the list) only where Siri can use it: iOS 27, signed in, not the demo.
 - **What Siri knows.** After each sync the app hands Siri the user's groups and the people in them (`apps/mobile/src/siri/catalogs.ts`), so "Pay Priya" or "Add a spend to Goa trip" match without opening it. A group made through Siri joins that list the next time the app opens.
 - **Words.** English only, with amounts in rupees, dollars or sats.
+- **What Siri hears.** Up to iOS 27.2, Siri reaches an app only through its App Shortcut phrases (`SattleShortcuts.swift`), said nearly as written, and only those that name Sattle: "Create a group in Sattle", then the name and people when it asks. A request with everything in one sentence, or "What can you do in Sattle", gets "I can't … in Sattle", since no app schema fits splitting bills. Whole requests come with iOS 27.3's Siri AI developer preview, for intents marked as tools (Xcode 27.3), in development and internal TestFlight builds only.
 
 ### Usage statistics
 

@@ -222,6 +222,19 @@ describe('POST /assistant/spend', () => {
     expect(log.some((l) => l.change.kind === 'member_added' && l.change.name === 'Rohan')).toBe(true);
   });
 
+  it('says who paid, and that they share it, before adding someone', async () => {
+    const t = setup();
+    const text = 'Priya paid 900 for lunch with Rohan';
+    expect(await t.spend({ text })).toMatchObject({ kind: 'choose_group' });
+    expect(await t.spend({ text, groupId: 'g-flat' })).toEqual({
+      kind: 'confirm',
+      say: 'Add Rohan to Flat 4B, and ₹900 for Lunch, paid by Priya, split between you, Rohan and Priya?',
+    });
+    expect(await t.spend({ text, groupId: 'g-flat', confirmed: true })).toMatchObject({
+      say: 'Added Rohan to Flat 4B, and ₹900 for Lunch, paid by Priya, split between you, Rohan and Priya, ₹300 each.',
+    });
+  });
+
   it('adds only who’s missing when some of the people named are in the group picked', async () => {
     const t = setup();
     const text = 'lunch 900 with Om and Rohan';
@@ -361,6 +374,21 @@ describe('GET /assistant/balance', () => {
     expect((await t.call<AssistantAnswer>('GET', '/assistant/balance?with=Rohan')).body).toEqual({
       kind: 'unclear',
       say: 'I couldn’t find Rohan in any of your groups.',
+    });
+  });
+
+  it('keeps to the group when a person and a group are both given', async () => {
+    const t = setup();
+    expect((await t.call<AssistantAnswer>('GET', '/assistant/balance?with=priya&group=g-flat')).body).toEqual({
+      kind: 'done',
+      say: 'Priya owes you ₹1,200 in Flat 4B.',
+      groupId: 'g-flat',
+      youOwe: false,
+    });
+    // Aman is in Goa trip, not Flat 4B.
+    expect((await t.call<AssistantAnswer>('GET', '/assistant/balance?with=Aman&group=g-flat')).body).toEqual({
+      kind: 'unclear',
+      say: 'I couldn’t find Aman in Flat 4B.',
     });
   });
 });

@@ -158,17 +158,38 @@ struct BalanceIntent: AppIntent {
 
 // MARK: - Marking a debt paid
 
-/** Marks it at once, as Mark as settled does in the app, and asks which group only when it has to. */
+/**
+ * Marks it at once, as Mark as settled does in the app. Asks which group only
+ * when it has to, and, through `fill`, for whom or how much when that wasn't said.
+ */
 @available(iOS 27.0, *)
-private func markPaid<I: Conversation>(_ intent: I, _ first: [String: Any]) async throws -> String {
+private func markPaid<I: Conversation>(
+  _ intent: I,
+  _ first: [String: Any],
+  fill: (AssistantAnswer) async throws -> [String: Any]?
+) async throws -> String {
   var body = first
   for _ in 0..<4 {
     let answer = try await SattleAPI.assistant("POST", "/assistant/settle", body: body)
-    guard answer.kind == "choose_group" else { return answer.say }
-    guard let next = try await intent.choose(answer, in: body) else { return "Okay, I didn’t mark anything." }
-    body = next
+    switch answer.kind {
+    case "choose_group":
+      guard let next = try await intent.choose(answer, in: body) else { return "Okay, I didn’t mark anything." }
+      body = next
+    case "ask":
+      guard let more = try await fill(answer) else { return answer.say }
+      body.merge(more) { _, new in new }
+    default:
+      return answer.say
+    }
   }
   throw SattleError.said("I couldn’t mark that. Do it in Sattle.")
+}
+
+/** Asks for the amount, when the server asks for one. */
+@available(iOS 27.0, *)
+private func amountAsked(_ answer: AssistantAnswer, _ ask: (String) async throws -> Double) async throws -> [String: Any]? {
+  guard answer.field == "amount" else { return nil }
+  return ["amount": try await ask(answer.say)]
 }
 
 @available(iOS 27.0, *)
@@ -186,8 +207,28 @@ struct RecordPaymentIntent: AppIntent, Conversation {
   )
   var payment: String
 
+  @Parameter(title: "Who", description: "Who with, when it isn’t in what you said.", requestValueDialog: "Who with?")
+  var who: String?
+
+  @Parameter(title: "Amount", description: "When it isn’t in what you said.", requestValueDialog: "How much?")
+  var amount: Double?
+
+  static var parameterSummary: some ParameterSummary {
+    Summary("Mark \(\.$payment)") {
+      \.$who
+      \.$amount
+    }
+  }
+
   func perform() async throws -> some IntentResult & ProvidesDialog {
-    .result(dialog: "\(try await markPaid(self, ["text": payment]))")
+    var body: [String: Any] = ["text": payment]
+    if let who { body["person"] = who }
+    if let amount { body["amount"] = amount }
+    let said = try await markPaid(self, body) { answer in
+      if answer.field == "person" { return ["person": try await $who.requestValue("\(answer.say)")] }
+      return try await amountAsked(answer) { try await $amount.requestValue("\($0)") }
+    }
+    return .result(dialog: "\(said)")
   }
 }
 
@@ -210,7 +251,10 @@ struct TheyPaidMeIntent: AppIntent, Conversation {
   func perform() async throws -> some IntentResult & ProvidesDialog {
     var body: [String: Any] = ["person": person.name, "direction": "they_paid"]
     if let amount { body["amount"] = amount }
-    return .result(dialog: "\(try await markPaid(self, body))")
+    let said = try await markPaid(self, body) { answer in
+      try await amountAsked(answer) { try await $amount.requestValue("\($0)") }
+    }
+    return .result(dialog: "\(said)")
   }
 }
 
@@ -233,7 +277,10 @@ struct IPaidIntent: AppIntent, Conversation {
   func perform() async throws -> some IntentResult & ProvidesDialog {
     var body: [String: Any] = ["person": person.name, "direction": "i_paid"]
     if let amount { body["amount"] = amount }
-    return .result(dialog: "\(try await markPaid(self, body))")
+    let said = try await markPaid(self, body) { answer in
+      try await amountAsked(answer) { try await $amount.requestValue("\($0)") }
+    }
+    return .result(dialog: "\(said)")
   }
 }
 
