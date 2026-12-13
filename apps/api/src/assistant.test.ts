@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { Debt, Expense, Group, Member, SyncAnswer } from '@sattle/core';
 
 import { createApp } from './app';
-import { membersNamed, readSettle, readSpend, type AssistantAnswer } from './assistant';
+import { membersNamed, readGroup, readSettle, readSpend, unjoin, type AssistantAnswer } from './assistant';
 import { openDb, seedIfEmpty } from './db';
 import { SimulatedPayments } from './payments';
 
@@ -105,6 +105,36 @@ describe('readSpend', () => {
   });
 });
 
+describe('readSpend, and how it’s split', () => {
+  it('doesn’t take “split equally” for a name', () => {
+    expect(readSpend('Dinner 500 with Aman and split equally')).toMatchObject({ amount: 500, description: 'Dinner', people: ['Aman'] });
+    expect(readSpend('500 for lunch with Aman, split equally')).toMatchObject({ description: 'Lunch', people: ['Aman'] });
+    expect(readSpend('Cab 300 with Aman and Priya split it equally')).toMatchObject({ description: 'Cab', people: ['Aman', 'Priya'] });
+    expect(readSpend('Snacks 200 with Tanishq equally')).toMatchObject({ description: 'Snacks', people: ['Tanishq'] });
+    expect(readSpend('Movie 600 with Aman and Priya, divided evenly')).toMatchObject({ description: 'Movie', people: ['Aman', 'Priya'] });
+  });
+});
+
+describe('readGroup', () => {
+  it('finds the name and the people, however they’re said', () => {
+    // As Siri wrote it down on a phone, 13 Dec 2026.
+    expect(readGroup('The group will called as 5 to 1 and add Aman drug and Tanishq in it')).toEqual({
+      name: '5 to 1',
+      people: ['Aman drug', 'Tanishq'],
+    });
+    expect(readGroup('make a group called Manali with Riya, Kabir and Dev')).toEqual({ name: 'Manali', people: ['Riya', 'Kabir', 'Dev'] });
+    expect(readGroup('Goa trip with Priya and Aman')).toEqual({ name: 'Goa trip', people: ['Priya', 'Aman'] });
+    expect(readGroup('Call it Flatmates and add Riya')).toEqual({ name: 'Flatmates', people: ['Riya'] });
+    expect(readGroup('The group should be named Office lunch, add Om and Priya to it')).toEqual({ name: 'Office lunch', people: ['Om', 'Priya'] });
+    expect(readGroup('Name it Weekend, with Kabir')).toEqual({ name: 'Weekend', people: ['Kabir'] });
+    expect(readGroup('It’s called Trek. Add Dev and Riya.')).toEqual({ name: 'Trek', people: ['Dev', 'Riya'] });
+    expect(readGroup('Its name is Book club, including Asha and Meera')).toEqual({ name: 'Book club', people: ['Asha', 'Meera'] });
+    expect(readGroup('Create a new group named Badminton')).toEqual({ name: 'Badminton', people: [] });
+    expect(readGroup('Tom and Jerry')).toEqual({ name: 'Tom and Jerry', people: [] });
+    expect(readGroup('make a group')).toEqual({ people: [] });
+  });
+});
+
 describe('readSettle', () => {
   it('reads who paid whom, and how much', () => {
     expect(readSettle('Priya paid me 500')).toEqual({ person: 'Priya', direction: 'they_paid', amount: 500 });
@@ -113,6 +143,73 @@ describe('readSettle', () => {
     expect(readSettle('Priya Shah paid me back')).toEqual({ person: 'Priya Shah', direction: 'they_paid' });
     expect(readSettle('settle up with Priya')).toEqual({ person: 'Priya' });
     expect(readSettle('mark Priya as paid')).toEqual({ person: 'Priya' });
+  });
+});
+
+describe('readSettle, however a payment is said', () => {
+  it('reads who paid whom', () => {
+    expect(readSettle('I sent 500 to Aman')).toEqual({ person: 'Aman', direction: 'i_paid', amount: 500 });
+    expect(readSettle('I’ve paid Om')).toEqual({ person: 'Om', direction: 'i_paid' });
+    expect(readSettle('I transferred 1000 to Om')).toEqual({ person: 'Om', direction: 'i_paid', amount: 1000 });
+    expect(readSettle('Aman has paid me')).toEqual({ person: 'Aman', direction: 'they_paid' });
+    expect(readSettle('Priya has already paid me 500')).toEqual({ person: 'Priya', direction: 'they_paid', amount: 500 });
+    expect(readSettle('Priya gave 500 to me')).toEqual({ person: 'Priya', direction: 'they_paid', amount: 500 });
+    expect(readSettle('got it back from Priya')).toEqual({ person: 'Priya', direction: 'they_paid' });
+    // Either way: the debt says which.
+    expect(readSettle('I settled with Om')).toEqual({ person: 'Om' });
+    expect(readSettle('clear my dues with Aman')).toEqual({ person: 'Aman' });
+  });
+
+  it('takes no word of the sentence for a name', () => {
+    expect(readSettle('I paid for dinner').person).toBeUndefined();
+    expect(readSettle('I paid the bill').person).toBeUndefined();
+    expect(readSettle('has paid me').person).toBeUndefined();
+  });
+});
+
+describe('unjoin', () => {
+  const known = ['Om', 'Aman', 'Priya', 'Kabir Das'];
+
+  it('takes apart names that dictation ran together', () => {
+    expect(unjoin(['Aman Priya', 'Om'], known)).toEqual(['Aman', 'Priya', 'Om']);
+    // A list said aloud ends in one name: the ones before it are a word each.
+    expect(unjoin(['Rohan Sneha', 'Kabir'], known)).toEqual(['Rohan', 'Sneha', 'Kabir']);
+    expect(unjoin(['Aman dhruv', 'Tanishq'], known)).toEqual(['Aman', 'Dhruv', 'Tanishq']);
+    expect(unjoin(['me Om', 'Priya'], known)).toEqual(['Om', 'Priya']);
+  });
+
+  it('leaves whole names whole', () => {
+    expect(unjoin(['Aman Verma'], known)).toEqual(['Aman Verma']);
+    expect(unjoin(['Rohan Mehta', 'Kabir Singh'], known)).toEqual(['Rohan Mehta', 'Kabir Singh']);
+    // Someone known by two names stays one person in a list.
+    expect(unjoin(['Kabir Das Rohan', 'Sneha'], known)).toEqual(['Kabir Das', 'Rohan', 'Sneha']);
+  });
+});
+
+describe('readSpend, money lent and borrowed', () => {
+  it('reads who owes whom', () => {
+    expect(readSpend('Aman owes me 500 for lunch')).toMatchObject({ amount: 500, description: 'Lunch', people: ['Aman'], only: 'them' });
+    expect(readSpend('I lent 500 to Aman')).toMatchObject({ amount: 500, description: 'Loan', people: ['Aman'], only: 'them' });
+    expect(readSpend('Aman and Priya owe me 500 each')).toMatchObject({ amount: 1000, people: ['Aman', 'Priya'], only: 'them' });
+    expect(readSpend('I owe Aman 300 for the cab')).toMatchObject({ amount: 300, description: 'Cab', payer: 'Aman', only: 'me', people: [] });
+    expect(readSpend('borrowed 200 from Om')).toMatchObject({ amount: 200, description: 'Loan', payer: 'Om', only: 'me' });
+    // "We owe" is shared, and whoever is owed paid.
+    const shared = readSpend('we owe Aman 2000 for the villa');
+    expect(shared).toMatchObject({ amount: 2000, description: 'Villa', payer: 'Aman' });
+    expect(shared.only).toBeUndefined();
+  });
+
+  it('reads "Aman and I" as who it was with', () => {
+    expect(readSpend('Aman and I had lunch for 640')).toMatchObject({ amount: 640, description: 'Lunch', people: ['Aman'] });
+    expect(readSpend('me and Priya went for a movie 800')).toMatchObject({ amount: 800, description: 'Movie', people: ['Priya'] });
+    expect(readSpend('rupees 500 chai')).toMatchObject({ amount: 500, currency: 'INR', description: 'Chai' });
+  });
+});
+
+describe('readGroup, said other ways', () => {
+  it('reads what a group is for as its name, and "people are" as who’s in it', () => {
+    expect(readGroup('make a new group for the Manali trip with Rohan')).toEqual({ name: 'Manali trip', people: ['Rohan'] });
+    expect(readGroup('Lunch gang, people are Rohan and Sneha')).toEqual({ name: 'Lunch gang', people: ['Rohan', 'Sneha'] });
   });
 });
 
@@ -455,6 +552,14 @@ describe('POST /assistant/group', () => {
     expect(a.body).toMatchObject({ kind: 'done', say: 'Made Manali with you, Riya, Kabir and Dev.' });
     const id = (a.body as { groupId: string }).groupId;
     expect((await t.members(id)).map((m) => m.displayName)).toEqual(['Yash', 'Riya', 'Kabir', 'Dev']);
+  });
+
+  it('makes it from a whole sentence, as Siri hears one', async () => {
+    const t = setup();
+    const a = await t.call<AssistantAnswer>('POST', '/assistant/group', {
+      text: 'The group will called as 5 to 1 and add Aman drug and Tanishq in it',
+    });
+    expect(a.body).toMatchObject({ kind: 'done', say: 'Made 5 to 1 with you, Aman drug and Tanishq.' });
   });
 });
 

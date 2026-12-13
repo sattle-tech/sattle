@@ -56,7 +56,7 @@ jobs:
           meta="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphonesimulator/sattle.app/Metadata.appintents/extract.actionsdata"
           node -e '
             const d = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
-            const want = ["AddSpendIntent", "UndoLastSpendIntent", "BalanceIntent", "RecordPaymentIntent", "TheyPaidMeIntent",
+            const want = ["AskIntent", "AddSpendIntent", "UndoLastSpendIntent", "BalanceIntent", "RecordPaymentIntent", "TheyPaidMeIntent",
               "IPaidIntent", "PayIntent", "OpenGroupIntent", "SetDefaultGroupIntent", "NewGroupIntent"];
             const missing = want.filter((a) => !d.actions[a]);
             if (missing.length) { console.error(`::error::Not in the app: ${missing.join(", ")}`); process.exit(1); }

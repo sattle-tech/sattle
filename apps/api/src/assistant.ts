@@ -54,14 +54,24 @@ export interface GroupChoice {
 export type AssistantAnswer =
   /** Done; `say` says what, and where. A balance with one person says in `youOwe` whether there's anything to pay them. */
   | { kind: 'done'; say: string; groupId?: string; expenseId?: string; settlementId?: string; youOwe?: boolean }
-  /** Something needed wasn't said. Ask again with it. */
-  | { kind: 'ask'; field: 'amount' | 'description' | 'person'; say: string }
+  /**
+   * Something needed wasn't said. Ask again with it. `expects` is how to
+   * take the reply: a number for an amount, words otherwise. `request` and
+   * `name` are asked only by /assistant/ask (assistantAsk.ts).
+   */
+  | { kind: 'ask'; field: 'amount' | 'description' | 'person' | 'request' | 'name'; say: string; expects?: 'text' | 'amount' }
   /** Which group? Ask again with `groupId`, or with `newGroup: true` when `newGroup` is offered. */
   | { kind: 'choose_group'; say: string; reason: 'several' | 'none' | 'no_default'; options: GroupChoice[]; newGroup?: string }
-  /** About to change who is in a group, make one, or remove a spend. Ask again with `confirmed: true`, and `expenseId` when given. */
-  | { kind: 'confirm'; say: string; expenseId?: string }
+  /**
+   * About to change who is in a group, make one, or remove a spend. Ask again
+   * with `confirmed: true`, and `expenseId` when given. `action` names the
+   * button: add when absent.
+   */
+  | { kind: 'confirm'; say: string; expenseId?: string; action?: 'add' | 'make' | 'remove' }
   /** Can't be done as said. `say` says why, and what would work. */
-  | { kind: 'unclear'; say: string };
+  | { kind: 'unclear'; say: string }
+  /** It needs the app, which the client opens: on what the speaker owes `name`, on a group, or just the app. Only from /assistant/ask. */
+  | { kind: 'open'; say: string; open: 'pay' | 'group' | 'app'; name?: string; groupId?: string };
 
 // ─── Reading what was said ────────────────────────────────────────────────
 
@@ -74,12 +84,12 @@ export const fold = (s: string) =>
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
 
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+export const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Words that mean the whole group. */
 const EVERYONE = String.raw`everyone|everybody|all of us|all|the whole group|the group|the gang|the whole gang`;
 /** Words that are the speaker, not someone to find. */
-const SPEAKER = new Set(['me', 'myself', 'i', 'us', 'you', 'mine']);
+export const SPEAKER = new Set(['me', 'myself', 'i', 'us', 'we', 'ourselves', 'you', 'mine']);
 
 export type SaidCurrency = 'INR' | 'USD' | 'BTC';
 
@@ -95,14 +105,54 @@ const currencyOf = (word: string | undefined): SaidCurrency | undefined =>
 const MULTIPLIERS: Record<string, number> = { k: 1_000, thousand: 1_000, hundred: 100, lakh: 100_000, lac: 100_000 };
 
 const AMOUNT =
-  /(?:(?:(₹|\$)|\b(rs\.?|inr|usd))\s*)?\b(\d{1,3}(?:,\d{2,3})+|\d+)(?:\.(\d+))?(?:\s*(k|thousand|hundred|lakh|lac)\b)?(?:\s*(rupees?|rs\b\.?|inr\b|bucks\b|dollars?\b|usd\b|sats?\b|satoshis?\b|btc\b))?/gi;
+  /(?:(?:(₹|\$)|\b(rs\.?|inr|usd|rupees?|dollars?))\s*)?\b(\d{1,3}(?:,\d{2,3})+|\d+)(?:\.(\d+))?(?:\s*(k|thousand|hundred|lakh|lac)\b)?(?:\s*(rupees?|rs\b\.?|inr\b|bucks\b|dollars?\b|usd\b|sats?\b|satoshis?\b|btc\b))?/gi;
+
+const UNITS: Record<string, number> = {
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+  eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19,
+};
+const TENS: Record<string, number> = { twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 };
+const SCALES: Record<string, number> = { hundred: 100, thousand: 1_000, lakh: 100_000, lac: 100_000, lakhs: 100_000, crore: 10_000_000 };
+const NUMBER_WORD = String.raw`(?:${[...Object.keys(UNITS), ...Object.keys(TENS), ...Object.keys(SCALES), 'a', 'an'].join('|')})`;
+const NUMBER_RUN = new RegExp(String.raw`\b${NUMBER_WORD}(?:[\s-]+(?:and\s+)?${NUMBER_WORD})*\b`, 'gi');
+
+/**
+ * "two thousand four hundred" → "2400", "fifteen hundred" → "1500", for when
+ * Siri writes a number out. Only a run that is surely a number: one with a
+ * tens, a teen or a scale word in it, or said with a currency ("five
+ * rupees"). "One" on its own stays a word ("the one with Priya").
+ */
+export function digitsFor(text: string): string {
+  return text.replace(NUMBER_RUN, (run, at: number) => {
+    const words = run.toLowerCase().split(/[\s-]+/).filter((w) => w !== 'and');
+    const sure = words.some((w) => w in TENS || w in SCALES || UNITS[w] > 10);
+    const money = /^\s*(?:rupees?|rs\b|bucks|dollars?|sats?)/i.test(text.slice(at + run.length));
+    if (!sure && !money) return run;
+    if (words.every((w) => w === 'a' || w === 'an')) return run;
+    let total = 0;
+    let part = 0;
+    for (const w of words) {
+      if (w === 'a' || w === 'an') part = part || 1;
+      else if (w in UNITS) part += UNITS[w];
+      else if (w in TENS) part += TENS[w];
+      else if (w === 'hundred') part = (part || 1) * 100;
+      else {
+        total += (part || 1) * SCALES[w];
+        part = 0;
+      }
+    }
+    const value = total + part;
+    return value > 0 ? String(value) : run;
+  });
+}
 
 /**
  * "2,400", "₹2400", "2.5k", "1 lakh", "15000 sats": the amount in the words,
  * and the words without it. Of several numbers ("2 pizzas 800"), one said
  * with a currency or "k" wins, and otherwise the biggest.
  */
-export function readAmount(text: string): { amount?: number; currency?: SaidCurrency; rest: string } {
+export function readAmount(said: string): { amount?: number; currency?: SaidCurrency; rest: string } {
+  const text = digitsFor(said);
   const found = [...text.matchAll(AMOUNT)].map((m) => {
     const whole = Number(m[3].replace(/,/g, ''));
     const value = Number(`${whole}.${m[4] ?? '0'}`) * (m[5] ? MULTIPLIERS[m[5].toLowerCase()] : 1);
@@ -126,7 +176,44 @@ export function readNames(list: string): string[] {
   return list
     .split(/\s*(?:,|&|\+|\band\b|\bplus\b)\s*/i)
     .map((n) => n.replace(/[.!?]+$/, '').trim())
-    .filter((n) => n && !SPEAKER.has(fold(n)));
+    .filter((n) => n && !SPEAKER.has(fold(n)) && !/^(?:split|divided?|shared?|equally|evenly)\b/i.test(n));
+}
+
+/** Where the people start in a new group's words: "with", "and add", "including", or a new sentence ("Trek. Add Dev"). */
+const GROUP_PEOPLE =
+  /(?:,\s*|\.\s*|\s+)(?:and\s+(?:also\s+)?)?(?:with|add(?:ing)?|including|include|invit(?:e|ing)|having|(?:(?:the|its|it[’']s)\s+)?(?:members?|people)\s+(?:are|is|will\s+be))\s+/i;
+
+/**
+ * A new group's name and people, as heard: "Goa trip with Priya and Aman",
+ * "make a group called Manali with Riya", "call it Flatmates and add Riya",
+ * or, as Siri wrote it down on a phone, "The group will called as 5 to 1 and
+ * add Aman and Tanishq in it".
+ */
+export function readGroup(text: string): { name?: string; people: string[] } {
+  let s = text.replace(/\s+/g, ' ').trim().replace(/[.!?]+$/, '');
+  let people: string[] = [];
+  const at = GROUP_PEOPLE.exec(s);
+  if (at) {
+    const list = s
+      .slice(at.index + at[0].length)
+      .replace(/\s+(?:(?:in|to|into)\s+(?:it|the\s+group|this\s+group|that\s+group)|as\s+(?:members|well)|too|please)\s*$/i, '');
+    people = readNames(list);
+    s = s.slice(0, at.index);
+  }
+  const name = s
+    .replace(/^(?:(?:hey|okay|ok|please)\s+)+/i, '')
+    .replace(/^(?:(?:make|create|start|set\s+up|open|add)\s+)?(?:(?:a|an|the|my|our|this)\s+)?(?:new\s+)?group\b\s*/i, '')
+    .replace(
+      /^(?:(?:it|this|that)(?:[’']?s)?\s+)?(?:(?:the\s+)?name\s+(?:is|will\s+be|should\s+be|would\s+be)\s+|(?:(?:will|should|would|shall|can|must|is\s+going\s+to)\s+(?:be\s+)?|(?:is|was)\s+)?(?:called|named|titled|call\s+it|name\s+it)\s+)(?:as\s+)?/i,
+      ''
+    )
+    // "a group for the Manali trip": what it's for is its name.
+    .replace(/^for\s+(?:(?:the|my|our|a|an)\s+)?/i, '')
+    .replace(/^["“‘']+|["”’']+$/g, '')
+    .replace(/\s+group$/i, '')
+    .replace(/^[\s,.;:!?-]+|[\s,.;:!?-]+$/g, '')
+    .trim();
+  return { ...(name ? { name } : {}), people };
 }
 
 export interface SpendWords {
@@ -137,8 +224,16 @@ export interface SpendWords {
   /** The names said, as said. Empty with `everyone`, or when nobody was named. */
   people: string[];
   everyone: boolean;
+  /** With `everyone`: who's left out ("everyone except Aman"). */
+  except?: string[];
   /** Who paid, when it wasn't the speaker. */
   payer?: string;
+  /**
+   * Money one side owes the other, not something shared: "Aman owes me 500"
+   * is all on `them` (the `people`), "I owe Aman 300" all on `me` (Aman the
+   * `payer`).
+   */
+  only?: 'them' | 'me';
   /** The group named ("in Goa trip"), one of `groupNames`. */
   group?: string;
 }
@@ -166,54 +261,141 @@ export function readSpend(text: string, groupNames: string[] = []): SpendWords {
 
   let payer: string | undefined;
   const paidBy = take(/\s(?:paid\s+by|paid\s+for\s+by)\s+([\p{L}][\p{L}'-]*(?:\s+[\p{L}][\p{L}'-]*)?)(?=\s+(?:for|with|between|among|amongst|split|on|in|to)\b|[\s,.!?]*$|,)/iu);
-  if (paidBy) payer = paidBy[1];
+  if (paidBy) payer = SPEAKER.has(fold(paidBy[1])) ? undefined : paidBy[1];
   else {
     const said = take(/^\s+([\p{L}][\p{L}'-]*)\s+(?:paid|spent|put in)\s/iu);
     if (said && !SPEAKER.has(fold(said[1]))) payer = said[1];
     else if (said) s = ` ${s}`; // "I paid": the speaker, nothing to keep
   }
 
-  const { amount, currency, rest } = readAmount(s);
-  s = rest;
+  const read = readAmount(s);
+  let amount = read.amount;
+  const currency = read.currency;
+  s = read.rest;
 
   let everyone = false;
   let people: string[] = [];
-  if (take(new RegExp(String.raw`\s(?:and\s+)?(?:split\s+(?:it\s+|this\s+|that\s+)?(?:equally\s+|evenly\s+)?)?(?:with|between|among|amongst|for|across)\s+(?:${EVERYONE})(?=[\s,.!?])`, 'i'))) {
+  let except: string[] = [];
+
+  // A debt said outright: who owes whom, with the amount already taken out of the words.
+  let only: 'them' | 'me' | undefined;
+  const WORD = String.raw`(?!(?:for|on|in|to|from|each|a|an|the|owes?|still|has|have|needs?|should|will|money|cash|me|us|back)\b)[\p{L}][\p{L}'’-]*`;
+  const NAMES = String.raw`(${WORD}(?:(?:\s*,\s*|\s+and\s+|\s+)${WORD}){0,5})`;
+  const theyOwe =
+    take(new RegExp(String.raw`^\s*${NAMES}\s+(?:still\s+)?(?:owes?|(?:has|have|needs?)\s+to\s+(?:pay|give)|should\s+(?:pay|give))\s+me\b`, 'iu')) ??
+    take(new RegExp(String.raw`^\s*(?:(?:i|we)\s+)?(?:have\s+|just\s+)?(?:lent|lend|loaned|loan)\s+(?:money\s+)?(?:to\s+)?${NAMES}`, 'iu'));
+  const iOwe = theyOwe
+    ? null
+    : (take(new RegExp(String.raw`^\s*i\s+(?:still\s+)?(?:owe|(?:have|need)\s+to\s+(?:pay|give))\s+(${WORD}(?:\s+${WORD})?)`, 'iu')) ??
+      take(new RegExp(String.raw`^\s*(?:i\s+)?(?:have\s+|just\s+)?(?:borrowed|took)\s+(?:money\s+|a\s+loan\s+)?from\s+(${WORD}(?:\s+${WORD})?)`, 'iu')) ??
+      // "We owe Aman 2000 for the villa": Aman paid, and it's shared as any spend is.
+      take(new RegExp(String.raw`^\s*we\s+(?:still\s+)?owe\s+(${WORD}(?:\s+${WORD})?)`, 'iu')));
+  if (theyOwe) {
+    people = readNames(theyOwe[1]);
+    if (people.length) only = 'them';
+    // "Aman and Priya owe me 500 each".
+    if (amount !== undefined && people.length > 1 && take(/\s(?:each|apiece|per head|per person)(?=[\s,.!?])/i)) amount *= people.length;
+  } else if (iOwe && !SPEAKER.has(fold(iOwe[1]))) {
+    payer = iOwe[1];
+    if (/^\s*i\b/i.test(iOwe[0]) || /borrowed|took/i.test(iOwe[0])) only = 'me';
+  }
+  const STOP = String.raw`(?=\s+(?:for|on|paid|to|in)\s|[,\s]+(?:and\s+)?(?:split|divided?|shared?|equally|evenly)\b|[.!?]|\s*$)`;
+  const SPLIT_WITH = String.raw`(?:and\s+)?(?:split\s+(?:it\s+|this\s+|that\s+)?(?:equally\s+|evenly\s+)?)?(?:with|between|among|amongst|for|across)\s+`;
+  const allBut =
+    take(new RegExp(String.raw`\s(?:${SPLIT_WITH})?(?:${EVERYONE})\s+(?:except|but|but not|apart from|other than|excluding|minus|without|besides)\s+(.+?)${STOP}`, 'i')) ??
+    // "Pizza 800, except Om": everyone is meant, without being said.
+    take(new RegExp(String.raw`[,\s](?:except|excluding|apart from|other than|leaving out|not including)\s+(.+?)${STOP}`, 'i'));
+  // "Aman and I had lunch": who it was with, said first.
+  const together = only ? null : take(new RegExp(String.raw`^\s*(?:(?:me|i)\s+and\s+(${WORD}(?:(?:\s*,\s*|\s+and\s+)${WORD})*)|(${WORD}(?:(?:\s*,\s*|\s+and\s+)${WORD})*)\s+and\s+(?:i|me))(?=\s)`, 'iu'));
+  if (only) {
+    // Nobody to split with: it's all one side's.
+  } else if (together) {
+    people = readNames(together[1] ?? together[2]);
+  } else if (allBut) {
+    everyone = true;
+    except = readNames(allBut[1]);
+  } else if (take(new RegExp(String.raw`\s(?:and\s+)?(?:split\s+(?:it\s+|this\s+|that\s+)?(?:equally\s+|evenly\s+)?)?(?:with|between|among|amongst|for|across)\s+(?:${EVERYONE})(?=[\s,.!?])`, 'i'))) {
     everyone = true;
   } else {
     const named = take(
-      /\s(?:and\s+)?(?:split\s+(?:it\s+|this\s+|that\s+)?(?:equally\s+|evenly\s+)?)?(?:with|between|among|amongst)\s+(.+?)(?=\s+(?:for|on|paid|to|in)\s|[.!?]|\s*$)/i
+      /\s(?:and\s+)?(?:split\s+(?:it\s+|this\s+|that\s+)?(?:equally\s+|evenly\s+)?)?(?:with|between|among|amongst)\s+(.+?)(?=\s+(?:for|on|paid|to|in)\s|[,\s]+(?:and\s+)?(?:split|divided?|shared?|equally|evenly)\b|[.!?]|\s*$)/i
     );
     if (named) people = readNames(named[1]);
   }
-  if (!everyone && take(new RegExp(String.raw`\s(?:${EVERYONE.replace('|all|', '|')})(?=[\s,.!?])`, 'i'))) everyone = true;
+  if (!only && !everyone && take(new RegExp(String.raw`\s(?:${EVERYONE.replace('|all|', '|')})(?=[\s,.!?])`, 'i'))) everyone = true;
 
   const description = s
-    .replace(/^\s*(?:hey\s+)?(?:please\s+)?(?:add|log|record|put(?:\s+in)?|note)?\s*(?:a|an|the|new|my)?\s*(?:new\s+)?(?:spends?|expenses?|bill|cost|payment|split)?\s*/i, ' ')
+    // "add an expense of", "new bill", "log": the words for adding one, which aren't what it was for.
+    .replace(
+      /^\s*(?:hey\s+)?(?:please\s+)?(?:(?:add|log|record|put(?:\s+in)?|note|enter|create|make|split)\b\s*)?(?:(?:(?:a|an|the|my|one|another|this|that)\s+)?(?:new\s+)?(?:spends?|expenses?|bill|cost|payment|split)\b)?\s*/i,
+      ' '
+    )
     .replace(/\b(?:i|we)\s+(?:spent|paid)\b/gi, ' ')
-    .replace(/\b(?:spent|split(?:\s+it)?(?:\s+equally|\s+evenly)?|equally|evenly)\b/gi, ' ')
+    .replace(/^\s*(?:(?:i|we)\s+)?(?:just\s+)?(?:bought|got|had|ordered|purchased|went\s+(?:out\s+)?(?:for|to)|paid\s+for|pay\s+for|paying\s+for|paid|pay)\s+/i, ' ')
+    .replace(/\b(?:spent|split(?:\s+it)?(?:\s+equally|\s+evenly)?|(?:divided?|shared?)(?:\s+it)?\s+(?:equally|evenly)|equally|evenly)\b/gi, ' ')
     .replace(/\s+/g, ' ')
-    .replace(/^[\s,.;:!?-]*(?:of|for|on|towards|toward)\s+/i, '')
+    .replace(/^[\s,.;:!?-]*(?:(?:of|for|on|towards|toward)\s+)+/i, '')
     .replace(/\s+(?:of|for|on|to|and|with)\s*[,.!?]*\s*$/i, '')
     .replace(/^[\s,.;:!?-]+|[\s,.;:!?-]+$/g, '')
     .replace(/^(?:a|an|the)\s+(?=\S)/i, '')
     .trim();
 
+  // A debt with nothing said of what it was for is named for what it is.
+  const what = description ? description.charAt(0).toUpperCase() + description.slice(1) : only ? 'Loan' : undefined;
+
   return {
     ...(amount !== undefined ? { amount } : {}),
     ...(currency ? { currency } : {}),
-    ...(description ? { description: description.charAt(0).toUpperCase() + description.slice(1) } : {}),
+    ...(what ? { description: what } : {}),
     people,
     everyone,
+    ...(except.length ? { except } : {}),
     ...(payer ? { payer } : {}),
+    ...(only ? { only } : {}),
     ...(group ? { group } : {}),
   };
+}
+
+/**
+ * Names that dictation ran together, with no commas between them.
+ *
+ * "Aman Priya and Om" is heard as two names, "Aman Priya" and "Om": a name
+ * of several words that nobody known has, each word of which is someone
+ * known, is those people.
+ *
+ * And "Rohan Sneha and Kabir" is a list said aloud, three people: when the
+ * last name is one word, the ones before it are taken a word at a time, but
+ * for a whole name someone known has. A name on its own ("Aman Verma"), and
+ * a list of nothing but whole names ("Rohan Mehta and Kabir Singh"), are
+ * left as said: they may be new people's whole names.
+ */
+export function unjoin(names: string[], known: string[]): string[] {
+  const whole = new Set(known.map(fold));
+  const words = new Set(known.flatMap((k) => fold(k).split(' ')));
+  const aloud = names.length >= 2 && names[names.length - 1].trim().split(/\s+/).length === 1;
+  const out = names.flatMap((name) => {
+    const parts = name.trim().split(/\s+/);
+    if (parts.length < 2 || whole.has(fold(name))) return [name];
+    if (parts.every((w) => words.has(fold(w)))) return parts;
+    if (!aloud) return [name];
+    // A word at a time, keeping together the words that are someone known's whole name.
+    const split: string[] = [];
+    for (let i = 0; i < parts.length; ) {
+      let k = Math.min(3, parts.length - i);
+      while (k > 1 && !whole.has(fold(parts.slice(i, i + k).join(' ')))) k--;
+      const one = parts.slice(i, i + k).join(' ');
+      split.push(k === 1 && /^\p{Ll}/u.test(one) ? one.charAt(0).toUpperCase() + one.slice(1) : one);
+      i += k;
+    }
+    return split;
+  });
+  return out.filter((n) => !SPEAKER.has(fold(n)));
 }
 
 // ─── Finding people ───────────────────────────────────────────────────────
 
 /** How far apart two words are: letters changed, added or dropped. For a name Siri heard a letter off ("Amman"). */
-function distance(a: string, b: string): number {
+export function distance(a: string, b: string): number {
   const row = Array.from({ length: b.length + 1 }, (_, i) => i);
   for (let i = 1; i <= a.length; i++) {
     let prev = row[0];
@@ -257,7 +439,7 @@ export function andList(names: string[]): string {
 }
 
 /** "or" for a choice: "Goa trip, Flat 4B or Office". */
-const orList = (names: string[]) =>
+export const orList = (names: string[]) =>
   names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`;
 
 // ─── The speaker's groups ─────────────────────────────────────────────────
@@ -293,7 +475,7 @@ function fitOf(repo: Repo, group: Group, userId: string, names: string[]): Fit {
 }
 
 /** The default group first, then as GET /groups lists them: newest first. */
-function groupsOf(repo: Repo, userId: string): Group[] {
+export function groupsOf(repo: Repo, userId: string): Group[] {
   const all = repo.groupsForUser(userId);
   const d = repo.defaultGroupOf(userId);
   return d ? [...all.filter((g) => g.id === d), ...all.filter((g) => g.id !== d)] : all;
@@ -303,7 +485,7 @@ const groupNamed = (groups: Group[], name: string | undefined) =>
   name ? groups.find((g) => fold(g.name) === fold(name)) : undefined;
 
 /** The group asked for by id, as one of the speaker's. */
-function chosenGroup(groups: Group[], id: string): Group {
+export function chosenGroup(groups: Group[], id: string): Group {
   const g = groups.find((x) => x.id === id);
   if (!g) throw new SattleError('not_found', 'That group doesn’t exist, or you’re not in it.');
   return g;
@@ -336,7 +518,7 @@ export interface SpendAsk {
 /** What a typed amount is in a group's minor units: paise and cents, or sats as they are. */
 const toMinor = (amount: number, currency: string) => Math.round(amount * (isBitcoin(currency) ? 1 : 100));
 
-const CURRENCY_NAMES: Record<string, string> = { INR: 'rupees', USD: 'dollars', BTC: 'sats' };
+export const CURRENCY_NAMES: Record<string, string> = { INR: 'rupees', USD: 'dollars', BTC: 'sats' };
 
 /** "Split between you, Priya and Aman", or "between all 5 of you", and what each pays when it comes out even. */
 function splitSaid(expense: Expense, members: Member[], me: Member, currency: string, everyone: boolean): string {
@@ -351,17 +533,55 @@ function splitSaid(expense: Expense, members: Member[], me: Member, currency: st
   return `, split between ${andList(ordered)}${each}`;
 }
 
+/**
+ * "Dinner 500 Aman": someone the speaker shares a group with, named last
+ * with no "with" before them, is who it's split with and not part of what it
+ * was for. Not after "for" or "to": "a gift for Aman" is the gift.
+ */
+export function namesAtEnd(description: string, known: string[]): { description: string; people: string[] } {
+  const names = new Set(known.flatMap((k) => [fold(k), fold(k).split(' ')[0]]));
+  const words = description.split(/\s+/).filter(Boolean);
+  const people: string[] = [];
+  while (words.length) {
+    const last = words[words.length - 1];
+    if (names.has(fold(last))) people.unshift(words.pop()!);
+    else if (people.length && /^(?:and|&)$/i.test(last)) words.pop();
+    else break;
+  }
+  if (people.length === 0 || /^(?:for|to|from|of|by|at|on|in)$/i.test(words[words.length - 1] ?? '')) return { description, people: [] };
+  const rest = words.join(' ').replace(/[\s,]+$/, '');
+  return { description: rest, people };
+}
+
 export function addSpend(ctx: Pick<Ctx, 'db' | 'repo' | 'wallets'>, userId: string, ask: SpendAsk): AssistantAnswer {
   const { db, repo } = ctx;
   const groups = groupsOf(repo, userId);
   const heard = readSpend(ask.text ?? '', groups.map((g) => g.name));
   const amount = ask.amount ?? heard.amount;
-  const description = ask.description?.trim() || heard.description;
-  const people = ask.people?.length ? ask.people.flatMap(readNames) : heard.people;
+  const known = groups.flatMap((g) => repo.members(g.id).filter((m) => !isHeldBy(m, userId)).map((m) => m.displayName));
+  // Nobody named with a "with": perhaps named last, as in "dinner 500 Aman".
+  const loose =
+    !ask.description?.trim() && !ask.people?.length && heard.description && heard.people.length === 0 && !heard.everyone && !heard.only && !heard.payer
+      ? namesAtEnd(heard.description, known)
+      : undefined;
+  const description = ask.description?.trim() || (loose?.people.length ? loose.description || undefined : heard.description);
+  const people = unjoin(ask.people?.length ? ask.people.flatMap(readNames) : loose?.people.length ? loose.people : heard.people, known);
   const everyone = ask.everyone ?? (heard.everyone && people.length === 0);
+  const except = everyone ? unjoin(heard.except ?? [], known) : [];
 
   if (!amount || !(amount > 0)) return { kind: 'ask', field: 'amount', say: 'How much was it?' };
   if (!description) return { kind: 'ask', field: 'description', say: 'What was it for?' };
+
+  // Whoever paid has to be in a group already: said before asking which group, not after.
+  if (heard.payer && groups.length > 0) {
+    const anywhere = groups.some((g) => membersNamed(heard.payer!, repo.members(g.id).filter((m) => !isHeldBy(m, userId))).length > 0);
+    if (!anywhere) {
+      return {
+        kind: 'unclear',
+        say: `I couldn’t find ${heard.payer} in any of your groups. Say “add ${heard.payer} to ${groups[0].name}” first, then the spend.`,
+      };
+    }
+  }
 
   // Which group.
   let fit: Fit | undefined;
@@ -407,16 +627,27 @@ export function addSpend(ctx: Pick<Ctx, 'db' | 'repo' | 'wallets'>, userId: stri
     }
   } else {
     const defaultId = repo.defaultGroupOf(userId);
-    const g = groups.find((x) => x.id === defaultId) ?? (groups.length === 1 ? groups[0] : undefined);
+    // Nobody to split with was named. Whoever paid, or is left out, says which group as well as they would.
+    const pointers = [...(heard.payer ? [heard.payer] : []), ...except];
+    const pointed = pointers.length
+      ? groups.filter((x) => {
+          const others = repo.members(x.id).filter((m) => !isHeldBy(m, userId));
+          return pointers.every((n) => membersNamed(n, others).length > 0);
+        })
+      : [];
+    const among = pointed.length ? pointed : groups;
+    const g = among.find((x) => x.id === defaultId) ?? (among.length === 1 ? among[0] : undefined);
     if (!g) {
       if (groups.length === 0) {
         return { kind: 'unclear', say: 'You’re not in a group yet. Say who it’s split with, and I’ll make one.' };
       }
       return {
         kind: 'choose_group',
-        reason: 'no_default',
-        options: groups.map((x) => ({ id: x.id, name: x.name, adds: [] })),
-        say: `Which group: ${orList(groups.map((x) => x.name))}? You can pick a default group in Sattle, so I don’t have to ask.`,
+        reason: pointed.length ? 'several' : 'no_default',
+        options: among.map((x) => ({ id: x.id, name: x.name, adds: [] })),
+        say: pointed.length
+          ? `${andList(pointers)} ${pointers.length === 1 ? 'is' : 'are'} in ${andList(among.map((x) => x.name))}. Which group?`
+          : `Which group: ${orList(groups.map((x) => x.name))}? You can pick a default group in Sattle, so I don’t have to ask.`,
       };
     }
     fit = fitOf(repo, g, userId, []);
@@ -428,6 +659,21 @@ export function addSpend(ctx: Pick<Ctx, 'db' | 'repo' | 'wallets'>, userId: stri
       kind: 'unclear',
       say: `${fit.group.name} has ${andList(u.members.map((m) => m.displayName))}. Say which ${u.name} by their whole name.`,
     };
+  }
+
+  // "Everyone except Aman": who's left out, by the name they have in the group.
+  const out: Member[] = [];
+  for (const name of fit ? except : []) {
+    const ms = membersNamed(name, fit!.others);
+    if (ms.length !== 1) {
+      return {
+        kind: 'unclear',
+        say: ms.length
+          ? `${fit!.group.name} has ${andList(ms.map((m) => m.displayName))}. Say which ${name} by their whole name.`
+          : `${name} isn’t in ${fit!.group.name}, so there’s nobody to leave out.`,
+      };
+    }
+    out.push(ms[0]);
   }
 
   const currency = fit?.group.currency ?? ask.currency ?? mostUsedCurrency(groups);
@@ -458,13 +704,19 @@ export function addSpend(ctx: Pick<Ctx, 'db' | 'repo' | 'wallets'>, userId: stri
   if ((making || adding.length > 0) && !ask.confirmed) {
     // A payer not named among the people still gets a share (see below), so they're said here too.
     const payerToo = payer && !fit?.found.some((m) => m.id === payer.id) ? [payer.displayName] : [];
-    const between = andList(['you', ...(fit ? fit.found.map((m) => m.displayName) : []), ...adding, ...payerToo]);
+    const named = [...(fit ? fit.found.map((m) => m.displayName) : []), ...adding];
+    const how =
+      heard.only === 'them'
+        ? named.length === 1
+          ? `all on ${named[0]}`
+          : `split between ${andList(named)}`
+        : `split between ${andList(['you', ...named, ...payerToo])}`;
     const paidBy = payer ? `, paid by ${payer.displayName}` : '';
     return {
       kind: 'confirm',
       say: making
-        ? `Make a new group, ${making}, and add ${money} for ${description}, split between ${between}?`
-        : `Add ${andList(adding)} to ${fit!.group.name}, and ${money} for ${description}${paidBy}, split between ${between}?`,
+        ? `Make a new group, ${making}, and add ${money} for ${description}, ${how}?`
+        : `Add ${andList(adding)} to ${fit!.group.name}, and ${money} for ${description}${paidBy}, ${how}?`,
     };
   }
 
@@ -476,7 +728,7 @@ export function addSpend(ctx: Pick<Ctx, 'db' | 'repo' | 'wallets'>, userId: stri
       group = makeGroup(ctx, userId, making, currency, people);
       const members = repo.members(group.id);
       me = members.find((m) => isHeldBy(m, userId))!;
-      split = members;
+      split = heard.only === 'them' ? members.filter((m) => m.id !== me.id) : members;
     } else {
       group = fit!.group;
       me = fit!.me;
@@ -487,8 +739,16 @@ export function addSpend(ctx: Pick<Ctx, 'db' | 'repo' | 'wallets'>, userId: stri
       });
       group = repo.groupForUser(group.id, userId);
       const named = [...fit!.found, ...added];
-      split = people.length === 0 || everyone ? repo.members(group.id) : [me, ...named];
-      if (payer && !split.some((m) => m.id === payer.id)) split.push(payer);
+      split =
+        heard.only === 'them' && named.length
+          ? named
+          : heard.only === 'me'
+            ? [me]
+            : people.length === 0 || everyone
+              ? repo.members(group.id).filter((m) => !out.some((o) => o.id === m.id))
+              : [me, ...named];
+      // Whoever paid shares it, unless they were left out by name, or it's a debt that's all the speaker's.
+      if (!heard.only && payer && !split.some((m) => m.id === payer.id) && !out.some((o) => o.id === payer.id)) split.push(payer);
     }
     const input = {
       groupId: group.id,
@@ -510,7 +770,7 @@ export function addSpend(ctx: Pick<Ctx, 'db' | 'repo' | 'wallets'>, userId: stri
 
   const members = repo.members(done.group.id);
   const paid = payer ? `, paid by ${payer.displayName}` : '';
-  const split = splitSaid(done.expense, members, done.me, done.group.currency, everyone || people.length === 0);
+  const split = splitSaid(done.expense, members, done.me, done.group.currency, (everyone || people.length === 0) && out.length === 0);
   const say = making
     ? `Made a new group, ${done.group.name}, and added ${money} for ${description}${paid}${split}.`
     : done.added.length
@@ -581,7 +841,7 @@ export function undoLastSpend(ctx: Pick<Ctx, 'db' | 'repo'>, userId: string, ask
 
 // ─── Balances ─────────────────────────────────────────────────────────────
 
-interface MyDebt {
+export interface MyDebt {
   group: Group;
   debt: Debt;
   /** Who the other side is. */
@@ -590,7 +850,7 @@ interface MyDebt {
   owedToMe: boolean;
 }
 
-function myDebts(repo: Repo, userId: string, groups: Group[]): MyDebt[] {
+export function myDebts(repo: Repo, userId: string, groups: Group[]): MyDebt[] {
   return groups.flatMap((group) => {
     const me = repo.memberForUser(group.id, userId);
     if (!me) return [];
@@ -602,14 +862,14 @@ function myDebts(repo: Repo, userId: string, groups: Group[]): MyDebt[] {
   });
 }
 
-const sentenceOf = (d: MyDebt, where = true) => {
+export const sentenceOf = (d: MyDebt, where = true) => {
   const money = formatAmount(d.debt.amount, d.group.currency);
   const there = where ? ` in ${d.group.name}` : '';
   return d.owedToMe ? `${d.other.displayName} owes you ${money}${there}` : `You owe ${d.other.displayName} ${money}${there}`;
 };
 
 /** Totals in each currency: "₹3,200", or "₹3,200 and 15,000 sats". */
-function totals(ds: MyDebt[]): string {
+export function totals(ds: MyDebt[]): string {
   const by = new Map<string, number>();
   for (const d of ds) by.set(d.group.currency, (by.get(d.group.currency) ?? 0) + d.debt.amount);
   return andList([...by].map(([c, n]) => formatAmount(n, c)));
@@ -619,7 +879,11 @@ function totals(ds: MyDebt[]): string {
  * Where the speaker stands: overall, with one person (by name, across every
  * group they share), or in one group. Reading only.
  */
-export function balance(repo: Repo, userId: string, ask: { with?: string; groupId?: string }): AssistantAnswer {
+export function balance(
+  repo: Repo,
+  userId: string,
+  ask: { with?: string; groupId?: string; /** Only what the speaker owes, or only what they're owed. */ side?: 'owe' | 'owed' }
+): AssistantAnswer {
   const groups = groupsOf(repo, userId);
   if (groups.length === 0) return { kind: 'done', say: 'You’re not in any group yet.' };
 
@@ -636,6 +900,20 @@ export function balance(repo: Repo, userId: string, ask: { with?: string; groupI
     const ds = all.filter((d) => membersNamed(name, [d.other]).length > 0);
     if (ds.length === 0) return { kind: 'done', say: `You and ${name} are settled up${g ? ` in ${g.name}` : ''}.`, ...where, youOwe: false };
     return { kind: 'done', say: `${ds.map((d) => sentenceOf(d)).join('. ')}.`, ...where, youOwe: ds.some((d) => !d.owedToMe) };
+  }
+
+  if (ask.side && all.length > 0) {
+    const mine = all.filter((d) => d.owedToMe === (ask.side === 'owed'));
+    const rest = all.filter((d) => d.owedToMe !== (ask.side === 'owed'));
+    const there = g ? ` in ${g.name}` : '';
+    if (mine.length === 0) {
+      const other = ask.side === 'owe' ? `You’re owed ${totals(rest)}` : `You owe ${totals(rest)}`;
+      return { kind: 'done', say: `${ask.side === 'owe' ? 'You don’t owe anyone' : 'Nobody owes you anything'}${there}. ${other}.`, ...where };
+    }
+    const top = [...mine].sort((a, b) => b.debt.amount - a.debt.amount).slice(0, 4);
+    const more = mine.length > top.length ? ` And ${mine.length - top.length} more in Sattle.` : '';
+    const head = mine.length > 1 ? `${ask.side === 'owe' ? 'You owe' : 'You’re owed'} ${totals(mine)} in all${there}. ` : '';
+    return { kind: 'done', say: `${head}${top.map((d) => sentenceOf(d, !g || mine.length === 1)).join('. ')}.${more}`, ...where };
   }
 
   if (g) {
@@ -676,7 +954,10 @@ export function readSettle(text: string): { person?: string; direction?: 'they_p
   const { amount, rest } = readAmount(` ${text.replace(/\s+/g, ' ')} `);
   const s = rest.replace(/\s+/g, ' ').trim();
   const some = amount ? { amount } : {};
-  const NAME = String.raw`([\p{L}][\p{L}'-]*(?:\s+(?!(?:paid|me|us|back|for|in|to|the|all|everything|off|as|up|has)\b)[\p{L}][\p{L}'-]*)?)`;
+  // A name: a word or two, neither of them one of the words a payment is said with.
+  const NOT = String.raw`(?!(?:paid|sent|gave|returned|repaid|transferred|settled|cleared|has|have|had|just|already|is|was|i|we|me|us|my|to|from|with|for|in|on|the|a|an|and|then|all|everything|it|that|money|cash|back|off|as|up)\b)`;
+  const NAME = String.raw`((?<![\p{L}'-])${NOT}[\p{L}][\p{L}'-]*(?:\s+${NOT}[\p{L}][\p{L}'-]*)?)`;
+  const AUX = String.raw`(?:\s+(?:has|have|had|just|already))*`;
   const first = (res: string[]): string | undefined => {
     for (const r of res) {
       const m = new RegExp(r, 'iu').exec(s);
@@ -685,17 +966,20 @@ export function readSettle(text: string): { person?: string; direction?: 'they_p
     return undefined;
   };
   const iPaid = first([
-    String.raw`\b(?:i|we)\s+(?:paid|sent|gave|returned|paid back)\s+(?:back\s+)?${NAME}`,
-    String.raw`^(?:paid|sent)\s+${NAME}`,
+    String.raw`\b(?:i|we)(?:['’]?ve)?${AUX}\s+(?:paid\s+back|paid|sent|gave|returned|repaid|transferred)\s+(?:back\s+)?(?:(?:it|money|cash|everything|all)\s+)?(?:to\s+)?${NAME}`,
+    String.raw`^(?:paid\s+back|paid|sent|gave|repaid|returned)\s+(?:back\s+)?(?:to\s+)?${NAME}`,
   ]);
   if (iPaid) return { person: iPaid, direction: 'i_paid', ...some };
   const theyPaid = first([
-    String.raw`${NAME}\s+(?:paid|sent|gave|returned|paid back)\s+(?:me|us)\b`,
-    String.raw`(?:got|received)\s+(?:it\s+|money\s+)?from\s+${NAME}`,
-    String.raw`^${NAME}\s+(?:paid|has paid|settled|paid up)\b`,
+    String.raw`${NAME}${AUX}\s+(?:paid\s+back|paid|sent|gave|returned|repaid|transferred)\s+(?:(?:it|money|cash|the\s+money|everything)\s+)?(?:back\s+)?(?:to\s+)?(?:me|us)\b`,
+    String.raw`(?:got|received|took|collected)\s+(?:(?:it|money|cash|payment|the\s+money|everything)\s+)?(?:back\s+)?from\s+${NAME}`,
+    String.raw`^${NAME}${AUX}\s+(?:paid|settled|paid up|cleared)\b`,
   ]);
   if (theyPaid) return { person: theyPaid, direction: 'they_paid', ...some };
-  const either = first([String.raw`(?:settle|square|clear|mark)(?:\s+up)?\s+(?:with\s+)?${NAME}`]);
+  // Either way: "settle up with Priya", "I settled with Om", "clear my dues with Aman", "mark Aman as paid".
+  const either = first([
+    String.raw`(?:settled?|squared?|clear(?:ed)?|mark(?:ed)?)(?:\s+up)?(?:\s+(?:my|the|our|all))*(?:\s+(?:dues|debts?|balance|accounts?|everything|it))?\s+(?:with\s+)?${NAME}`,
+  ]);
   if (either) return { person: either, ...some };
   return some;
 }
@@ -794,16 +1078,14 @@ export function startGroup(
   let name = ask.name?.trim();
   let people = typeof ask.people === 'string' ? readNames(ask.people) : (ask.people ?? []).flatMap(readNames);
   if (ask.text) {
-    const m = /^\s*(?:(?:make|create|start|new)\s+)?(?:a\s+)?(?:new\s+)?(?:group\s+)?(?:called\s+|named\s+)?(.+?)(?:\s+(?:with|for)\s+(.+))?\s*$/i.exec(ask.text);
-    if (m) {
-      name ||= m[1].replace(/\s+group$/i, '').trim();
-      if (people.length === 0 && m[2]) people = readNames(m[2]);
-    }
+    const heard = readGroup(ask.text);
+    name ||= heard.name;
+    if (people.length === 0) people = heard.people;
   }
   if (!name) return { kind: 'ask', field: 'description', say: 'What should the group be called?' };
   const groups = repo.groupsForUser(userId);
   const currency = ask.currency ?? mostUsedCurrency(groups);
   const g = transaction(db, () => makeGroup(ctx, userId, name.slice(0, 80), currency, people));
-  const with_ = people.length ? ` with you, ${andList(people)}` : ', with only you in it for now';
+  const with_ = people.length ? ` with ${andList(['you', ...people])}` : ', with only you in it for now';
   return { kind: 'done', say: `Made ${g.name}${with_}.`, groupId: g.id };
 }

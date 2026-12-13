@@ -19,6 +19,12 @@ export interface SiriOpens {
   openGroup: (groupId: string) => void;
   /** Siri asked to pay someone: what the user owes them, in the group it's in. */
   pay: (snapshot: GroupSnapshot, debt: Debt) => void;
+  /**
+   * The account as the server has it now. What Siri did a moment ago (a
+   * spend, a payment) was done there, not in the app, so what the app last
+   * saw may be behind it.
+   */
+  latest: () => Promise<SyncView | null>;
 }
 
 /** Keeps what Siri can pick from in step with `view`, and opens what Siri asks the app to open. */

@@ -29,8 +29,8 @@ struct GroupEntity: AppEntity {
   var subtitle: String?
 
   var displayRepresentation: DisplayRepresentation {
-    if let subtitle { return DisplayRepresentation(title: "\(name)", subtitle: "\(subtitle)") }
-    return DisplayRepresentation(title: "\(name)")
+    if let subtitle { return DisplayRepresentation(title: asSaid(name), subtitle: asSaid(subtitle)) }
+    return DisplayRepresentation(title: asSaid(name))
   }
 
   init(record: AppIntentEntityRecord) {
@@ -74,8 +74,8 @@ struct PersonEntity: AppEntity {
   var subtitle: String?
 
   var displayRepresentation: DisplayRepresentation {
-    if let subtitle { return DisplayRepresentation(title: "\(name)", subtitle: "\(subtitle)") }
-    return DisplayRepresentation(title: "\(name)")
+    if let subtitle { return DisplayRepresentation(title: asSaid(name), subtitle: asSaid(subtitle)) }
+    return DisplayRepresentation(title: asSaid(name))
   }
 
   init(record: AppIntentEntityRecord) {
