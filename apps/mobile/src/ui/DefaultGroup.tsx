@@ -41,8 +41,13 @@ export function useDefaultGroup() {
 
 /** What can be said to Siri, as App Shortcuts lists it (app-intents/SattleShortcuts.swift). */
 const SAY: { say: string; does: string }[] = [
+  {
+    say: 'Ask Sattle',
+    does: 'Then anything, in your own words: “how much do I owe Aman”, “what did we spend in Goa trip”, “dinner 2400 with Priya”',
+  },
   { say: 'Add a spend in Sattle', does: '“Dinner, 2400, with Priya and Aman”, or “split with everyone”' },
   { say: 'Who owes me in Sattle', does: 'Overall, with someone, or in a group' },
+  { say: 'What I spent this month in Sattle', does: 'Or today, this week, last month. “My groups” and “My last expense” too' },
   { say: 'Priya paid me in Sattle', does: 'Marks it paid. “I paid Aman in Sattle” the other way' },
   { say: 'Mark a payment in Sattle', does: '“Priya paid me 500”: part of a debt' },
   { say: 'Pay Aman in Sattle', does: 'Opens what you owe Aman, to pay it' },
@@ -114,7 +119,7 @@ export function DefaultGroupPage() {
         </Card>
         <Text style={[s.caption, { marginTop: space.sm }]}>
           Sattle does it at once and says what it did, and in which group. It asks first only when it has to pick a
-          group for you, add someone to one, or make one.
+          group for you, add someone to one, or make one. If it can’t follow, it says what it can do and asks again.
         </Text>
       </View>
     </View>

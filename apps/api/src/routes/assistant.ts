@@ -1,6 +1,6 @@
 /**
  * Siri's routes, and the default group they lean on. What is said is read,
- * and answered, in ../assistant.ts: every answer is an AssistantAnswer, with
+ * and answered, in ../assistant.ts and ../assistantAsk.ts: every answer is an AssistantAnswer, with
  * a sentence to say. Those come back 200 even when nothing could be done
  * (`unclear`), since Siri is to say why; a request that isn't one, or a group
  * the caller isn't in, is an error as anywhere else.
@@ -15,6 +15,7 @@ import { z } from 'zod';
 
 import type { AppEnv, Ctx } from '../context';
 import { addSpend, balance, settle, startGroup, undoLastSpend } from '../assistant';
+import { TOPICS, ask } from '../assistantAsk';
 import { parse } from '../http';
 import { idempotency } from '../middleware';
 
@@ -52,6 +53,23 @@ const GroupBody = z.object({
   currency: z.enum(['INR', 'USD', 'BTC']).optional(),
 });
 
+/** One turn of a conversation: see AskRequest. */
+const AskBody = z.object({
+  text: said.optional(),
+  hint: z.enum(['spend', 'settle', 'group']).optional(),
+  topic: z.enum(TOPICS).optional(),
+  carry: z.string().max(6000).optional(),
+  groupId: z.string().max(80).optional(),
+  newGroup: z.boolean().optional(),
+  confirmed: z.boolean().optional(),
+  // Zero or less is taken as nothing said, and asked again: "zero" is a thing people say.
+  amount: z.number().min(-1e12).max(1e12).optional(),
+  description: z.string().max(200).optional(),
+  person: z.string().max(80).optional(),
+  tz: z.string().max(64).optional(),
+  canOpen: z.boolean().optional(),
+});
+
 const DefaultGroupBody = z.object({ groupId: z.string().nullable() });
 
 export function assistantRoutes(ctx: Ctx) {
@@ -70,6 +88,13 @@ export function assistantRoutes(ctx: Ctx) {
     repo.setDefaultGroup(user.id, groupId);
     return c.json({ groupId });
   });
+
+  /**
+   * Anything, in the speaker's own words: a spend, a payment, a group, or a
+   * question about what's in Sattle. It answers, or asks for what's missing
+   * and is asked again with the reply. See ask (assistantAsk.ts).
+   */
+  r.post('/assistant/ask', once, async (c) => c.json(ask(ctx, c.get('user').id, parse(AskBody, await c.req.json()))));
 
   /** "Dinner 2400 with Priya and Aman": adds it to the group that fits, and says so. See addSpend. */
   r.post('/assistant/spend', once, async (c) => c.json(addSpend(ctx, c.get('user').id, parse(SpendBody, await c.req.json()))));

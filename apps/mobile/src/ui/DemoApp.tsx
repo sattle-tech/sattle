@@ -207,6 +207,10 @@ function Navigator({
       setRoute({ name: 'group', groupId: group.id });
       setSettling({ debt, members, groupName: group.name, currency: group.currency });
     },
+    latest: async () => {
+      await appData.sync();
+      return appData.getView();
+    },
   };
 
   // Where the open group was reached from. Its own screens (an expense, History, Manage) lead back

@@ -5,7 +5,8 @@ import Foundation
  * Sattle's server, asked with the account's sign-in key (SattleSession). The
  * /assistant routes (apps/api/src/routes/assistant.ts) read what was said and
  * answer with a sentence to say: these only pass words along and say the
- * answer, so what Siri can do is decided, and tested, on the server.
+ * answer, so what Siri can do is decided, and tested, on the server. A new
+ * way of asking for something is a change there, not a new build of the app.
  */
 struct AssistantAnswer: Decodable, Sendable {
   struct Choice: Decodable, Sendable {
@@ -15,11 +16,13 @@ struct AssistantAnswer: Decodable, Sendable {
     let adds: [String]
   }
 
-  /** done, ask, choose_group, confirm or unclear. */
+  /** done, ask, choose_group, confirm, unclear or open. */
   let kind: String
   let say: String
   /** For `ask`: amount, description or person. */
   let field: String?
+  /** For `ask` from /assistant/ask: whether the reply is an amount, or words. */
+  let expects: String?
   let options: [Choice]?
   /** For `choose_group`: the name a new group of the people named would have, when one is offered. */
   let newGroup: String?
@@ -27,6 +30,23 @@ struct AssistantAnswer: Decodable, Sendable {
   let expenseId: String?
   /** For a balance with one person: whether there's anything to pay them. */
   let youOwe: Bool?
+  /** For `confirm`: add, make or remove, which names the button. */
+  let action: String?
+  /** For `open`: pay (what's owed to `name`), group (`groupId`) or app. */
+  let open: String?
+  let name: String?
+  /** From /assistant/ask, with a question: handed back, as it came, with the reply. */
+  let carry: String?
+}
+
+/**
+ * Text made at run time, as a label Siri shows as it is. An interpolated
+ * LocalizedStringResource ("\(name), adding \(who)") reached Siri on a
+ * phone as its format, "%@, adding %@", without the values; one whose key is
+ * the text itself has nothing left to fill in.
+ */
+func asSaid(_ text: String) -> LocalizedStringResource {
+  LocalizedStringResource(stringLiteral: text)
 }
 
 /** Said to the person when something stops an intent. */
@@ -39,7 +59,7 @@ enum SattleError: Error, CustomLocalizedStringResourceConvertible {
     switch self {
     case .signedOut: return "Open Sattle and sign in first."
     case .unreachable: return "I couldn’t reach Sattle. Try again in a moment."
-    case let .said(message): return "\(message)"
+    case let .said(message): return asSaid(message)
     }
   }
 }

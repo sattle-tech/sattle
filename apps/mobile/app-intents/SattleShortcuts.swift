@@ -5,6 +5,13 @@ import AppIntents
  * app, as Siri requires. Phrases with a group or a person in them are learned
  * from the catalogs the app publishes. Ten is as many as Apple allows.
  *
+ * "Ask Sattle" is the one for anything else: it listens to a request in the
+ * speaker's own words, and its questions ("My groups in Sattle", "What I
+ * spent this month in Sattle") need no words after them. Setting the default
+ * group is one of those, so the tenth place could go to it: "Set my default
+ * group in Sattle" still works, and so does "make Goa trip my default group"
+ * said to Ask Sattle. The Set the Default Group action stays in Shortcuts.
+ *
  * Until iOS 27.3, Siri finds an app's actions only through these phrases (no
  * schema domain fits splitting bills), said nearly word for word: "create a
  * group" doesn't reach "Make a group". So each has the ways people say it.
@@ -17,6 +24,23 @@ struct SattleShortcuts: AppShortcutsProvider {
 
   static var appShortcuts: [AppShortcut] {
     AppShortcut(
+      intent: AskIntent(),
+      phrases: [
+        "Ask \(.applicationName)",
+        "Ask \(.applicationName) something",
+        "Ask \(.applicationName) a question",
+        "Talk to \(.applicationName)",
+        "Tell \(.applicationName)",
+        "Hey \(.applicationName)",
+        "\(.applicationName) assistant",
+        "\(\.$topic) in \(.applicationName)",
+        "Ask \(.applicationName) about \(\.$topic)",
+        "\(.applicationName) \(\.$topic)",
+      ],
+      shortTitle: "Ask Sattle",
+      systemImageName: "bubble.left.and.text.bubble.right"
+    )
+    AppShortcut(
       intent: AddSpendIntent(),
       phrases: [
         "Add a spend in \(.applicationName)",
@@ -28,6 +52,15 @@ struct SattleShortcuts: AppShortcutsProvider {
         "Record an expense in \(.applicationName)",
         "Split an expense in \(.applicationName)",
         "Split the bill in \(.applicationName)",
+        "Add a split in \(.applicationName)",
+        "Add split in \(.applicationName)",
+        "New split in \(.applicationName)",
+        "Make a split in \(.applicationName)",
+        "Create a split in \(.applicationName)",
+        "Split money in \(.applicationName)",
+        "Add a bill in \(.applicationName)",
+        "Add spend in \(.applicationName)",
+        "New expense in \(.applicationName)",
         "Add a spend to \(\.$group) in \(.applicationName)",
       ],
       shortTitle: "Add a Spend",
@@ -114,16 +147,6 @@ struct SattleShortcuts: AppShortcutsProvider {
       ],
       shortTitle: "Open a Group",
       systemImageName: "person.3"
-    )
-    AppShortcut(
-      intent: SetDefaultGroupIntent(),
-      phrases: [
-        "Make \(\.$group) my default group in \(.applicationName)",
-        "Set my default group in \(.applicationName)",
-        "Change my default group in \(.applicationName)",
-      ],
-      shortTitle: "Default Group",
-      systemImageName: "star.circle"
     )
     AppShortcut(
       intent: NewGroupIntent(),

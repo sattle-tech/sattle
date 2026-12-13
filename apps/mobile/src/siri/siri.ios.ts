@@ -53,6 +53,9 @@ export function siriSignedOut(): void {
 /** How long a Pay from Siri waits for the account to load before it's too old to act on. */
 const PAY_WAITS_MS = 2 * 60_000;
 
+/** How long a Pay from Siri waits to hear what's owed now, before it goes by what the app last saw. */
+const PAY_ASKS_MS = 4_000;
+
 /** What was last published, so the same catalogs aren't published again on every sync. */
 let published = '';
 /** One publication at a time, in order: an older one can't land over a newer one. */
@@ -97,8 +100,13 @@ export function useSiri(view: SyncView | null | undefined, opens: SiriOpens): vo
       handled.current.add(invocation.id);
       if (invocation.name === 'openGroup' && typeof groupId === 'string') o.openGroup(groupId);
       else if (invocation.name === 'pay' && typeof name === 'string' && v && fresh) {
-        const owed = debtToPay(v, name);
-        if (owed) o.pay(owed.snapshot, owed.debt);
+        // "Dinner 500 with Aman", then "pay Aman": the spend was added on the server, and what the
+        // app last saw doesn't have it. So the debt is read from the account as it is now. If the
+        // server doesn't answer in time, from what the app has, which every way of paying checks again.
+        const asked = o.latest().catch(() => null);
+        const waited = new Promise<null>((done) => setTimeout(() => done(null), PAY_ASKS_MS));
+        const owed = debtToPay((await Promise.race([asked, waited])) ?? current.current.view ?? v, name);
+        if (owed) current.current.opens.pay(owed.snapshot, owed.debt);
       } else if (invocation.name !== 'openGroup' && invocation.name !== 'pay') {
         console.warn('Siri asked for something this version of Sattle doesn’t know', invocation.name);
       }

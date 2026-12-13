@@ -5,50 +5,229 @@ import Foundation
 /**
  * What Siri can do in Sattle, on iOS 27 and later.
  *
- * Each intent hands what was said to Sattle's server (SattleAPI), which does
- * it, or asks the one thing it needs, and these say its answer. Anything that
- * fits one group is done at once and said back with the group's name, so the
- * person hears where it went; a question comes only when a group has to be
- * picked, or someone added to one, or one made. Paying needs the app (UPI or
- * a wallet), and so does opening a group: those two open it.
+ * Whatever is said in the speaker's own words (a spend, a payment, a new
+ * group, a question) goes to one place on Sattle's server, POST
+ * /assistant/ask, which works out what's wanted and does it, answers it, or
+ * asks for the one thing it needs. These say its sentences, listen, and hand
+ * the reply back (`converse`). So a request made at the wrong phrase still
+ * lands: "how much do I owe Priya", said at "What did you spend?", is
+ * answered. And nothing ends in "I didn't get that": the server says what it
+ * can do and asks again.
+ *
+ * Anything that fits one group is done at once and said back with the
+ * group's name, so the person hears where it went. A question comes only
+ * when a group has to be picked, and a yes is asked for only before someone
+ * is added to a group, a group is made, or a spend is removed. Paying needs
+ * the app (UPI or a wallet), and so does opening a group: those open it.
+ *
+ * The intents that take a person or a group already picked (Someone Paid Me,
+ * Check Balances, Pay Someone and the rest) ask their own routes, as before.
  *
  * Every intent asks for an unlocked phone: these are someone's debts.
  */
 
-/** Asks the server again, with what it asked for added, until it has done it or can't. */
+/** An intent that may have to ask which group. */
 @available(iOS 27.0, *)
-private protocol Conversation: AppIntent {}
+private protocol Choosing: AppIntent {}
 
 @available(iOS 27.0, *)
-extension Conversation {
+extension Choosing {
   /**
    * Picks a group from those the server offers, and a new group when it
-   * offers one. Returns the body to ask again with, or nil when the person
-   * chose neither.
+   * offers one. Returns what to answer with, or nil when the person chose
+   * neither.
    */
-  func choose(_ answer: AssistantAnswer, in body: [String: Any]) async throws -> [String: Any]? {
+  func choose(_ answer: AssistantAnswer) async throws -> [String: Any]? {
     let groups = Array((answer.options ?? []).prefix(8))
     var options = groups.map { g in
-      IntentChoiceOption(title: g.adds.isEmpty ? "\(g.name)" : "\(g.name), adding \(and(g.adds))")
+      IntentChoiceOption(title: asSaid(g.adds.isEmpty ? g.name : "\(g.name), adding \(and(g.adds))"))
     }
-    if let newGroup = answer.newGroup { options.append(IntentChoiceOption(title: "A new group with \(newGroup)")) }
+    if let newGroup = answer.newGroup { options.append(IntentChoiceOption(title: asSaid("A new group with \(newGroup)"))) }
     options.append(.cancel)
     let picked = try await requestChoice(between: options, dialog: "\(answer.say)")
     guard let index = options.firstIndex(of: picked), picked != .cancel else { return nil }
-    var next = body
-    if index < groups.count {
-      next["groupId"] = groups[index].id
-    } else {
-      next["newGroup"] = true
-    }
-    return next
+    return index < groups.count ? ["groupId": groups[index].id] : ["newGroup": true]
   }
 }
+
+/** An intent that talks with the server until it has done what was asked, or answered it. */
+@available(iOS 27.0, *)
+private protocol Conversation: Choosing {
+  /** Says a question and hears the reply, as words. */
+  func heard(_ question: String) async throws -> String
+  /** Says a question and hears an amount. Nil where the intent has no amount to hear: the reply is then heard as words. */
+  func heardAmount(_ question: String) async throws -> Double?
+}
+
+@available(iOS 27.0, *)
+extension Conversation {
+  func heardAmount(_ question: String) async throws -> Double? { nil }
+
+  /**
+   * The conversation. `first` is what's known at the start: the words, which
+   * phrase started it (`hint`), a question that needs no words (`topic`).
+   * Each answer either ends it, with a sentence to say, or asks something:
+   * the reply goes back with `carry`, the half-finished request as the
+   * server handed it over. Returns the last sentence.
+   */
+  @MainActor
+  func converse(_ first: [String: Any]) async throws -> String {
+    var body = first
+    for _ in 0..<12 {
+      // With every turn: where "today" is, and whether the app can be opened from here.
+      let canOpen = systemContext.currentMode.canContinueInForeground
+      body["tz"] = TimeZone.current.identifier
+      body["canOpen"] = canOpen
+      let answer = try await SattleAPI.assistant("POST", "/assistant/ask", body: body)
+
+      var reply: [String: Any] = [:]
+      switch answer.kind {
+      case "ask":
+        if answer.expects == "amount", let amount = try await heardAmount(answer.say) {
+          reply["amount"] = amount
+        } else {
+          reply["text"] = try await heard(answer.say)
+        }
+      case "choose_group":
+        guard let picked = try await choose(answer) else { return "Okay, nothing changed." }
+        reply = picked
+      case "confirm":
+        try await requestConfirmation(actionName: button(answer.action), dialog: "\(answer.say)")
+        reply["confirmed"] = true
+      case "open":
+        if canOpen { try await continueInForeground(alwaysConfirm: false) }
+        if answer.open == "pay", let name = answer.name {
+          await AppIntentDispatcher.shared.dispatch(name: "pay", params: ["name": .string(name)])
+        } else if answer.open == "group", let groupId = answer.groupId {
+          await AppIntentDispatcher.shared.dispatch(name: "openGroup", params: ["groupId": .string(groupId)])
+        }
+        return answer.say
+      default:
+        return answer.say
+      }
+      // A question with nothing to hand back can't be answered: its sentence is all there is.
+      guard let carry = answer.carry else { return answer.say }
+      reply["carry"] = carry
+      body = reply
+    }
+    throw SattleError.said("That took more steps than I can follow. Do it in Sattle.")
+  }
+}
+
+/** The button a yes is asked with: Add, Create, or Remove against Keep. */
+@available(iOS 27.0, *)
+private func button(_ action: String?) -> ConfirmationActionName {
+  switch action {
+  case "make": return .create
+  case "remove": return removeOrKeep
+  default: return .add
+  }
+}
+
+@available(iOS 27.0, *)
+private let removeOrKeep = ConfirmationActionName.custom(
+  acceptLabel: "Remove", acceptAlternatives: ["Delete it", "Take it back"],
+  denyLabel: "Keep", denyAlternatives: ["Keep it"], destructive: true)
 
 /** "Priya", "Priya and Aman", "Priya, Aman and Om". */
 private func and(_ names: [String]) -> String {
   guard names.count > 1 else { return names.first ?? "" }
   return names.dropLast().joined(separator: ", ") + " and " + names.last!
+}
+
+// MARK: - Anything, in the speaker's own words
+
+/** A question that needs no words after it: "My groups in Sattle". The raw value is the server's name for it. */
+@available(iOS 27.0, *)
+enum AskTopic: String, AppEnum, CaseIterable {
+  case groups
+  case lastSpend = "last_spend"
+  case recentSpends = "recent_spends"
+  case spentToday = "spent_today"
+  case spentThisWeek = "spent_this_week"
+  case spentThisMonth = "spent_this_month"
+  case spentLastMonth = "spent_last_month"
+  case payments
+  case defaultGroup = "default_group"
+  case setDefaultGroup = "set_default_group"
+  case help
+
+  static let typeDisplayRepresentation: TypeDisplayRepresentation = "Question"
+
+  /** Each with the other ways it's said: Siri matches a phrase by these. */
+  static let caseDisplayRepresentations: [AskTopic: DisplayRepresentation] = [
+    .groups: DisplayRepresentation(
+      title: "My groups", synonyms: ["What groups am I in", "Which groups am I in", "List my groups", "Show my groups"]),
+    .lastSpend: DisplayRepresentation(
+      title: "My last expense", synonyms: ["My last spend", "What was my last expense", "What did I add last", "The last expense"]),
+    .recentSpends: DisplayRepresentation(
+      title: "Recent expenses", synonyms: ["My recent expenses", "Recent spends", "Latest expenses", "Show my expenses"]),
+    .spentToday: DisplayRepresentation(
+      title: "What I spent today", synonyms: ["What did I spend today", "How much did I spend today", "Today’s expenses", "Spending today"]),
+    .spentThisWeek: DisplayRepresentation(
+      title: "What I spent this week",
+      synonyms: ["What did I spend this week", "How much did I spend this week", "This week’s expenses", "Spending this week"]),
+    .spentThisMonth: DisplayRepresentation(
+      title: "What I spent this month",
+      synonyms: ["What did I spend this month", "How much did I spend this month", "This month’s expenses", "Spending this month"]),
+    .spentLastMonth: DisplayRepresentation(
+      title: "What I spent last month",
+      synonyms: ["What did I spend last month", "How much did I spend last month", "Last month’s expenses", "Spending last month"]),
+    .payments: DisplayRepresentation(
+      title: "Recent payments", synonyms: ["My payments", "My recent payments", "Payment history", "Show my payments"]),
+    .defaultGroup: DisplayRepresentation(
+      title: "My default group", synonyms: ["What’s my default group", "Which is my default group", "What is my default group"]),
+    .setDefaultGroup: DisplayRepresentation(
+      title: "Set my default group", synonyms: ["Change my default group", "Pick my default group", "Choose my default group"]),
+    .help: DisplayRepresentation(
+      title: "What can you do", synonyms: ["Help", "What can I say", "What can I ask", "What can I do"]),
+  ]
+}
+
+@available(iOS 27.0, *)
+struct AskIntent: AppIntent, Conversation {
+  static let title: LocalizedStringResource = "Ask Sattle"
+  static let description = IntentDescription(
+    "Say it in your own words: a spend, a payment, a new group, or a question about who owes what, what was spent, and who’s in a group. Sattle does it or answers, and asks for whatever is missing."
+  )
+  static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
+  /** Starts out of sight, and opens Sattle only for what needs the app. */
+  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+
+  @Parameter(title: "Question", description: "One that needs no words: your groups, your last expense, what you spent this month.")
+  var topic: AskTopic?
+
+  @Parameter(
+    title: "Request",
+    description: "What to do or to tell you. For example: dinner 2400 with Priya, or how much do I owe Aman."
+  )
+  var request: String?
+
+  @Parameter(title: "Amount", description: "For when Sattle asks how much.")
+  var amount: Double?
+
+  static var parameterSummary: some ParameterSummary {
+    Summary("Ask Sattle \(\.$request)") {
+      \.$topic
+      \.$amount
+    }
+  }
+
+  func heard(_ question: String) async throws -> String { try await $request.requestValue("\(question)") }
+  func heardAmount(_ question: String) async throws -> Double? { try await $amount.requestValue("\(question)") }
+
+  @MainActor
+  func perform() async throws -> some IntentResult & ProvidesDialog {
+    // With neither a question nor a request, the server asks what's wanted.
+    var first: [String: Any] = [:]
+    if let topic {
+      first["topic"] = topic.rawValue
+    } else if let request {
+      first["text"] = request
+      if let amount { first["amount"] = amount }
+    }
+    return .result(dialog: "\(try await converse(first))")
+  }
 }
 
 // MARK: - Adding a spend
@@ -60,6 +239,8 @@ struct AddSpendIntent: AppIntent, Conversation {
     "Adds a spend, split equally, to the group it fits: the one everyone you name is in, or your default group. Sattle says what it added, and where."
   )
   static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
+  /** Starts out of sight, and opens Sattle only if what's said turns out to need the app. */
+  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
 
   @Parameter(
     title: "Spend",
@@ -84,30 +265,16 @@ struct AddSpendIntent: AppIntent, Conversation {
     }
   }
 
-  func perform() async throws -> some IntentResult & ProvidesDialog {
-    var body: [String: Any] = ["text": spend]
-    if let group { body["groupId"] = group.id }
-    if let amount { body["amount"] = amount }
-    if let forWhat { body["description"] = forWhat }
+  func heard(_ question: String) async throws -> String { try await $spend.requestValue("\(question)") }
+  func heardAmount(_ question: String) async throws -> Double? { try await $amount.requestValue("\(question)") }
 
-    for _ in 0..<6 {
-      let answer = try await SattleAPI.assistant("POST", "/assistant/spend", body: body)
-      switch answer.kind {
-      case "ask" where answer.field == "amount":
-        body["amount"] = try await $amount.requestValue("\(answer.say)")
-      case "ask":
-        body["description"] = try await $forWhat.requestValue("\(answer.say)")
-      case "choose_group":
-        guard let next = try await choose(answer, in: body) else { return .result(dialog: "Okay, I didn’t add it.") }
-        body = next
-      case "confirm":
-        try await requestConfirmation(actionName: .add, dialog: "\(answer.say)")
-        body["confirmed"] = true
-      default:
-        return .result(dialog: "\(answer.say)")
-      }
-    }
-    throw SattleError.said("I couldn’t add that. Add it in Sattle.")
+  @MainActor
+  func perform() async throws -> some IntentResult & ProvidesDialog {
+    var first: [String: Any] = ["text": spend, "hint": "spend"]
+    if let group { first["groupId"] = group.id }
+    if let amount { first["amount"] = amount }
+    if let forWhat { first["description"] = forWhat }
+    return .result(dialog: "\(try await converse(first))")
   }
 }
 
@@ -120,10 +287,7 @@ struct UndoLastSpendIntent: AppIntent {
   func perform() async throws -> some IntentResult & ProvidesDialog {
     let answer = try await SattleAPI.assistant("POST", "/assistant/undo-spend", body: [:])
     guard answer.kind == "confirm", let expenseId = answer.expenseId else { return .result(dialog: "\(answer.say)") }
-    let remove = ConfirmationActionName.custom(
-      acceptLabel: "Remove", acceptAlternatives: ["Delete it", "Take it back"],
-      denyLabel: "Keep", denyAlternatives: ["Keep it"], destructive: true)
-    try await requestConfirmation(actionName: remove, dialog: "\(answer.say)")
+    try await requestConfirmation(actionName: removeOrKeep, dialog: "\(answer.say)")
     let done = try await SattleAPI.assistant("POST", "/assistant/undo-spend", body: ["expenseId": expenseId, "confirmed": true])
     return .result(dialog: "\(done.say)")
   }
@@ -159,11 +323,12 @@ struct BalanceIntent: AppIntent {
 // MARK: - Marking a debt paid
 
 /**
- * Marks it at once, as Mark as settled does in the app. Asks which group only
- * when it has to, and, through `fill`, for whom or how much when that wasn't said.
+ * For the two that are given the person and which way it went: marks it at
+ * once, as Mark as settled does in the app. Asks which group only when it
+ * has to, and, through `fill`, how much when the server asks.
  */
 @available(iOS 27.0, *)
-private func markPaid<I: Conversation>(
+private func markPaid<I: Choosing>(
   _ intent: I,
   _ first: [String: Any],
   fill: (AssistantAnswer) async throws -> [String: Any]?
@@ -173,8 +338,8 @@ private func markPaid<I: Conversation>(
     let answer = try await SattleAPI.assistant("POST", "/assistant/settle", body: body)
     switch answer.kind {
     case "choose_group":
-      guard let next = try await intent.choose(answer, in: body) else { return "Okay, I didn’t mark anything." }
-      body = next
+      guard let picked = try await intent.choose(answer) else { return "Okay, I didn’t mark anything." }
+      body.merge(picked) { _, new in new }
     case "ask":
       guard let more = try await fill(answer) else { return answer.say }
       body.merge(more) { _, new in new }
@@ -199,6 +364,7 @@ struct RecordPaymentIntent: AppIntent, Conversation {
     "Marks a debt paid, all of it or part: “Priya paid me 500”, or “I paid Aman”. It can be undone in Sattle."
   )
   static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
+  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
 
   @Parameter(
     title: "Payment",
@@ -220,20 +386,20 @@ struct RecordPaymentIntent: AppIntent, Conversation {
     }
   }
 
+  func heard(_ question: String) async throws -> String { try await $payment.requestValue("\(question)") }
+  func heardAmount(_ question: String) async throws -> Double? { try await $amount.requestValue("\(question)") }
+
+  @MainActor
   func perform() async throws -> some IntentResult & ProvidesDialog {
-    var body: [String: Any] = ["text": payment]
-    if let who { body["person"] = who }
-    if let amount { body["amount"] = amount }
-    let said = try await markPaid(self, body) { answer in
-      if answer.field == "person" { return ["person": try await $who.requestValue("\(answer.say)")] }
-      return try await amountAsked(answer) { try await $amount.requestValue("\($0)") }
-    }
-    return .result(dialog: "\(said)")
+    var first: [String: Any] = ["text": payment, "hint": "settle"]
+    if let who { first["person"] = who }
+    if let amount { first["amount"] = amount }
+    return .result(dialog: "\(try await converse(first))")
   }
 }
 
 @available(iOS 27.0, *)
-struct TheyPaidMeIntent: AppIntent, Conversation {
+struct TheyPaidMeIntent: AppIntent, Choosing {
   static let title: LocalizedStringResource = "Someone Paid Me"
   static let description = IntentDescription("Marks what someone owes you paid: all of it, or the amount given. It can be undone in Sattle.")
   static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
@@ -259,7 +425,7 @@ struct TheyPaidMeIntent: AppIntent, Conversation {
 }
 
 @available(iOS 27.0, *)
-struct IPaidIntent: AppIntent, Conversation {
+struct IPaidIntent: AppIntent, Choosing {
   static let title: LocalizedStringResource = "I Paid Someone"
   static let description = IntentDescription("Marks what you owe someone paid: all of it, or the amount given. It can be undone in Sattle.")
   static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
@@ -350,10 +516,11 @@ struct SetDefaultGroupIntent: AppIntent {
 }
 
 @available(iOS 27.0, *)
-struct NewGroupIntent: AppIntent {
+struct NewGroupIntent: AppIntent, Conversation {
   static let title: LocalizedStringResource = "Make a Group"
-  static let description = IntentDescription("Makes a group, with the people you name in it.")
+  static let description = IntentDescription("Makes a group, with the people you name in it, once you say yes to its name and who’s in it.")
   static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
+  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
 
   @Parameter(
     title: "Group",
@@ -362,8 +529,10 @@ struct NewGroupIntent: AppIntent {
   )
   var group: String
 
+  func heard(_ question: String) async throws -> String { try await $group.requestValue("\(question)") }
+
+  @MainActor
   func perform() async throws -> some IntentResult & ProvidesDialog {
-    let answer = try await SattleAPI.assistant("POST", "/assistant/group", body: ["text": group])
-    return .result(dialog: "\(answer.say)")
+    .result(dialog: "\(try await converse(["text": group, "hint": "group"]))")
   }
 }

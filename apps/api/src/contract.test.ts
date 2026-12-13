@@ -38,6 +38,7 @@ describe('auth boundary', () => {
     expect((await call('GET', '/me/default-group')).status).toBe(401);
     expect((await call('GET', '/assistant/balance')).status).toBe(401);
     expect((await call('POST', '/assistant/spend', { text: 'dinner 600' })).status).toBe(401);
+    expect((await call('POST', '/assistant/ask', { text: 'how much do I owe' })).status).toBe(401);
     expect((await call('GET', '/health')).status).toBe(200);
     expect((await call('GET', '/s/demo')).status).not.toBe(401);
     expect((await call('POST', '/s/demo/open')).status).not.toBe(401);
