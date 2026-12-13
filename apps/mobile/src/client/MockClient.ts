@@ -1041,11 +1041,12 @@ export class MockClient implements SattleClient {
     });
   }
 
-  payFromGroupLink(token: string, ref: string, idempotencyKey?: string) {
+  payFromGroupLink(token: string, ref: string, amount?: number, idempotencyKey?: string) {
     return this.call(() => {
       const link = this.findGroupLink(token);
-      const debt = this.debtsOf(link.groupId).find((d) => this.debtRef(token, d) === ref);
-      if (!debt) throw new SattleError('link_expired', 'This has already been settled.');
+      const owed = this.debtsOf(link.groupId).find((d) => this.debtRef(token, d) === ref);
+      if (!owed) throw new SattleError('link_expired', 'This has already been settled.');
+      const debt = partOf(owed, amount);
       const payee = this.members.find((m) => m.id === debt.toMemberId)!;
       if (!this.payableIn(this.findGroup(link.groupId), payee)) {
         throw new SattleError('member_cannot_receive', `${payee.displayName} has nowhere to receive this yet.`);
@@ -1104,12 +1105,15 @@ export class MockClient implements SattleClient {
     });
   }
 
-  groupLinkPaidByUpi(token: string, ref: string, idempotencyKey?: string) {
-    return this.call(() => this.sayPaidFromGroupLink(this.groupLinkUpiDebt(token, ref).debt, false), idempotencyKey);
+  groupLinkPaidByUpi(token: string, ref: string, amount?: number, idempotencyKey?: string) {
+    return this.call(
+      () => this.sayPaidFromGroupLink(partOf(this.groupLinkUpiDebt(token, ref).debt, amount), false),
+      idempotencyKey
+    );
   }
 
   /** Same rule as the server: any debt to someone who has joined, whatever they've set up to get paid. */
-  markPaidFromGroupLink(token: string, ref: string, idempotencyKey?: string) {
+  markPaidFromGroupLink(token: string, ref: string, amount?: number, idempotencyKey?: string) {
     return this.call(() => {
       const link = this.findGroupLink(token);
       const debt = this.debtsOf(link.groupId).find((d) => this.debtRef(token, d) === ref);
@@ -1121,11 +1125,11 @@ export class MockClient implements SattleClient {
           `${payee.displayName} hasn’t joined Sattle, so it can’t be marked from here. Settle with them directly.`
         );
       }
-      this.sayPaidFromGroupLink(debt, true);
+      this.sayPaidFromGroupLink(partOf(debt, amount), true);
     }, idempotencyKey);
   }
 
-  /** The page's word on a debt, as the server's sayPaid: settled at once, all of it, marked as said on a link. */
+  /** The page's word on a debt, as the server's sayPaid: settled at once, all of it or the part said, marked as said on a link. */
   private sayPaidFromGroupLink(debt: Debt, anotherWay: boolean) {
     if (
       this.settlements.some(
@@ -1625,4 +1629,12 @@ function randomHex(len: number) {
   let out = '';
   for (let i = 0; i < len; i++) out += Math.floor(Math.random() * 16).toString(16);
   return out;
+}
+
+/** All of a debt, or the part a group page asked for, as the server's partOf. */
+function partOf(debt: Debt, amount: number | undefined): Debt {
+  if (amount === undefined) return debt;
+  if (!Number.isInteger(amount) || amount <= 0) throw new SattleError('invalid_input', 'amount: must be a positive whole number');
+  if (amount > debt.amount) throw new SattleError('conflict', 'That’s more than is owed. Refresh and try again.');
+  return { ...debt, amount };
 }

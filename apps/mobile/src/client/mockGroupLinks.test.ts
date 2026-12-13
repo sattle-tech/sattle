@@ -169,6 +169,25 @@ describe('MockClient group links', () => {
     expect(settled.recordedByMemberId).toBeUndefined();
   });
 
+  it('pays part of a debt from the page, any of the three ways, and the rest stays owed, as the server does', async () => {
+    const c = client();
+    await c.setUpiId('yash@okaxis');
+    const fromPriya = async () => (await c.getGroupGuestView('demo-group')).debts.find((d) => d.from === 'Priya' && d.to === 'Yash')!;
+    const debt = await fromPriya();
+    expect(debt.amount).toBeGreaterThan(300);
+
+    await expect(c.markPaidFromGroupLink('demo-group', debt.ref, debt.amount + 1)).rejects.toMatchObject({ code: 'conflict' });
+    await expect(c.markPaidFromGroupLink('demo-group', debt.ref, 0)).rejects.toMatchObject({ code: 'invalid_input' });
+    await c.markPaidFromGroupLink('demo-group', debt.ref, 100);
+    await c.groupLinkPaidByUpi('demo-group', debt.ref, 100);
+    expect(await fromPriya()).toMatchObject({ ref: debt.ref, amount: debt.amount - 200 });
+
+    const { token } = await c.payFromGroupLink('demo-group', debt.ref, 100);
+    expect((await c.payFromGroupLink('demo-group', debt.ref, 100)).token).toBe(token);
+    expect((await c.payFromGroupLink('demo-group', debt.ref)).token).not.toBe(token);
+    expect((await c.openPayLink(token)).amount).toBe(100);
+  });
+
   it('won’t mark a debt while a Lightning payment for it is under way, as the server won’t', async () => {
     const c = client();
     const debt = (await c.getGroupGuestView('demo-group')).debts.find((d) => d.from === 'Priya' && d.payable)!;

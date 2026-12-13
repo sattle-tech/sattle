@@ -72,6 +72,9 @@ class TimedOut extends SattleError {
  */
 const WALLET_TIMEOUT_MS = 40_000;
 
+/** What a group page sends to pay part of a debt: nothing, for all of it, which is what the server takes it as. */
+const partBody = (amount: number | undefined) => (amount === undefined ? undefined : { amount });
+
 let extraHeaders: () => Record<string, string> = () => ({});
 /**
  * Headers every request carries besides its own: which install and session
@@ -366,30 +369,30 @@ export class ApiClient implements SattleClient {
   getGroupGuestView(token: string) {
     return this.request<GroupGuestView>('GET', `/g/${encodeURIComponent(token)}`);
   }
-  payFromGroupLink(token: string, ref: string, idempotencyKey = newIdempotencyKey()) {
+  payFromGroupLink(token: string, ref: string, amount?: number, idempotencyKey = newIdempotencyKey()) {
     return this.request<{ token: string }>(
       'POST',
       `/g/${encodeURIComponent(token)}/debts/${encodeURIComponent(ref)}/pay-link`,
-      undefined,
+      partBody(amount),
       idempotencyKey
     );
   }
   getGroupLinkUpi(token: string, ref: string) {
     return this.request<UpiPayee>('GET', `/g/${encodeURIComponent(token)}/debts/${encodeURIComponent(ref)}/upi`);
   }
-  async groupLinkPaidByUpi(token: string, ref: string, idempotencyKey = newIdempotencyKey()) {
+  async groupLinkPaidByUpi(token: string, ref: string, amount?: number, idempotencyKey = newIdempotencyKey()) {
     await this.request(
       'POST',
       `/g/${encodeURIComponent(token)}/debts/${encodeURIComponent(ref)}/paid-by-upi`,
-      undefined,
+      partBody(amount),
       idempotencyKey
     );
   }
-  async markPaidFromGroupLink(token: string, ref: string, idempotencyKey = newIdempotencyKey()) {
+  async markPaidFromGroupLink(token: string, ref: string, amount?: number, idempotencyKey = newIdempotencyKey()) {
     await this.request(
       'POST',
       `/g/${encodeURIComponent(token)}/debts/${encodeURIComponent(ref)}/paid-another-way`,
-      undefined,
+      partBody(amount),
       idempotencyKey
     );
   }

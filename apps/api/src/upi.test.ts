@@ -508,6 +508,20 @@ describe('UPI on a group link', () => {
     expect(made.recordedByMemberId).toBeUndefined();
   });
 
+  it('settles part of it when the page says how much was paid, and the rest stays owed', async () => {
+    const { call, base, riya, token, mAman, view, debtOf, debts, count } = await shared();
+    const { ref } = await debtOf('Aman');
+    const path = `/g/${token}/debts/${ref}/paid-by-upi`;
+    expect(await call('POST', path, { amount: 1001 })).toMatchObject({ status: 409, body: { code: 'conflict' } });
+    expect(count('settlements')).toBe(0);
+
+    expect((await call('POST', path, { amount: 250 })).status).toBe(201);
+    const [made] = (await call<Settlement[]>('GET', `${base}/settlements`, undefined, riya.token)).body;
+    expect(made).toMatchObject({ fromMemberId: mAman, amount: 250, rail: 'upi', note: 'Paid by UPI', viaLink: true });
+    expect((await debts()).find((d) => d.fromMemberId === mAman)?.amount).toBe(750);
+    expect((await view()).debts.find((d) => d.ref === ref)?.amount).toBe(750);
+  });
+
   it('can be undone by the person owed, and the page can then say it again', async () => {
     const { call, base, riya, view, say } = await shared();
     await say('Aman');

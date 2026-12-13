@@ -218,12 +218,13 @@ export interface SattleClient {
   /** Public. What the group page shows. Throws `not_found` for a link that was replaced or turned off. */
   getGroupGuestView(token: string): Promise<GroupGuestView>;
   /**
-   * Public. Someone on the group page chose the debt `ref` to pay. Returns the
-   * token of a pay link for it; open that like any pay link. Throws
-   * `link_expired` if the debt is gone, `member_cannot_receive` if the person
-   * owed has nowhere to receive.
+   * Public. Someone on the group page chose the debt `ref` to pay: all of it,
+   * or the part `amount`. Returns the token of a pay link for that; open it
+   * like any pay link. Throws `link_expired` if the debt is gone,
+   * `member_cannot_receive` if the person owed has nowhere to receive,
+   * `conflict` for more than is owed.
    */
-  payFromGroupLink(token: string, ref: string, idempotencyKey?: string): Promise<{ token: string }>;
+  payFromGroupLink(token: string, ref: string, amount?: number, idempotencyKey?: string): Promise<{ token: string }>;
   /**
    * Public. Where to pay the debt `ref` by UPI, when the person owed allows it
    * from shared links (the debt's `upi`). Throws `member_cannot_receive` when
@@ -231,19 +232,21 @@ export interface SattleClient {
    */
   getGroupLinkUpi(token: string, ref: string): Promise<UpiPayee>;
   /**
-   * Public. Says the debt `ref` was paid by UPI. That settles it at once; the
-   * person owed can undo it if it never arrived.
+   * Public. Says the debt `ref` was paid by UPI: all of it, or the part
+   * `amount`. That settles it at once; the person owed can undo it if it
+   * never arrived. Throws `conflict` for more than is owed.
    */
-  groupLinkPaidByUpi(token: string, ref: string, idempotencyKey?: string): Promise<void>;
+  groupLinkPaidByUpi(token: string, ref: string, amount?: number, idempotencyKey?: string): Promise<void>;
   /**
-   * Public. Marks the debt `ref` as paid another way: cash, or UPI to the
-   * person's phone number. Needs no UPI ID or Lightning address, only the
-   * debt's `markable`, which says the person owed has joined, so someone can
-   * undo it if it never arrived. It settles the debt at once. Throws
-   * `conflict` when they haven't joined or a Lightning payment for it is
-   * under way, `link_expired` if the debt is gone.
+   * Public. Marks the debt `ref` as paid another way, all of it or the part
+   * `amount`: cash, or UPI to the person's phone number. Needs no UPI ID or
+   * Lightning address, only the debt's `markable`, which says the person owed
+   * has joined, so someone can undo it if it never arrived. It settles the
+   * debt at once. Throws `conflict` when they haven't joined, for more than
+   * is owed, or while a Lightning payment for it is under way, `link_expired`
+   * if the debt is gone.
    */
-  markPaidFromGroupLink(token: string, ref: string, idempotencyKey?: string): Promise<void>;
+  markPaidFromGroupLink(token: string, ref: string, amount?: number, idempotencyKey?: string): Promise<void>;
 
   // -- changing and removing ------------------------------------------------
   //

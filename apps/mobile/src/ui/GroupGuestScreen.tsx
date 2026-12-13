@@ -21,6 +21,11 @@
  * else's is allowed. In a group kept in dollars nothing can be paid from
  * here (settledByMarking), so Mark as paid is all there is.
  *
+ * Each of those asks how much first, as Settle up does in the app: all of
+ * it, which is where it starts, or part of it, typed in (SettleAmount). The
+ * UPI app opens, the QR is made and the pay page's invoice is minted for
+ * that much, and the rest stays owed, under the same debt on this page.
+ *
  * It is also the way in. Join group, at the top beside the group's name,
  * opens /join/<token>, with the same token, where someone says which of the
  * people in the group they are and is in, or asks to be, if the group
@@ -54,6 +59,7 @@ import { useActionKeys, useClient, useRead } from '../react/SattleProvider';
 import { useBackFromUpi } from '../react/useBackFromUpi';
 import { useBack } from './backNavigation';
 import { GuestPayScreen } from './GuestPayScreen';
+import { SettleAmount, useAmountChoice } from './SettleAmount';
 import { copyToPayLine, UpiPanel } from './UpiPanel';
 import { Amount, Avatar, Button, Card, Divider, ErrorState, Loading, Screen, SectionLabel } from './primitives';
 import { makeStyles, radius, space, type, useColors } from './theme';
@@ -68,6 +74,19 @@ export interface GroupGuestScreenProps {
 }
 
 const REFRESH_MS = 4000;
+
+/**
+ * What useBackFromUpi keeps of the debt someone left to pay in a UPI app: its
+ * ref, and the part, when it was part, so a tab reloaded meanwhile still asks
+ * about the amount they paid.
+ */
+const leftFor = (ref: string, part: number | undefined) => (part === undefined ? ref : `${ref}@${part}`);
+const cameBackFrom = (left: string | null) => {
+  if (left === null) return null;
+  const [ref, part] = left.split('@');
+  return { ref, part: part ? Number(part) : undefined };
+};
+
 /** Who the link offers to join as is asked for again, on coming back to this page, only once it's this old. */
 const JOIN_AHEAD_FRESH_MS = 30_000;
 
@@ -92,8 +111,8 @@ export function GroupGuestScreen({ token, onBack, onJoin }: GroupGuestScreenProp
     },
     [token, onJoin === undefined]
   );
-  /** The pay link for the debt being paid. While set, the pay page is up. */
-  const [paying, setPaying] = useState<string | null>(null);
+  /** The pay link for the debt being paid, and whether it is for part of it. While set, the pay page is up. */
+  const [paying, setPaying] = useState<{ token: string; part: boolean } | null>(null);
   const [starting, setStarting] = useState<string | null>(null);
   // A ref as well as the state: two taps can land before the state has updated.
   const settling = useRef(false);
@@ -104,10 +123,16 @@ export function GroupGuestScreen({ token, onBack, onJoin }: GroupGuestScreenProp
   const [saying, setSaying] = useState(false);
   /** The debt whose Mark as paid is asking "paid another way?". */
   const [marking, setMarking] = useState<string | null>(null);
-  /** The debt just said to be paid here, which settled it: it has gone from the list, so the page says what happened. */
-  const [said, setSaid] = useState<Pick<GroupGuestDebt, 'from' | 'to' | 'amount'> | null>(null);
+  /** The debt whose Pay with Lightning is asking how much, before the pay page. */
+  const [lightning, setLightning] = useState<string | null>(null);
+  /**
+   * What was just said to be paid here. All of it settles the debt, which goes from the list; part
+   * of it leaves `left` owed under it. Either way the page says what happened.
+   */
+  const [said, setSaid] = useState<{ from: string; to: string; amount: number; left: number } | null>(null);
   /** The debt someone left this page to pay in a UPI app, once they're back: the one to ask about. */
   const back = useBackFromUpi(`g/${token}`);
+  const cameBack = cameBackFrom(back.back);
 
   /** Back from the pay page to the group, by its button or the back button. */
   const closePay = () => {
@@ -128,14 +153,28 @@ export function GroupGuestScreen({ token, onBack, onJoin }: GroupGuestScreenProp
     return () => clearInterval(t);
   }, [refresh, paying]);
 
+  // Asks how much, then opens the pay page. One question open at a time, as below.
+  const openLightning = (ref: string) => {
+    if (lightning === ref) return setLightning(null);
+    if (upi) {
+      setUpi(null);
+      back.answered();
+    }
+    setFailed(null);
+    setMarking(null);
+    setLightning(ref);
+  };
+
   // One debt at a time: a second Settle while the first is starting would swap the pay page under the reader.
-  const settle = async (ref: string) => {
+  const settle = async (ref: string, part: number | undefined) => {
     if (settling.current) return;
     settling.current = true;
     setStarting(ref);
     setFailed(null);
     try {
-      setPaying((await client.payFromGroupLink(token, ref)).token);
+      const { token: payLink } = await client.payFromGroupLink(token, ref, part);
+      setLightning(null);
+      setPaying({ token: payLink, part: part !== undefined });
     } catch (e) {
       setFailed({ ref, message: e instanceof Error ? e.message : 'Couldn’t start that. Try again.' });
       // Most likely it was just paid by someone else: show what's owed now.
@@ -153,9 +192,10 @@ export function GroupGuestScreen({ token, onBack, onJoin }: GroupGuestScreenProp
     }
     // Paying another debt is moving on from the one they came back from. Still asking about that
     // one, the next refresh would open its panel again, over this one.
-    if (back.back !== null && back.back !== ref) back.answered();
+    if (cameBack && cameBack.ref !== ref) back.answered();
     setFailed(null);
     setMarking(null);
+    setLightning(null);
     setUpi({ ref, payee: null });
     try {
       const payee = await client.getGroupLinkUpi(token, ref);
@@ -171,7 +211,7 @@ export function GroupGuestScreen({ token, onBack, onJoin }: GroupGuestScreenProp
   // A tab that was reloaded while they were in the UPI app comes back with every panel shut. Open
   // the one for the debt they left to pay, so the question has its debt. If that debt was settled
   // meanwhile, there is nothing left to ask.
-  const cameBackFor = back.back;
+  const cameBackFor = cameBack?.ref ?? null;
   useEffect(() => {
     if (cameBackFor === null || !data) return;
     const debt = data.debts.find((d) => d.ref === cameBackFor);
@@ -182,17 +222,24 @@ export function GroupGuestScreen({ token, onBack, onJoin }: GroupGuestScreenProp
 
   /** The debt as the page shows it, for saying what was settled once it has gone from the list. */
   const debtOf = (ref: string) => data?.debts.find((d) => d.ref === ref);
+  /** What was paid of `debt`: all of it, unless `part` says otherwise. */
+  const paidOf = (debt: GroupGuestDebt, part: number | undefined) => ({
+    from: debt.from,
+    to: debt.to,
+    amount: part ?? debt.amount,
+    left: part === undefined ? 0 : debt.amount - part,
+  });
 
-  // Settles it at once. The person owed can undo it if it never arrived.
-  const sayPaid = async (ref: string) => {
+  // Settles it at once, all of it or the part. The person owed can undo it if it never arrived.
+  const sayPaid = async (ref: string, part: number | undefined) => {
     setSaying(true);
     setFailed(null);
     const debt = debtOf(ref);
     try {
-      await keys.run('upi-paid', { token, ref }, (k) => client.groupLinkPaidByUpi(token, ref, k));
+      await keys.run('upi-paid', { token, ref, part }, (k) => client.groupLinkPaidByUpi(token, ref, part, k));
       setUpi(null);
       back.answered();
-      if (debt) setSaid(debt);
+      if (debt) setSaid(paidOf(debt, part));
     } catch (e) {
       setFailed({ ref, message: e instanceof Error ? e.message : 'Couldn’t send that. Try again.' });
     } finally {
@@ -209,18 +256,19 @@ export function GroupGuestScreen({ token, onBack, onJoin }: GroupGuestScreenProp
       back.answered();
     }
     setFailed(null);
+    setLightning(null);
     setMarking(ref);
   };
 
   // Settles it at once too.
-  const markPaid = async (ref: string) => {
+  const markPaid = async (ref: string, part: number | undefined) => {
     setSaying(true);
     setFailed(null);
     const debt = debtOf(ref);
     try {
-      await keys.run('mark-paid', { token, ref }, (k) => client.markPaidFromGroupLink(token, ref, k));
+      await keys.run('mark-paid', { token, ref, part }, (k) => client.markPaidFromGroupLink(token, ref, part, k));
       setMarking(null);
-      if (debt) setSaid(debt);
+      if (debt) setSaid(paidOf(debt, part));
     } catch (e) {
       setFailed({ ref, message: e instanceof Error ? e.message : 'Couldn’t send that. Try again.' });
     } finally {
@@ -232,7 +280,7 @@ export function GroupGuestScreen({ token, onBack, onJoin }: GroupGuestScreenProp
   if (paying) {
     return (
       <View style={s.payPage}>
-        <GuestPayScreen token={paying} fromGroup />
+        <GuestPayScreen token={paying.token} part={paying.part} fromGroup />
         <View style={s.backBar}>
           <Button
             label={`Back to ${data?.groupName ?? 'the group'}`}
@@ -286,8 +334,9 @@ export function GroupGuestScreen({ token, onBack, onJoin }: GroupGuestScreenProp
           <View style={[s.asked, { marginBottom: space.sm }]}>
             <Text style={s.askedTitle}>Marked as paid</Text>
             <Text style={s.caption}>
-              {said.from} paid {said.to} {formatAmount(said.amount, data.currency)}. {said.to} can undo it if it didn’t
-              arrive.
+              {said.from} paid {said.to} {formatAmount(said.amount, data.currency)}
+              {said.left > 0 ? `, and ${formatAmount(said.left, data.currency)} is still owed` : ''}. {said.to} can undo
+              it if it didn’t arrive.
             </Text>
           </View>
         )}
@@ -306,15 +355,21 @@ export function GroupGuestScreen({ token, onBack, onJoin }: GroupGuestScreenProp
                 busy={starting === debt.ref}
                 disabled={starting !== null && starting !== debt.ref}
                 error={failed?.ref === debt.ref ? failed.message : null}
-                onSettle={() => settle(debt.ref)}
-                upi={upi?.ref === debt.ref ? { payee: upi.payee, saying, asked: back.back === debt.ref } : null}
+                lightning={lightning === debt.ref}
+                onLightning={() => openLightning(debt.ref)}
+                onSettle={(part) => settle(debt.ref, part)}
+                upi={
+                  upi?.ref === debt.ref
+                    ? { payee: upi.payee, saying, asked: cameBack?.ref === debt.ref ? { part: cameBack.part } : null }
+                    : null
+                }
                 onUpi={() => openUpi(debt.ref)}
-                onLeftForUpi={() => back.leaving(debt.ref)}
-                onPaidByUpi={() => sayPaid(debt.ref)}
+                onLeftForUpi={(part) => back.leaving(leftFor(debt.ref, part))}
+                onPaidByUpi={(part) => sayPaid(debt.ref, part)}
                 onNotPaid={back.answered}
                 marking={marking === debt.ref ? { saying } : null}
                 onMark={() => openMarking(debt.ref)}
-                onMarkedPaid={() => markPaid(debt.ref)}
+                onMarkedPaid={(part) => markPaid(debt.ref, part)}
               />
             ))}
           </View>
@@ -347,6 +402,8 @@ function DebtCard({
   busy,
   disabled,
   error,
+  lightning,
+  onLightning,
   onSettle,
   upi,
   onUpi,
@@ -364,23 +421,29 @@ function DebtCard({
   /** Another debt's payment is starting. */
   disabled: boolean;
   error: string | null;
-  onSettle: () => void;
+  /** Open when Pay with Lightning is asking how much. */
+  lightning: boolean;
+  /** Opens that question, or closes it. */
+  onLightning: () => void;
+  /** On to the pay page, for all of it, or the part. */
+  onSettle: (part: number | undefined) => void;
   /**
    * Open when this debt is being paid by UPI; `payee` is null while the page asks who to pay.
-   * `asked` once they are back from a UPI app the page handed them to: it asks what happened.
+   * `asked` once they are back from a UPI app the page handed them to, with the part they left
+   * to pay, if it was part: it asks what happened.
    */
-  upi: { payee: UpiPayee | null; saying: boolean; asked: boolean } | null;
+  upi: { payee: UpiPayee | null; saying: boolean; asked: { part: number | undefined } | null } | null;
   onUpi: () => void;
-  /** The link is being handed to a UPI app. */
-  onLeftForUpi: () => void;
-  onPaidByUpi: () => void;
+  /** The link is being handed to a UPI app, for all of it or the part. */
+  onLeftForUpi: (part: number | undefined) => void;
+  onPaidByUpi: (part: number | undefined) => void;
   /** They came back and the payment hadn't gone through. Back to paying. */
   onNotPaid: () => void;
   /** Open when Mark as paid is asking whether it was paid another way. */
   marking: { saying: boolean } | null;
   /** Opens that question, or closes it. */
   onMark: () => void;
-  onMarkedPaid: () => void;
+  onMarkedPaid: (part: number | undefined) => void;
 }) {
   const color = useColors();
   const s = useStyles();
@@ -388,6 +451,23 @@ function DebtCard({
   const canMark = debt.markable;
   // Dollars are paid outside Sattle, every time: marking it paid isn't the other way, it's the way.
   const byMarking = settledByMarking(currency);
+  // How much: each way to pay asks as it opens. Moving from one to another keeps what was
+  // chosen; once none is open it is all of it again.
+  const choice = useAmountChoice(debt.amount, currency);
+  const open = Boolean(upi || lightning || (marking && canMark));
+  useEffect(() => {
+    if (!open) choice.reset();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+  const ready = choice.amount !== null;
+  /** The part chosen, for the server. All of it is sent as nothing, which settles what is owed then. */
+  const part = choice.part && choice.amount !== null ? choice.amount : undefined;
+  const fmt = (minor: number) => formatAmount(minor, currency);
+  /** Said under a payment, once they've paid: what it does. */
+  const settles = (paid: number | undefined) =>
+    paid === undefined
+      ? `That settles it, and ${debt.to} can undo it if it didn’t arrive.`
+      : `${debt.to} can undo it if it didn’t arrive.`;
   return (
     <Card style={{ padding: space.md, gap: space.sm }}>
       <View style={s.debtRow}>
@@ -418,10 +498,9 @@ function DebtCard({
           {canPay && debt.payable && (
             <Button
               label="Pay with Lightning"
-              variant={debt.upi ? 'secondary' : 'primary'}
-              busy={busy}
+              variant={debt.upi || lightning ? 'secondary' : 'primary'}
               disabled={disabled}
-              onPress={onSettle}
+              onPress={onLightning}
             />
           )}
           {/* Beside a way to pay, it stays out of the way; with none, it is what there is to do. */}
@@ -435,6 +514,18 @@ function DebtCard({
           )}
         </View>
       )}
+      {lightning && (
+        <View style={s.indentedBlock}>
+          <SettleAmount choice={choice} />
+          <Button
+            label="Continue"
+            variant="primary"
+            busy={busy}
+            disabled={disabled || !ready}
+            onPress={() => onSettle(part)}
+          />
+        </View>
+      )}
       {upi && (
         <View style={[s.indentedBlock, { gap: space.sm }]}>
           {upi.asked ? (
@@ -444,26 +535,35 @@ function DebtCard({
               <Text style={s.askedTitle}>Did the payment go through?</Text>
               <Text style={s.caption}>
                 Your UPI app doesn’t tell this page what happened. If you paid {debt.to} the{' '}
-                {formatAmount(debt.amount, currency)}, say so here. That settles it, and {debt.to} can undo it if it
-                didn’t arrive.
+                {fmt(upi.asked.part ?? debt.amount)}, say so here. {settles(upi.asked.part)}
               </Text>
-              <Button label="Yes, I’ve paid" variant="primary" busy={upi.saying} onPress={onPaidByUpi} />
+              <Button
+                label="Yes, I’ve paid"
+                variant="primary"
+                busy={upi.saying}
+                onPress={() => onPaidByUpi(upi.asked?.part)}
+              />
               <Button label="No, it didn’t go through" variant="quiet" disabled={upi.saying} onPress={onNotPaid} />
             </View>
           ) : upi.payee ? (
             <>
-              <UpiPanel
-                payee={upi.payee}
-                uri={upiPayUri({ upiId: upi.payee.upiId, name: upi.payee.name, amount: debt.amount, note: groupName })}
-                onOpened={onLeftForUpi}
-              />
-              <Text style={s.caption}>
-                {Platform.OS === 'web'
-                  ? copyToPayLine(formatAmount(debt.amount, currency))
-                  : `Pay ${formatAmount(debt.amount, currency)}, then tap below.`}{' '}
-                That settles it, and {debt.to} can undo it if it didn’t arrive.
-              </Text>
-              <Button label="I’ve paid" variant="primary" busy={upi.saying} onPress={onPaidByUpi} />
+              <SettleAmount choice={choice} />
+              {choice.amount !== null && (
+                <>
+                  <UpiPanel
+                    payee={upi.payee}
+                    uri={upiPayUri({ upiId: upi.payee.upiId, name: upi.payee.name, amount: choice.amount, note: groupName })}
+                    onOpened={() => onLeftForUpi(part)}
+                  />
+                  <Text style={s.caption}>
+                    {Platform.OS === 'web'
+                      ? copyToPayLine(fmt(choice.amount))
+                      : `Pay ${fmt(choice.amount)}, then tap below.`}{' '}
+                    {settles(part)}
+                  </Text>
+                  <Button label="I’ve paid" variant="primary" busy={upi.saying} onPress={() => onPaidByUpi(part)} />
+                </>
+              )}
             </>
           ) : (
             <Loading lines={2} />
@@ -477,7 +577,14 @@ function DebtCard({
             Paid {debt.to}
             {byMarking ? '' : ' another way'}?
           </Text>
-          <Button label="Yes, I’ve paid" variant="primary" busy={marking.saying} onPress={onMarkedPaid} />
+          <SettleAmount choice={choice} />
+          <Button
+            label="Yes, I’ve paid"
+            variant="primary"
+            busy={marking.saying}
+            disabled={!ready}
+            onPress={() => onMarkedPaid(part)}
+          />
           <Button label="Cancel" variant="quiet" disabled={marking.saying} onPress={onMark} />
         </View>
       )}

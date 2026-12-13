@@ -61,6 +61,8 @@ export interface GuestPayScreenProps {
   token: string;
   /** Reached by tapping Settle on the group page, so the reader has seen the group. */
   fromGroup?: boolean;
+  /** From the group page, for part of what's owed: the link's amount is what is being paid now, not the debt. */
+  part?: boolean;
 }
 
 const FromGroup = createContext(false);
@@ -70,16 +72,16 @@ type Load =
   | { kind: 'ready'; view: GuestView }
   | { kind: 'failed'; error: SattleError };
 
-export function GuestPayScreen({ token, fromGroup = false }: GuestPayScreenProps) {
+export function GuestPayScreen({ token, fromGroup = false, part = false }: GuestPayScreenProps) {
   useScreenView('Pay page', { fromGroup });
   return (
     <FromGroup.Provider value={fromGroup}>
-      <GuestPay token={token} />
+      <GuestPay token={token} part={part} />
     </FromGroup.Provider>
   );
 }
 
-function GuestPay({ token }: { token: string }) {
+function GuestPay({ token, part }: { token: string; part: boolean }) {
   const color = useColors();
   const s = useStyles();
   const client = useClient();
@@ -140,7 +142,7 @@ function GuestPay({ token }: { token: string }) {
     <>
       <Logo />
       <Text style={s.title}>
-        {view.payerName}, you owe {view.payeeName}
+        {view.payerName}, {part ? 'you’re paying' : 'you owe'} {view.payeeName}
       </Text>
     </>
   );
