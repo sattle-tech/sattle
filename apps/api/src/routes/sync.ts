@@ -1,7 +1,7 @@
 /**
  * GET /sync: everything the app's main screens show, in one answer (SyncView):
  * who the user is, each of their groups whole, the groups they've asked to
- * join, and their UPI ID.
+ * join, their UPI ID, and their default group.
  *
  * The app keeps a copy and opens on it (apps/mobile/src/data/AppData.ts), and
  * asks here again behind it: at launch, every few seconds while a screen with
@@ -10,7 +10,7 @@
  *
  * Every part is built by the same function as the route that answers it on
  * its own (GET /groups/:id, /members, /expenses, /settlements,
- * /join-requests, /log, /me, /me/upi, /me/join-requests), so the app shows the same
+ * /join-requests, /log, /me, /me/upi, /me/join-requests, /me/default-group), so the app shows the same
  * thing either way. sync.test.ts holds them to it, byte for byte. A group's
  * expense changes have no route of their own: GET /groups/:id/history is
  * built from the same rows.
@@ -76,6 +76,7 @@ export function syncRoutes(ctx: Ctx) {
       }),
       joinRequests: joinRequestsOfUser(repo, user.id),
       upiProfile: upiProfileOf(wallets, user.id),
+      defaultGroupId: repo.defaultGroupOf(user.id) ?? null,
     };
 
     const json = JSON.stringify(view);

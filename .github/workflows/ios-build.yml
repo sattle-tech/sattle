@@ -1,0 +1,73 @@
+name: ios-build
+
+on:
+  pull_request:
+
+# A new push to a pull request makes the build of the previous one pointless.
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # As in ios-release.yml: Xcode 27 or later builds the app, and this is the newest the image has.
+  XCODE: '27.2'
+
+jobs:
+  simulator:
+    name: simulator build
+    # For the simulator and unsigned, so it needs no secrets and runs for forks too. It checks what
+    # the Android build check can't: that the native iOS side, Siri's intents included, compiles.
+    runs-on: xcode-27
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+
+      - name: Select Xcode
+        run: sudo xcode-select -s "/Applications/Xcode_$XCODE.app" && xcodebuild -version
+
+      # ios/ is not committed; this creates it from app.json and the config plugins, and installs the pods.
+      - name: Generate native iOS project
+        working-directory: ./apps/mobile
+        run: CI=1 npx expo prebuild --platform ios
+
+      - name: Build for the simulator
+        working-directory: ./apps/mobile/ios
+        env:
+          # The demo's data, so the bundled JS needs no server address.
+          EXPO_PUBLIC_USE_MOCK: 'true'
+        run: >
+          xcodebuild build -quiet
+          -workspace sattle.xcworkspace -scheme sattle -configuration Release
+          -sdk iphonesimulator -destination 'generic/platform=iOS Simulator'
+          -derivedDataPath "$RUNNER_TEMP/DerivedData"
+          ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO
+
+      # Xcode writes what Siri and Shortcuts read about the app into Metadata.appintents. An intent
+      # missing there builds fine and is simply never offered.
+      - name: Check Siri's actions are in the app
+        run: |
+          meta="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphonesimulator/sattle.app/Metadata.appintents/extract.actionsdata"
+          node -e '
+            const d = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+            const want = ["AddSpendIntent", "UndoLastSpendIntent", "BalanceIntent", "RecordPaymentIntent", "TheyPaidMeIntent",
+              "IPaidIntent", "PayIntent", "OpenGroupIntent", "SetDefaultGroupIntent", "NewGroupIntent"];
+            const missing = want.filter((a) => !d.actions[a]);
+            if (missing.length) { console.error(`::error::Not in the app: ${missing.join(", ")}`); process.exit(1); }
+            console.log(`All ${want.length} actions, and ${(d.autoShortcuts || []).length} App Shortcuts`);
+          ' "$meta"
+
+      # Only Siri needs iOS 27 (its Swift is @available(iOS 27.0, *)); the app runs from Expo's
+      # minimum up. A minimum raised to 27 to quiet an availability error would drop every older iPhone.
+      - name: Check the app still runs below iOS 27
+        run: |
+          app="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphonesimulator/sattle.app/sattle"
+          minos="$(otool -l "$app" | awk '/LC_BUILD_VERSION/ { found = 1 } found && $1 == "minos" { print $2; exit }')"
+          echo "The app runs on iOS $minos and later"
+          [ -n "$minos" ] && [ "${minos%%.*}" -lt 27 ] || { echo "::error::The app's minimum iOS is ${minos:-unknown}: only Siri should need iOS 27"; exit 1; }

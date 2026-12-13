@@ -79,13 +79,13 @@ export interface Coachmark {
    * What the step is about. It's measured, so give a View that native layout
    * can't flatten away: `collapsable={false}`.
    */
-  target: React.RefObject<View | null>;
+  target: React.RefObject<React.ComponentRef<typeof View> | null>;
   /**
    * The part of the target that matters most, spotlit in its place when the
    * card can't sit beside the whole of it with room for the arrow: on a small
    * screen, the link on a card rather than the card.
    */
-  narrow?: React.RefObject<View | null>;
+  narrow?: React.RefObject<React.ComponentRef<typeof View> | null>;
   title: string;
   body?: string;
   /** Short lines under the body, each led by a word in bold, like the ways to split. */
@@ -155,8 +155,8 @@ export function Coachmarks({ steps, at, onAt, onEnd, answers, delay = 0, onShow,
   const step = steps[index]!;
   const last = index === steps.length - 1;
 
-  const root = useRef<View>(null);
-  const card = useRef<View>(null);
+  const root = useRef<React.ComponentRef<typeof View>>(null);
+  const card = useRef<React.ComponentRef<typeof View>>(null);
   const [rootWidth, setRootWidth] = useState<number | null>(null);
   const [frame, setFrame] = useState<Frame | null>(null);
   // The same, for the measuring loop, which outlives renders.
@@ -557,7 +557,7 @@ export function useReducedMotion(): boolean {
 }
 
 /** Where a view is in the window, or null if it isn't on the screen. A view that isn't there may never answer. */
-function measure(ref: React.RefObject<View | null>): Promise<Rect | null> {
+function measure(ref: React.RefObject<React.ComponentRef<typeof View> | null>): Promise<Rect | null> {
   return new Promise((resolve) => {
     const node = ref.current;
     if (!node) return resolve(null);

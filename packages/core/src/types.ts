@@ -703,6 +703,12 @@ export interface SyncView {
   joinRequests: JoinRequest[];
   /** The user's own UPI ID, as GET /me/upi answers. */
   upiProfile: UpiProfile;
+  /**
+   * The group a spend goes to when nothing said picks one (Siri's "add a
+   * spend"), as GET /me/default-group answers; null for none. Absent from a
+   * server before it, and from a copy the app kept from one.
+   */
+  defaultGroupId?: string | null;
 }
 
 /**

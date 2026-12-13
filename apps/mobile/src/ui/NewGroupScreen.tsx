@@ -79,8 +79,8 @@ export function NewGroupScreen({ example, onBack, onCreated }: NewGroupScreenPro
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const draftField = useRef<TextInput>(null);
-  const scroll = useRef<ScrollView>(null);
+  const draftField = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const addingPeople = useRef(false);
   // The keyboard is up, over the foot of the screen.
   const keyboardOver = useKeyboardCover() > 0;

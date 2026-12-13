@@ -148,10 +148,11 @@ export function useColors(): Palette {
  * A stylesheet built from the palette, as a hook. Each mode's sheet is
  * built once, the first time it's asked for.
  */
-export function makeStyles<T extends StyleSheet.NamedStyles<T>>(
-  build: (color: Palette) => T & StyleSheet.NamedStyles<any>
-): () => T {
-  const sheets = new Map<Palette, T>();
+/** What StyleSheet.create takes. */
+type Styles = Parameters<typeof StyleSheet.create>[0];
+
+export function makeStyles<T extends Styles>(build: (color: Palette) => T): () => Readonly<T> {
+  const sheets = new Map<Palette, Readonly<T>>();
   return function useStyles() {
     const palette = useColors();
     let sheet = sheets.get(palette);

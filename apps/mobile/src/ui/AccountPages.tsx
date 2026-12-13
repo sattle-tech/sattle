@@ -55,6 +55,7 @@ import {
   SectionLabel,
   Segmented,
 } from './primitives';
+import { DefaultGroupPage } from './DefaultGroup';
 import { copyText } from './share';
 import { type Appearance, makeStyles, radius, setAppearance, space, type, useAppearance, useColors } from './theme';
 
@@ -64,6 +65,7 @@ export type AccountPage =
   | 'lightningAddress'
   | 'demoWallet'
   | 'currencies'
+  | 'defaultGroup'
   | 'signInKey'
   | 'nostr'
   | 'trust'
@@ -76,6 +78,7 @@ export const PAGE_TITLES: Record<AccountPage, string> = {
   lightningAddress: 'Lightning address',
   demoWallet: 'Demo wallet',
   currencies: 'Currencies',
+  defaultGroup: 'Default group',
   signInKey: 'Sign-in key',
   nostr: 'Nostr',
   trust: 'What you’re trusting',
@@ -101,6 +104,7 @@ export function AccountPageScreen({ page, onBack, onDeleted, onKeyReplaced }: Ac
       {page === 'lightningAddress' && <ReceiveAtAddress />}
       {page === 'demoWallet' && <DemoWallet />}
       {page === 'currencies' && <Currencies />}
+      {page === 'defaultGroup' && <DefaultGroupPage />}
       {page === 'signInKey' && <SignInKeyCard onReplaced={onKeyReplaced} />}
       {page === 'nostr' && <NostrCard />}
       {page === 'trust' && <TrustPage />}

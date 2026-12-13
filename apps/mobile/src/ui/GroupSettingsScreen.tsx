@@ -49,6 +49,8 @@ import {
   Screen,
   SectionLabel,
 } from './primitives';
+import { siriAvailable } from '../siri/siri';
+import { DefaultGroupSwitch } from './DefaultGroup';
 import { SimplifyDebtsSwitch } from './SimplifyDebts';
 import { makeStyles, radius, space, type, useColors } from './theme';
 
@@ -156,6 +158,8 @@ export function GroupSettingsScreen({ groupId, onBack, onGone, onReadBack }: Gro
       <Rename groupId={groupId} name={data.name} onRenamed={refresh} />
 
       <SettlingUp groupId={groupId} simplifyDebts={data.simplifyDebts} paying={data.paying} onChanged={refresh} />
+
+      {siriAvailable && <DefaultGroupSwitch groupId={groupId} />}
 
       {linkReady ? (
         <GroupLinkSection

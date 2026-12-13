@@ -27,6 +27,7 @@ import { reads } from '../data/reads';
 import { KEEP_CURRENT_MS, useAppData, useFirstLoad, useKeepCurrent, useReadAhead, useView } from '../data/useAppData';
 import { groupRowsOf } from '../data/views';
 import { useActionKeys, useClient } from '../react/SattleProvider';
+import { siriAvailable } from '../siri/siri';
 import { Amount, Avatar, Badge, Button, Card, ErrorState, Loading, Screen, SectionLabel } from './primitives';
 import { useCurrencyPrefs } from '../prefs/useCurrencyPrefs';
 import { coverFor, initialOf, makeStyles, radius, space, type, useColors } from './theme';
@@ -180,7 +181,11 @@ export function GroupsListScreen({
                 <GroupTile name={row.group.name} />
                 <View style={{ flex: 1 }}>
                   <Text style={s.groupName}>{row.group.name}</Text>
-                  <Text style={s.groupMeta}>{row.memberCount === 1 ? 'Just you' : `${row.memberCount} people`}</Text>
+                  <Text style={s.groupMeta}>
+                    {row.memberCount === 1 ? 'Just you' : `${row.memberCount} people`}
+                    {/* Where a spend told to Siri goes when it names no group (DefaultGroup.tsx). */}
+                    {siriAvailable && row.group.id === view?.defaultGroupId ? ' · Default' : ''}
+                  </Text>
                 </View>
                 {row.expenseCount === 0 ? (
                   <Text style={s.groupMeta}>No expenses yet</Text>

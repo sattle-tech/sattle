@@ -17,6 +17,7 @@
  *   routes/analytics.ts    what the app reports of how it is used, kept in analytics.db for the admin site
  *   routes/sync.ts         GET /sync: everything the main screens show, in one answer the app keeps a copy of
  *   routes/messages.ts     the public GET /messages, and the admin site's /admin/messages, in messages.db
+ *   routes/assistant.ts    what Siri asks (/assistant/*, called from the app's Swift intents), and the default group
  */
 
 import { Hono } from 'hono';
@@ -35,6 +36,7 @@ import type { PaymentBackend } from './payments';
 import { createRepo, type Repo } from './repo';
 import { accountRoutes } from './routes/accounts';
 import { analyticsRoutes } from './routes/analytics';
+import { assistantRoutes } from './routes/assistant';
 import type { LnurlClient } from './lnurl';
 import { eventRoutes, type EventOptions } from './routes/events';
 import { groupRoutes } from './routes/groups';
@@ -154,6 +156,7 @@ export function createApp(deps: AppDeps) {
   app.route('/', upiRoutes(ctx));
   app.route('/', analyticsRoutes(ctx, { dailyBytes: deps.analyticsDailyBytes, addressDailyBytes: deps.analyticsAddressDailyBytes }));
   app.route('/', syncRoutes(ctx));
+  app.route('/', assistantRoutes(ctx));
   app.route('/', messageRoutes(messageStore(messagesDb), { adminToken: deps.adminToken }));
 
   return app;

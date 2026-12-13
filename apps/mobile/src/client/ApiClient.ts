@@ -453,6 +453,9 @@ export class ApiClient implements SattleClient {
   clearUpiId() {
     return this.request<UpiProfile>('DELETE', '/me/upi');
   }
+  setDefaultGroup(groupId: string | null) {
+    return this.request<{ groupId: string | null }>('PUT', '/me/default-group', { groupId });
+  }
   getUpiPayee(groupId: string, memberId: string) {
     return this.request<UpiPayee>('GET', `/groups/${groupId}/members/${memberId}/upi`);
   }

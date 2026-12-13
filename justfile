@@ -4,10 +4,6 @@
 
 mobile := "apps/mobile"
 
-# Expo 57's precompiled iOS modules are built with Swift 6.3 and don't load under Xcode 27's
-# Swift 6.4, so every iOS build here compiles them from source, which works with either.
-export EXPO_USE_PRECOMPILED_MODULES := "0"
-
 default:
     @just --list
 
@@ -16,7 +12,7 @@ android *args:
     cd {{mobile}} && npx expo run:android {{args}}
 
 # Build and run on the iOS simulator or a connected device
-ios *args:
+ios *args: _xcode-27
     cd {{mobile}} && npx expo run:ios {{args}}
 
 # Standalone install on a connected iPhone: a release build with the JS bundled in, so it
@@ -24,7 +20,7 @@ ios *args:
 # (metro-cache, metro-file-map-*) is cleared first, so a stale one can't ship old JS or old .env
 # values. Asks which device unless one is named.
 # Signed for the team in app.json (ios.appleTeamId), whose account Xcode must be signed in to.
-ios-install *args:
+ios-install *args: _xcode-27
     rm -rf "${TMPDIR:-/tmp}"/metro-*
     cd {{mobile}} && npx expo run:ios --configuration Release --no-bundler --device {{args}}
 
@@ -32,7 +28,16 @@ ios-install *args:
 android-release:
     scripts/android-release.sh
 
-# App Store build, uploaded to App Store Connect (TestFlight). UPLOAD=0 keeps the .ipa in dist-ios/.
+# App Store build, uploaded to App Store Connect (TestFlight). UPLOAD=0 keeps the .ipa in dist-ios/;
+# INTERNAL_ONLY=1 lets it reach internal TestFlight testers only, never external ones or the App Store.
 # EXPO_PUBLIC_API_URL=https://… EXPO_PUBLIC_APP_URL=https://… just ios-release
 ios-release:
     scripts/ios-release.sh
+
+# iOS builds need Xcode 27 or later: Siri's App Intents (apps/mobile/app-intents) use the iOS 27
+# SDK, and Expo 58's prebuilt modules are built with Xcode 27's Swift.
+_xcode-27:
+    #!/usr/bin/env bash
+    found="$(xcodebuild -version 2>/dev/null | head -n1)"
+    major="$(awk '{ split($2, v, "."); print v[1] }' <<< "$found")"
+    [ "${major:-0}" -ge 27 ] || { echo "error: Xcode 27 or later is needed, found ${found:-no Xcode}" >&2; exit 1; }

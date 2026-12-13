@@ -181,8 +181,8 @@ export function AddExpenseScreen({
   const locked = Boolean(expense && userId && !canChangeExpense(payer, userId, adder));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const amountField = useRef<TextInput>(null);
-  const nameField = useRef<TextInput>(null);
+  const amountField = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const nameField = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   // The guide: the intro over the split card, and the tour of the sheet (see the top).
   const adding = !expense;
@@ -195,13 +195,13 @@ export function AddExpenseScreen({
   const tourShown = useRef(false);
   /** What a tap in the tour's hole just did, said back on its card. */
   const [ack, setAck] = useState<string | null>(null);
-  const splitCard = useRef<View>(null);
-  const splitLink = useRef<View>(null);
-  const paidByBlock = useRef<View>(null);
-  const outRow = useRef<View>(null);
-  const waysBlock = useRef<View>(null);
-  const byItemButton = useRef<View>(null);
-  const doneButton = useRef<View>(null);
+  const splitCard = useRef<React.ComponentRef<typeof View>>(null);
+  const splitLink = useRef<React.ComponentRef<typeof View>>(null);
+  const paidByBlock = useRef<React.ComponentRef<typeof View>>(null);
+  const outRow = useRef<React.ComponentRef<typeof View>>(null);
+  const waysBlock = useRef<React.ComponentRef<typeof View>>(null);
+  const byItemButton = useRef<React.ComponentRef<typeof View>>(null);
+  const doneButton = useRef<React.ComponentRef<typeof View>>(null);
   /** Who the tour leaves out, if asked: the first person who isn't the one adding it. */
   const outMember = members.find((m) => m.id !== me?.id) ?? members[0];
   // The amount is ready to type as the form opens, unless the intro is up: the keyboard would cover

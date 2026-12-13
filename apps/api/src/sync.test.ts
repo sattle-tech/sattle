@@ -114,6 +114,7 @@ describe('GET /sync', () => {
       expect(version).toMatch(/^[\w-]+$/);
       expect(JSON.stringify(view.user)).toBe(await get('/me'));
       expect(JSON.stringify(view.upiProfile)).toBe(await get('/me/upi'));
+      expect(JSON.stringify({ groupId: view.defaultGroupId })).toBe(await get('/me/default-group'));
       expect(JSON.stringify(view.joinRequests)).toBe(await get('/me/join-requests'));
       expect(JSON.stringify(view.groups.map((g) => g.group))).toBe(await get('/groups'));
       for (const g of view.groups) {

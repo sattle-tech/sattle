@@ -166,7 +166,7 @@ export function MessageHost({ children, held = false }: { children: React.ReactN
   // Under a popup the app is out of reach: of a touch, which the popup takes, and of a screen reader and the
   // Tab key, which are told so here. A browser has one word for all of that.
   const covered = popup !== null;
-  const under = useRef<View>(null);
+  const under = useRef<React.ComponentRef<typeof View>>(null);
   useEffect(() => {
     if (Platform.OS !== 'web') return;
     (under.current as unknown as HTMLElement | null)?.toggleAttribute('inert', covered);

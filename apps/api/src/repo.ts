@@ -167,6 +167,8 @@ export function createRepo(db: Db) {
     userByNostr: db.prepare('SELECT * FROM users WHERE nostr_pubkey = ?'),
     tokenOf: db.prepare('SELECT token FROM users WHERE id = ?'),
     setNostr: db.prepare('UPDATE users SET nostr_pubkey = ? WHERE id = ?'),
+    defaultGroupOf: db.prepare('SELECT default_group_id FROM users WHERE id = ?'),
+    setDefaultGroup: db.prepare('UPDATE users SET default_group_id = ? WHERE id = ?'),
     insertChallenge: db.prepare('INSERT INTO nostr_challenges (challenge, expires_at) VALUES (?, ?)'),
     takeChallenge: db.prepare('DELETE FROM nostr_challenges WHERE challenge = ? AND expires_at > ?'),
     purgeChallenges: db.prepare('DELETE FROM nostr_challenges WHERE expires_at <= ?'),
@@ -378,6 +380,17 @@ export function createRepo(db: Db) {
     /** Links a Nostr key (hex) to the account, or unlinks it with null. */
     setNostr(userId: string, pubkey: string | null) {
       q.setNostr.run(pubkey, userId);
+    },
+    /**
+     * The group the account's spends go to when nothing said picks one, if it
+     * still has it. One it has left, or that was deleted, is none.
+     */
+    defaultGroupOf(userId: string): string | undefined {
+      const id = (q.defaultGroupOf.get(userId) as { default_group_id: string | null } | undefined)?.default_group_id;
+      return id && repo.memberForUser(id, userId) ? id : undefined;
+    },
+    setDefaultGroup(userId: string, groupId: string | null) {
+      q.setDefaultGroup.run(groupId, userId);
     },
     /** A new one-time challenge, good until `expiresAt`. Expired ones are cleared first. Returns how many are live. */
     addChallenge(challenge: string, expiresAt: string): number {

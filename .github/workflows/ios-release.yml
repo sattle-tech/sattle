@@ -21,14 +21,15 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Apple takes uploads built with Xcode 26 or later since 28 April 2026. The newest the runner
-  # image has; move it on when the image does.
-  XCODE: '26.6'
+  # Xcode 27 or later builds the app: Siri's App Intents use the iOS 27 SDK, and Expo 58's prebuilt
+  # modules are built with Xcode 27's Swift. The xcode-27 image defaults to 27.1; this is the newest
+  # it has, so move it on when the image does.
+  XCODE: '27.2'
 
 jobs:
   release:
     name: Build & Upload iOS
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 75
     permissions:
       contents: read
