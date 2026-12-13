@@ -330,6 +330,8 @@ describe('POST /assistant/ask: questions', () => {
     expect(await say('how much do I owe overall')).toEqual({
       kind: 'done',
       say: 'You owe ₹3,100 in all. You owe Om ₹1,700 in Goa trip. You owe Aman ₹1,400 in Goa trip.',
+      head: 'You owe ₹3,100 in all.',
+      more: ['You owe Om ₹1,700 in Goa trip', 'You owe Aman ₹1,400 in Goa trip'],
     });
     expect((await say('who owes me')).say).toBe('You’re owed ₹2,400 in all. Om owes you ₹1,200 in Flat 4B. Priya owes you ₹1,200 in Flat 4B.');
     expect((await say('what does Aman owe me')).say).toBe('You owe Aman ₹1,400 in Goa trip.');
@@ -337,6 +339,44 @@ describe('POST /assistant/ask: questions', () => {
     expect((await say('what’s the balance in Flat 4B')).say).toBe('In Flat 4B: Om owes you ₹1,200. Priya owes you ₹1,200.');
     expect((await say('do I owe anyone in Flat 4B')).say).toBe('You don’t owe anyone in Flat 4B. You’re owed ₹2,400.');
     expect((await say('who owes whom in Goa trip')).say).toBe('In Goa trip: Priya owes Aman ₹4,300. You owe Om ₹1,700. You owe Aman ₹1,400.');
+  });
+
+  it('gives the total to say, apart from what it’s made of, which is shown', async () => {
+    const { say, turn, reply, call } = setup();
+    // Everything: the total each way, then every debt a line, the biggest first. `say` is still the whole of it.
+    const all = {
+      kind: 'done',
+      say: 'You’re owed ₹2,400, and you owe ₹3,100. You owe Om ₹1,700 in Goa trip. You owe Aman ₹1,400 in Goa trip. Om owes you ₹1,200 in Flat 4B. And 1 more in Sattle.',
+      head: 'You’re owed ₹2,400, and you owe ₹3,100.',
+      more: ['You owe Om ₹1,700 in Goa trip', 'You owe Aman ₹1,400 in Goa trip', 'Om owes you ₹1,200 in Flat 4B', 'Priya owes you ₹1,200 in Flat 4B'],
+    };
+    expect(await turn({ topic: 'balance' })).toEqual(all);
+    // The route the Check Balances action asks.
+    expect((await call('GET', '/assistant/balance')).body).toEqual(all);
+    // One group: its total, and the lines without its name.
+    expect((await call('GET', '/assistant/balance?group=g-flat')).body).toEqual({
+      kind: 'done',
+      say: 'In Flat 4B: Om owes you ₹1,200. Priya owes you ₹1,200.',
+      head: 'In Flat 4B, you’re owed ₹2,400.',
+      more: ['Om owes you ₹1,200', 'Priya owes you ₹1,200'],
+      groupId: 'g-flat',
+    });
+    expect(await say('who owes me')).toMatchObject({ head: 'You’re owed ₹2,400 in all.', more: ['Om owes you ₹1,200 in Flat 4B', 'Priya owes you ₹1,200 in Flat 4B'] });
+
+    // One debt is still a total and a line: what Om saw was "You're owed ₹970. Aman owes you ₹970 in 521", all of it read out.
+    const sure = await say('make a group called Duo with Zed');
+    await reply(sure, { confirmed: true });
+    expect((await say('lunch 600 in Duo with Zed')).say).toMatch(/^Added ₹600 for Lunch to Duo/);
+    expect(await say('how much am I owed in Duo')).toMatchObject({ say: 'Zed owes you ₹300 in Duo.', head: 'You’re owed ₹300 in Duo.', more: ['Zed owes you ₹300'] });
+    expect(await say('balance in Duo')).toMatchObject({ say: 'In Duo: Zed owes you ₹300.', head: 'In Duo, you’re owed ₹300.', more: ['Zed owes you ₹300'] });
+
+    // A sentence that is the whole answer has nothing to show apart.
+    for (const whole of ['balance with Aman', 'how much do I owe Om and Aman', 'do I owe anyone in Flat 4B', 'who is in Goa trip']) {
+      const a = await say(whole);
+      expect(a.kind).toBe('done');
+      expect(a).not.toHaveProperty('head');
+      expect(a).not.toHaveProperty('more');
+    }
   });
 
   it('says where things stand with each of the people named', async () => {
@@ -715,12 +755,70 @@ describe('POST /assistant/ask: groups and who’s in them', () => {
 
   it('takes anything that isn’t a question as the name at its own phrase', async () => {
     const { say, reply } = setup();
-    const sure = await say('Monthly expenses', { hint: 'group' });
-    expect(sure.say).toBe('Make a group called Monthly expenses?');
+    const who = await say('Monthly expenses', { hint: 'group' });
+    expect(who).toMatchObject({ kind: 'ask', field: 'people', say: 'Who’s in Monthly expenses? Say their names, or “just me”.' });
+    const sure = await reply(who, { text: 'just me' });
+    expect(sure.say).toBe('Make a group called Monthly expenses, with only you in it?');
     expect((await reply(sure, { confirmed: true })).say).toBe(
-      'Made Monthly expenses, with only you in it for now. Say “add someone to Monthly expenses” to put people in it.'
+      'Made Monthly expenses, with only you in it for now. To put people in it, say “Add someone to a group in Sattle”.'
     );
-    expect((await say('Goa trip', { hint: 'group' })).say).toBe('You already have a group called Goa trip. Make another?');
+    const another = await say('Goa trip', { hint: 'group' });
+    expect(another.say).toBe('You already have a group called Goa trip. Who’s in the new one? Say their names, or “just me”.');
+    expect((await reply(another, { text: 'Riya' })).say).toBe('You already have a group called Goa trip. Make another, with you and Riya?');
+  });
+
+  it('asks who’s in a group named with nobody, and makes it once that’s said and checked', async () => {
+    const { say, turn, reply, groups, members } = setup();
+    // What Om said: "Make a group in Sattle called 508". A number is a name here.
+    for (const first of [{ text: '508', hint: 'group' as const }, { text: 'Make a group in Sattle called 508' }, { text: 'called 508', hint: 'group' as const }]) {
+      expect(await turn(first)).toMatchObject({ kind: 'ask', field: 'people', say: 'Who’s in 508? Say their names, or “just me”.' });
+    }
+    const who = await say('Make a group in Sattle called 508');
+    const sure = await reply(who, { text: 'it’s Aman, riya and me' });
+    expect(sure).toMatchObject({ kind: 'confirm', action: 'make', say: 'Make a group called 508, with you, Aman and Riya?' });
+    expect((await groups()).length).toBe(2);
+    expect((await reply(sure, { confirmed: true })).say).toBe('Made 508 with you, Aman and Riya.');
+    const g = (await groups()).find((x) => x.name === '508')!;
+    expect((await members(g.id)).map((m) => m.displayName).sort()).toEqual(['Aman', 'Riya', 'Yash']);
+
+    // Asked the name first, then who.
+    const name = await say('make a group');
+    const then = await reply(name, { text: '509' });
+    expect(then.say).toBe('Who’s in 509? Say their names, or “just me”.');
+    expect((await reply(then, { text: 'Tanish' })).say).toBe('Make a group called 509, with you and Tanish?');
+    // Nobody asked twice: the names came with the name.
+    expect((await reply(name, { text: '509 with Tanish' })).say).toBe('Make a group called 509, with you and Tanish?');
+  });
+
+  it('takes “just me” for who’s in it, however it’s said, and “none” isn’t cancel there', async () => {
+    const { say, reply, groups } = setup();
+    for (const alone of ['just me', 'Only me.', 'nobody yet', 'no one else', 'none', 'skip', 'it’s just me for now', 'I’ll add them later']) {
+      const sure = await reply(await say('make a group called 508'), { text: alone });
+      expect(sure, alone).toMatchObject({ kind: 'confirm', say: 'Make a group called 508, with only you in it?' });
+    }
+    // Said with the name, it isn't asked, and isn't part of the name.
+    expect((await say('make a group called Solo with just me')).say).toBe('Make a group called Solo, with only you in it?');
+    expect((await say('make a group called Solo just for me')).say).toBe('Make a group called Solo, with only you in it?');
+    // Cancel still is.
+    for (const stop of ['cancel', 'never mind', 'no']) {
+      expect(await reply(await say('make a group called 508'), { text: stop })).toEqual({ kind: 'done', say: 'Okay, nothing changed.' });
+    }
+    expect((await groups()).length).toBe(2);
+  });
+
+  it('asks who again for what isn’t a name, and follows anything else said there', async () => {
+    const { say, reply, groups } = setup();
+    const who = await say('make a group called 508');
+    for (const lost of ['hmm', 'what', 'two people', 'my flatmates', 'everyone']) {
+      expect(await reply(who, { text: lost }), lost).toMatchObject({ kind: 'ask', field: 'people', say: 'Who’s in 508? Say their names, or “just me”.' });
+    }
+    // Twice, then it stops asking.
+    const again = await reply(who, { text: 'hmm' });
+    const third = await reply(again, { text: 'hmm' });
+    expect(await reply(third, { text: 'hmm' })).toEqual({ kind: 'done', say: 'I didn’t catch that. You can do it in Sattle.' });
+    // A question is answered, and the group is left.
+    expect((await reply(who, { text: 'who owes me' })).say).toMatch(/^You’re owed ₹2,400 in all\./);
+    expect((await groups()).length).toBe(2);
   });
 
   it('adds someone to a group once it’s checked', async () => {
