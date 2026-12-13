@@ -234,6 +234,20 @@ describe('route', () => {
       ['add Rohan to Goa trip', 'member'],
       ['invite Dev to Goa trip', 'member'],
       ['add someone to Goa trip', 'member'],
+      ['add tanish to goa trip', 'member'],
+      ['Add Tanish to Goa trip in Sattle', 'member'],
+      ['add my friend Zoya to Goa trip', 'member'],
+      ['add Tanish as a member of Flat 4B', 'member'],
+      ['add Rohan to Goa trp', 'member'],
+      ['add Tanish to a group', 'member'],
+      ['invite Tanish', 'member'],
+      ['add Aman', 'member'],
+      ['add him to Goa trip', 'member'],
+      // What's bought, an amount, or nobody known with nowhere to go: a spend still.
+      ['add dinner to Goa trip', 'spend'],
+      ['add 500 to Goa trip', 'spend'],
+      ['add Uber', 'spend'],
+      ['add Netflix to subscriptions', 'spend'],
       ['open Goa trip', 'open_group'],
       ['pay Aman', 'pay'],
       ['pay Om 500', 'pay'],
@@ -397,6 +411,7 @@ describe('POST /assistant/ask: questions', () => {
     const { turn } = setup();
     for (const topic of TOPICS) {
       const a = await turn({ topic });
+      // Nothing of Yash's to take back in the seeded account: "undo_last_spend" says so.
       expect([topic, a.kind]).toEqual([topic, topic === 'help' ? 'ask' : topic === 'set_default_group' ? 'choose_group' : 'done']);
       expect(a.say.length).toBeGreaterThan(10);
     }
@@ -578,11 +593,13 @@ describe('POST /assistant/ask: a spend', () => {
   });
 
   it('removes the last spend once it’s checked', async () => {
-    const { say, reply, expenses } = setup();
+    const { say, turn, reply, expenses } = setup();
     await say('dinner 500 with Aman');
     const before = (await expenses('g-goa')).length;
     const sure = await say('undo');
     expect(sure).toMatchObject({ kind: 'confirm', action: 'remove', say: 'Remove ₹500 for Dinner from Goa trip?' });
+    // "Remove my last spend in Sattle": the same, with no words said.
+    expect(await turn({ topic: 'undo_last_spend' })).toMatchObject({ kind: 'confirm', action: 'remove', say: 'Remove ₹500 for Dinner from Goa trip?' });
     expect((await reply(sure, { confirmed: true })).kind).toBe('done');
     expect((await expenses('g-goa')).length).toBe(before - 1);
   });
@@ -724,6 +741,49 @@ describe('POST /assistant/ask: groups and who’s in them', () => {
     const sure = await reply(which, { groupId: 'g-goa' });
     expect(sure.say).toBe('Add Rohan to Goa trip?');
     expect((await reply(sure, { confirmed: true })).say).toBe('Added Rohan to Goa trip.');
+  });
+
+  it('takes a name written small, and a group heard a letter off', async () => {
+    const { say } = setup();
+    expect((await say('add tanish to goa trp')).say).toBe('Add Tanish to Goa trip?');
+    expect((await say('add my friend Zoya to Flat 4B')).say).toBe('Add Zoya to Flat 4B?');
+    expect((await say('add tanish and riya to Flat 4B')).say).toBe('Add Tanish and Riya to Flat 4B?');
+    expect(await say('invite Tanish')).toMatchObject({ kind: 'choose_group', say: 'Which group should I add Tanish to?' });
+    // Nobody's name: who, then.
+    expect(await say('add him to Goa trip')).toMatchObject({ kind: 'ask', field: 'person', say: 'Who should I add to Goa trip?' });
+    expect((await say('add dinner to Goa trip')).say).toBe('How much was it?');
+  });
+
+  it('adds to the group a phrase named, asking only who', async () => {
+    const { turn, reply, to, members } = setup();
+    // "Add someone to Flat 4B in Sattle": the group, and nothing said yet.
+    const who = await turn({ hint: 'member', groupId: 'g-flat' });
+    expect(who).toMatchObject({ kind: 'ask', field: 'person', say: 'Who should I add to Flat 4B?' });
+    const sure = await reply(who, { text: 'tanish' });
+    expect(sure).toMatchObject({ kind: 'confirm', action: 'add', say: 'Add Tanish to Flat 4B?' });
+    expect((await reply(sure, { confirmed: true })).say).toBe('Added Tanish to Flat 4B.');
+    expect((await members('g-flat')).map((m) => m.displayName)).toContain('Tanish');
+    // Someone known, from "Add Aman to a group in Sattle", or said with the phrase.
+    expect((await turn({ hint: 'member', text: 'Aman', groupId: 'g-flat' })).say).toBe('Add Aman to Flat 4B?');
+    expect(await turn({ hint: 'member', text: 'Rohan' })).toMatchObject({ kind: 'choose_group', say: 'Which group should I add Rohan to?' });
+    expect(to('Tanish and Riya to Flat 4B', 'member')).toBe('member');
+    expect(to('how much do I owe', 'member')).toBe('balance');
+    expect(to('dinner 500 with Aman', 'member')).toBe('spend');
+  });
+
+  it('hears the group with the name, and anything else said instead of a name', async () => {
+    const { turn, reply } = setup();
+    const who = await turn({ hint: 'member' });
+    expect(who).toMatchObject({ kind: 'ask', field: 'person', say: 'Who should I add?' });
+    expect((await reply(who, { text: 'Rohan to Flat 4B' })).say).toBe('Add Rohan to Flat 4B?');
+    expect((await reply(who, { text: 'it’s Rohan and Meera, in Goa trip' })).say).toBe('Add Rohan and Meera to Goa trip?');
+    expect((await reply(who, { text: 'how much do I owe' })).say).toMatch(/^You owe ₹3,100 in all\./);
+    expect(await reply(who, { text: 'never mind' })).toEqual({ kind: 'done', say: 'Okay, nothing changed.' });
+    // What isn't a name is asked again, then left for the app.
+    const again = await reply(who, { text: 'hmm what' });
+    expect(again).toMatchObject({ kind: 'ask', field: 'person', say: 'Who should I add?' });
+    const third = await reply(again, { text: 'uh' });
+    expect((await reply(third, { text: 'er' })).say).toBe('I didn’t catch that. You can do it in Sattle.');
   });
 
   it('sets, says and clears the default group', async () => {

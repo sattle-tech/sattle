@@ -53,6 +53,7 @@ const SAY: { say: string; does: string }[] = [
   { say: 'Pay Aman in Sattle', does: 'Opens what you owe Aman, to pay it' },
   { say: 'Remove my last spend in Sattle', does: 'Takes back the last one you added' },
   { say: 'Make a group in Sattle', does: '“Goa trip with Priya and Aman”' },
+  { say: 'Add someone to Goa trip in Sattle', does: 'Asks who, and checks before adding them' },
 ];
 
 /** Account → Default group: pick one, or none, and what to say to Siri. */

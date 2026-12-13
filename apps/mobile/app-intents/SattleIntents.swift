@@ -137,7 +137,11 @@ private func and(_ names: [String]) -> String {
 
 // MARK: - Anything, in the speaker's own words
 
-/** A question that needs no words after it: "My groups in Sattle". The raw value is the server's name for it. */
+/**
+ * A question, or something to do, that needs no words after it: "My groups
+ * in Sattle", "Remove my last spend in Sattle". The raw value is the
+ * server's name for it.
+ */
 @available(iOS 27.0, *)
 enum AskTopic: String, AppEnum, CaseIterable {
   case groups
@@ -150,6 +154,7 @@ enum AskTopic: String, AppEnum, CaseIterable {
   case payments
   case defaultGroup = "default_group"
   case setDefaultGroup = "set_default_group"
+  case undoLastSpend = "undo_last_spend"
   case help
 
   static let typeDisplayRepresentation: TypeDisplayRepresentation = "Question"
@@ -179,6 +184,11 @@ enum AskTopic: String, AppEnum, CaseIterable {
       title: "My default group", synonyms: ["What’s my default group", "Which is my default group", "What is my default group"]),
     .setDefaultGroup: DisplayRepresentation(
       title: "Set my default group", synonyms: ["Change my default group", "Pick my default group", "Choose my default group"]),
+    .undoLastSpend: DisplayRepresentation(
+      title: "Remove my last spend",
+      synonyms: [
+        "Undo my last spend", "Remove my last expense", "Undo my last expense", "Delete my last expense", "Delete my last spend",
+      ]),
     .help: DisplayRepresentation(
       title: "What can you do", synonyms: ["Help", "What can I say", "What can I ask", "What can I do"]),
   ]
@@ -194,7 +204,7 @@ struct AskIntent: AppIntent, Conversation {
   /** Starts out of sight, and opens Sattle only for what needs the app. */
   static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
 
-  @Parameter(title: "Question", description: "One that needs no words: your groups, your last expense, what you spent this month.")
+  @Parameter(title: "Question", description: "One that needs no words: your groups, what you spent this month, or removing your last spend.")
   var topic: AskTopic?
 
   @Parameter(
@@ -534,5 +544,45 @@ struct NewGroupIntent: AppIntent, Conversation {
   @MainActor
   func perform() async throws -> some IntentResult & ProvidesDialog {
     .result(dialog: "\(try await converse(["text": group, "hint": "group"]))")
+  }
+}
+
+/**
+ * Someone added to a group, by name: "Add someone to United in Sattle", then
+ * "Tanish". The phrase can carry the group, or someone already in another
+ * group; a new person's name can't be in a phrase, so it's asked for. The
+ * server asks for whatever is missing, and for a yes before it adds anyone.
+ */
+@available(iOS 27.0, *)
+struct AddMemberIntent: AppIntent, Conversation {
+  static let title: LocalizedStringResource = "Add Someone to a Group"
+  static let description = IntentDescription("Adds people to one of your groups, by name, once you say yes to who and where.")
+  static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
+  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+
+  @Parameter(title: "Who", description: "Their names. For example: Tanish, or Priya and Aman.", requestValueDialog: "Who should I add?")
+  var who: String?
+
+  @Parameter(title: "Group", description: "Leave it empty to be asked which.")
+  var group: GroupEntity?
+
+  @Parameter(title: "Someone You Know", description: "Someone from another of your groups, in place of a name.")
+  var person: PersonEntity?
+
+  static var parameterSummary: some ParameterSummary {
+    Summary("Add \(\.$who) to \(\.$group)") {
+      \.$person
+    }
+  }
+
+  func heard(_ question: String) async throws -> String { try await $who.requestValue("\(question)") }
+
+  @MainActor
+  func perform() async throws -> some IntentResult & ProvidesDialog {
+    var first: [String: Any] = ["hint": "member"]
+    let names = [person?.name, who].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    if !names.isEmpty { first["text"] = names.joined(separator: " and ") }
+    if let group { first["groupId"] = group.id }
+    return .result(dialog: "\(try await converse(first))")
   }
 }

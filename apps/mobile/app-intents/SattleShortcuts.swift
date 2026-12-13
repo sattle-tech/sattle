@@ -6,11 +6,11 @@ import AppIntents
  * from the catalogs the app publishes. Ten is as many as Apple allows.
  *
  * "Ask Sattle" is the one for anything else: it listens to a request in the
- * speaker's own words, and its questions ("My groups in Sattle", "What I
- * spent this month in Sattle") need no words after them. Setting the default
- * group is one of those, so the tenth place could go to it: "Set my default
- * group in Sattle" still works, and so does "make Goa trip my default group"
- * said to Ask Sattle. The Set the Default Group action stays in Shortcuts.
+ * speaker's own words, and its topics ("My groups in Sattle", "What I spent
+ * this month in Sattle") need no words after them. Two things to do are
+ * among those topics, since they need no words either and the ten places
+ * are taken: "Set my default group in Sattle" and "Remove my last spend in
+ * Sattle". Their actions stay in Shortcuts.
  *
  * Until iOS 27.3, Siri finds an app's actions only through these phrases (no
  * schema domain fits splitting bills), said nearly word for word: "create a
@@ -126,19 +126,6 @@ struct SattleShortcuts: AppShortcutsProvider {
       systemImageName: "paperplane"
     )
     AppShortcut(
-      intent: UndoLastSpendIntent(),
-      phrases: [
-        "Remove my last spend in \(.applicationName)",
-        "Undo my last spend in \(.applicationName)",
-        "Remove my last expense in \(.applicationName)",
-        "Undo my last expense in \(.applicationName)",
-        "Delete my last expense in \(.applicationName)",
-        "Delete my last spend in \(.applicationName)",
-      ],
-      shortTitle: "Remove Last Spend",
-      systemImageName: "arrow.uturn.backward.circle"
-    )
-    AppShortcut(
       intent: OpenGroupIntent(),
       phrases: [
         "Open \(\.$group) in \(.applicationName)",
@@ -162,6 +149,31 @@ struct SattleShortcuts: AppShortcutsProvider {
       ],
       shortTitle: "Make a Group",
       systemImageName: "person.3.sequence"
+    )
+    // A name that's in no group yet can't be part of a phrase: "someone" stands for it, and Sattle asks who.
+    AppShortcut(
+      intent: AddMemberIntent(),
+      phrases: [
+        "Add someone to a group in \(.applicationName)",
+        "Add a person to a group in \(.applicationName)",
+        "Add a member to a group in \(.applicationName)",
+        "Add people to a group in \(.applicationName)",
+        "Add a friend to a group in \(.applicationName)",
+        "Add a contact to a group in \(.applicationName)",
+        "Add contacts to a group in \(.applicationName)",
+        "Invite someone to a group in \(.applicationName)",
+        "Add a member in \(.applicationName)",
+        "Add a new member in \(.applicationName)",
+        "Add someone in \(.applicationName)",
+        "Add a person in \(.applicationName)",
+        "Add someone to \(\.$group) in \(.applicationName)",
+        "Add a member to \(\.$group) in \(.applicationName)",
+        "Add a person to \(\.$group) in \(.applicationName)",
+        "Add people to \(\.$group) in \(.applicationName)",
+        "Add \(\.$person) to a group in \(.applicationName)",
+      ],
+      shortTitle: "Add to a Group",
+      systemImageName: "person.badge.plus"
     )
   }
 }
