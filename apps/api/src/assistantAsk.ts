@@ -143,6 +143,8 @@ const Body = z.object({
   people: z.array(z.string().max(80)).max(50).optional(),
   groupId: z.string().max(80).optional(),
   newGroup: z.boolean().optional(),
+  /** A new group with nobody else in it yet: said so, at "Who's in it?". */
+  alone: z.boolean().optional(),
   confirmed: z.boolean().optional(),
   expenseId: z.string().max(80).optional(),
 });
@@ -155,7 +157,7 @@ const Carry = z.object({
   tries: z.number().int().min(0).max(9),
   /** The question that's out. */
   pending: z.enum(['ask', 'choose_group', 'confirm']),
-  field: z.enum(['amount', 'description', 'person', 'request', 'name']).optional(),
+  field: z.enum(['amount', 'description', 'person', 'request', 'name', 'people']).optional(),
   body: Body,
 });
 
@@ -580,7 +582,7 @@ const ADDED_AS =
 
 /** Said where a name would be, and nobody's name: "add him", "add two people", "hmm, what". */
 const NOBODY =
-  /^(?:him|her|them|they|he|she|it|this|that|these|those|everyone|everybody|anyone|anybody|nobody|all|both|what|who|whom|why|how|when|where|which|hm+|um+|uh+|er+|yes|yeah|yep|no|ok|okay|sure|well|one|two|three|four|five|six|seven|eight|nine|ten|few|couple|some|more|others?|else|names?|i|dont|don|t|know|not)$/;
+  /^(?:him|her|them|they|he|she|it|this|that|these|those|everyone|everybody|anyone|anybody|nobody|all|both|what|who|whom|why|how|when|where|which|hm+|um+|uh+|er+|yes|yeah|yep|no|ok|okay|sure|well|one|two|three|four|five|six|seven|eight|nine|ten|few|couple|some|more|others?|else|names?|i|dont|don|t|know|not|flatmates|roommates|housemates|colleagues|coworkers|classmates|teammates|batchmates|family|team|folks|buddies|mates|cousins|parents|siblings|neighbours|neighbors|kids|boys|girls)$/;
 
 /**
  * Who is added to a group, when that's what was said: "add Tanish to
@@ -758,7 +760,22 @@ export function route(said: string, known: Known, hint?: Hint): Route {
 
 // ─── The tasks that ask before they act ───────────────────────────────────
 
-/** A new group: named, then said back and checked before it's made, since the name and the people are as Siri heard them. */
+/** "Just me", "nobody yet", "skip": said at "Who's in it?" by someone starting a group alone. */
+const ONLY_ME =
+  /^(?:(?:it s |its |it is |there s |there is )?(?:just |only )?(?:me|myself|i|us)(?: (?:alone|only|myself|for now|right now|so far))*|(?:no ?one|nobody|none|no people|no members|no other|no others)(?: (?:else|yet|for now|right now|so far|but me|except me|other than me))*|alone|skip(?: (?:it|that|this))?|later|not now|(?:i ll |i will |we ll |will )?add (?:them|people|someone|members|some|others)(?: (?:in|to it))? later)$/;
+
+/** A new group as heard, with "just for me" at its end read as nobody else in it, and not as part of its name. */
+function groupSaid(text: string): { name?: string; people: string[]; alone?: boolean } {
+  const cut = text.replace(/[\s,]+(?:(?:(?:just|only)\s+for|for\s+(?:just|only))\s+(?:me|myself)|for\s+myself)(?:\s+(?:alone|only|for now))?[\s.!]*$/i, '');
+  const heard = readGroup(cut);
+  return cut === text || heard.people.length ? heard : { ...heard, alone: true };
+}
+
+/**
+ * A new group: named, asked who's in it when nobody was named with it, then
+ * said back and checked before it's made, since the name and the people are
+ * as Siri heard them.
+ */
 function groupTask(state: State, env: Env): AssistantAnswer {
   const { ctx, userId, known } = env;
   const b = state.body;
@@ -768,10 +785,18 @@ function groupTask(state: State, env: Env): AssistantAnswer {
     b.name = undefined;
     return { kind: 'ask', field: 'name', say: 'That’s long for a name. What should the group be called? Just the name.' };
   }
-  const people = unjoin(b.people ?? [], known.members.map((m) => m.displayName));
+  // "With just me" is nobody else, and an answer to who's in it.
+  const said = (b.people ?? []).filter((n) => !ONLY_ME.test(fold(n)));
+  if (said.length < (b.people ?? []).length && said.length === 0) b.alone = true;
+  const people = unjoin(said, known.members.map((m) => m.displayName));
+  b.people = people;
+  const again = known.groups.some((g) => fold(g.name) === fold(name));
+  if (people.length === 0 && !b.alone) {
+    const who = again ? `You already have a group called ${name}. Who’s in the new one?` : `Who’s in ${name}?`;
+    return { kind: 'ask', field: 'people', say: `${who} Say their names, or “just me”.` };
+  }
   if (!b.confirmed) {
-    const who = people.length ? `, with ${andList(['you', ...people])}` : '';
-    const again = known.groups.some((g) => fold(g.name) === fold(name));
+    const who = people.length ? `, with ${andList(['you', ...people])}` : ', with only you in it';
     return {
       kind: 'confirm',
       action: 'make',
@@ -780,7 +805,8 @@ function groupTask(state: State, env: Env): AssistantAnswer {
   }
   const made = startGroup(ctx, userId, { name, people });
   if (made.kind !== 'done' || people.length) return made;
-  return { ...made, say: `${made.say} Say “add someone to ${name}” to put people in it.` };
+  // A group made here isn't one Siri knows by name until the app has been opened, so the phrase that names none.
+  return { ...made, say: `${made.say} To put people in it, say “Add someone to a group in Sattle”.` };
 }
 
 /** Someone added to a group, without a spend: checked first, as adding people always is. */
@@ -1010,8 +1036,8 @@ function go(r: Route, hint: Hint | undefined, tries: number, env: Env, said = fa
     case 'default_set':
       return step(fresh('default', { groupId: r.group?.id }), env);
     case 'group': {
-      const heard = readGroup(r.text);
-      return step(fresh('group', { name: heard.name, people: heard.people }), env);
+      const heard = groupSaid(r.text);
+      return step(fresh('group', { name: heard.name, people: heard.people, ...(heard.alone ? { alone: true } : {}) }), env);
     }
     case 'member':
       return step(fresh('member', { people: r.people, groupId: r.group?.id ?? env.given.groupId }), env);
@@ -1069,7 +1095,7 @@ function go(r: Route, hint: Hint | undefined, tries: number, env: Env, said = fa
       if (first.kind !== 'done' || !r.also?.length) return finish(asking, first);
       // Each of the others named, where they're someone known.
       const rest = r.also.map((n) => balance(repo, userId, { with: n, groupId: r.group?.id })).filter((a) => a.kind === 'done');
-      return { ...first, say: [first, ...rest].map((a) => a.say).join(' ') };
+      return { kind: 'done', say: [first, ...rest].map((a) => a.say).join(' '), ...(first.groupId ? { groupId: first.groupId } : {}) };
     }
     case 'settle': {
       const person = r.person ?? env.given.person;
@@ -1101,7 +1127,9 @@ function resume(c: z.infer<typeof Carry>, req: AskRequest, env: Env): Asked {
   }
 
   const text = clean(req.text ?? '');
-  if (req.amount === undefined && CANCEL.test(fold(text))) return NOTHING;
+  // "None" and "skip" end anything else that's asked; at "Who's in it?" they're an answer.
+  const onlyMe = c.field === 'people' && ONLY_ME.test(fold(text));
+  if (!onlyMe && req.amount === undefined && CANCEL.test(fold(text))) return NOTHING;
   switch (c.field) {
     case 'amount': {
       const amount = req.amount ?? readAmount(text).amount;
@@ -1143,14 +1171,32 @@ function resume(c: z.infer<typeof Carry>, req: AskRequest, env: Env): Asked {
       state.body.person = who.slice(0, 80);
       break;
     }
+    case 'people': {
+      if (onlyMe) {
+        state.body.alone = true;
+        break;
+      }
+      // Names, however they're led into ("it's just Aman and Riya"); or something else altogether, which is followed and the group left.
+      const names = text.replace(/^(?:(?:it(?:[’']s| is| has| will be)|its|just|only|with|there(?:[’']s| is| are| will be)|we(?:[’']re| are| have)|(?:the\s+)?(?:members|people)\s+(?:are|is|will be))\s+)+/i, '');
+      const meant = route(names, env.known, 'member');
+      if (meant.to !== 'member') {
+        // "What?", or nothing that can be followed: the question again, which says what to say.
+        const lost = !names || meant.to === 'unknown' || meant.to === 'empty' || meant.to === 'help';
+        return lost ? again(state, env) : go(meant, state.hint, state.tries, env, true);
+      }
+      if (meant.people.length === 0) return again(state, env);
+      state.body.people = meant.people.map((n) => n.slice(0, 80));
+      break;
+    }
     case 'name': {
       if (!text) return again(state, env);
       // Something else asked for where a name was wanted ("who owes me"): that, and the group is left.
       const meant = route(req.text ?? '', env.known, 'group');
       if (meant.to !== 'group') return go(meant, 'group', state.tries, env, true);
-      const heard = readGroup(text);
+      const heard = groupSaid(text);
       state.body.name = (heard.name ?? text).slice(0, 200);
       if (heard.people.length && !state.body.people?.length) state.body.people = heard.people;
+      if (heard.alone) state.body.alone = true;
       break;
     }
     default: {

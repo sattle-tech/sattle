@@ -19,6 +19,10 @@ struct AssistantAnswer: Decodable, Sendable {
   /** done, ask, choose_group, confirm, unclear or open. */
   let kind: String
   let say: String
+  /** For an answer that's a total and what it's made of: the total, which is what's said aloud. */
+  let head: String?
+  /** With `head`: the rest, a line each, shown and not said. */
+  let more: [String]?
   /** For `ask`: amount, description or person. */
   let field: String?
   /** For `ask` from /assistant/ask: whether the reply is an amount, or words. */

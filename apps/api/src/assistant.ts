@@ -52,14 +52,22 @@ export interface GroupChoice {
 }
 
 export type AssistantAnswer =
-  /** Done; `say` says what, and where. A balance with one person says in `youOwe` whether there's anything to pay them. */
-  | { kind: 'done'; say: string; groupId?: string; expenseId?: string; settlementId?: string; youOwe?: boolean }
+  /**
+   * Done; `say` says what, and where. A balance with one person says in
+   * `youOwe` whether there's anything to pay them.
+   *
+   * Where an answer is a total and what it's made of, `head` is the total,
+   * to say aloud, and `more` the rest, a line each, to show and not say.
+   * `say` is still all of it in one piece: what a build that knows neither
+   * says, and what's said where nothing can be shown.
+   */
+  | { kind: 'done'; say: string; head?: string; more?: string[]; groupId?: string; expenseId?: string; settlementId?: string; youOwe?: boolean }
   /**
    * Something needed wasn't said. Ask again with it. `expects` is how to
-   * take the reply: a number for an amount, words otherwise. `request` and
-   * `name` are asked only by /assistant/ask (assistantAsk.ts).
+   * take the reply: a number for an amount, words otherwise. `request`,
+   * `name` and `people` are asked only by /assistant/ask (assistantAsk.ts).
    */
-  | { kind: 'ask'; field: 'amount' | 'description' | 'person' | 'request' | 'name'; say: string; expects?: 'text' | 'amount' }
+  | { kind: 'ask'; field: 'amount' | 'description' | 'person' | 'request' | 'name' | 'people'; say: string; expects?: 'text' | 'amount' }
   /** Which group? Ask again with `groupId`, or with `newGroup: true` when `newGroup` is offered. */
   | { kind: 'choose_group'; say: string; reason: 'several' | 'none' | 'no_default'; options: GroupChoice[]; newGroup?: string }
   /**
@@ -910,29 +918,45 @@ export function balance(
       const other = ask.side === 'owe' ? `You’re owed ${totals(rest)}` : `You owe ${totals(rest)}`;
       return { kind: 'done', say: `${ask.side === 'owe' ? 'You don’t owe anyone' : 'Nobody owes you anything'}${there}. ${other}.`, ...where };
     }
-    const top = [...mine].sort((a, b) => b.debt.amount - a.debt.amount).slice(0, 4);
-    const more = mine.length > top.length ? ` And ${mine.length - top.length} more in Sattle.` : '';
-    const head = mine.length > 1 ? `${ask.side === 'owe' ? 'You owe' : 'You’re owed'} ${totals(mine)} in all${there}. ` : '';
-    return { kind: 'done', say: `${head}${top.map((d) => sentenceOf(d, !g || mine.length === 1)).join('. ')}.${more}`, ...where };
+    const sum = `${ask.side === 'owe' ? 'You owe' : 'You’re owed'} ${totals(mine)}`;
+    const top = biggest(mine, 4);
+    const head = mine.length > 1 ? `${sum} in all${there}. ` : '';
+    return {
+      kind: 'done',
+      say: `${head}${top.map((d) => sentenceOf(d, !g || mine.length === 1)).join('. ')}.${andMore(mine, top, ' ')}`,
+      head: mine.length > 1 ? head.trim() : `${sum}${there}.`,
+      more: linesOf(mine, !g),
+      ...where,
+    };
   }
 
-  if (g) {
-    if (all.length === 0) return { kind: 'done', say: `You’re settled up in ${g.name}.`, groupId: g.id };
-    return { kind: 'done', say: `In ${g.name}: ${all.map((d) => sentenceOf(d, false)).join('. ')}.`, groupId: g.id };
-  }
-
-  if (all.length === 0) return { kind: 'done', say: 'You’re all settled up.' };
+  if (all.length === 0) return g ? { kind: 'done', say: `You’re settled up in ${g.name}.`, groupId: g.id } : { kind: 'done', say: 'You’re all settled up.' };
   const owed = all.filter((d) => d.owedToMe);
   const owe = all.filter((d) => !d.owedToMe);
-  const head = [
-    owed.length ? `You’re owed ${totals(owed)}` : '',
-    owe.length ? `${owed.length ? 'you' : 'You'} owe ${totals(owe)}` : '',
-  ]
-    .filter(Boolean)
-    .join(', and ');
-  const top = [...all].sort((a, b) => b.debt.amount - a.debt.amount).slice(0, 3);
-  const more = all.length > top.length ? ` And ${all.length - top.length} more in Sattle.` : '';
-  return { kind: 'done', say: `${head}. ${top.map((d) => sentenceOf(d)).join('. ')}.${more}` };
+  const sum = [owed.length ? `you’re owed ${totals(owed)}` : '', owe.length ? `you owe ${totals(owe)}` : ''].filter(Boolean).join(', and ');
+  if (g) {
+    return {
+      kind: 'done',
+      say: `In ${g.name}: ${all.map((d) => sentenceOf(d, false)).join('. ')}.`,
+      head: `In ${g.name}, ${sum}.`,
+      more: linesOf(all, false),
+      groupId: g.id,
+    };
+  }
+  const head = `${sum.charAt(0).toUpperCase()}${sum.slice(1)}.`;
+  const top = biggest(all, 3);
+  return { kind: 'done', say: `${head} ${top.map((d) => sentenceOf(d)).join('. ')}.${andMore(all, top, ' ')}`, head, more: linesOf(all, true) };
+}
+
+const biggest = (ds: MyDebt[], count: number) => [...ds].sort((a, b) => b.debt.amount - a.debt.amount).slice(0, count);
+
+const andMore = (all: MyDebt[], shown: MyDebt[], before = '') => (all.length > shown.length ? `${before}And ${all.length - shown.length} more in Sattle.` : '');
+
+/** As many as are worth showing, a line each, the biggest first: shown, so there's room for more than is said. */
+function linesOf(ds: MyDebt[], where: boolean): string[] {
+  const top = biggest(ds, 8);
+  const more = andMore(ds, top);
+  return [...top.map((d) => sentenceOf(d, where)), ...(more ? [more.replace(/\.$/, '')] : [])];
 }
 
 // ─── Marking a debt paid ──────────────────────────────────────────────────

@@ -1,6 +1,7 @@
 import AppIntents
 internal import ExpoAppIntents
 import Foundation
+import SwiftUI
 
 /**
  * What Siri can do in Sattle, on iOS 27 and later.
@@ -68,10 +69,10 @@ extension Conversation {
    * phrase started it (`hint`), a question that needs no words (`topic`).
    * Each answer either ends it, with a sentence to say, or asks something:
    * the reply goes back with `carry`, the half-finished request as the
-   * server handed it over. Returns the last sentence.
+   * server handed it over. Returns the last answer, for `told`.
    */
   @MainActor
-  func converse(_ first: [String: Any]) async throws -> String {
+  func converse(_ first: [String: Any]) async throws -> Said {
     var body = first
     for _ in 0..<12 {
       // With every turn: where "today" is, and whether the app can be opened from here.
@@ -89,7 +90,7 @@ extension Conversation {
           reply["text"] = try await heard(answer.say)
         }
       case "choose_group":
-        guard let picked = try await choose(answer) else { return "Okay, nothing changed." }
+        guard let picked = try await choose(answer) else { return Said(say: "Okay, nothing changed.") }
         reply = picked
       case "confirm":
         try await requestConfirmation(actionName: button(answer.action), dialog: "\(answer.say)")
@@ -101,17 +102,69 @@ extension Conversation {
         } else if answer.open == "group", let groupId = answer.groupId {
           await AppIntentDispatcher.shared.dispatch(name: "openGroup", params: ["groupId": .string(groupId)])
         }
-        return answer.say
+        return Said(say: answer.say)
       default:
-        return answer.say
+        return Said(answer)
       }
       // A question with nothing to hand back can't be answered: its sentence is all there is.
-      guard let carry = answer.carry else { return answer.say }
+      guard let carry = answer.carry else { return Said(say: answer.say) }
       reply["carry"] = carry
       body = reply
     }
     throw SattleError.said("That took more steps than I can follow. Do it in Sattle.")
   }
+}
+
+/**
+ * How an answer ends: a sentence, all of it said. Or, where it's a total
+ * and what the total is made of ("You're owed ₹970", then who owes what),
+ * the total to say and the rest to show.
+ */
+struct Said: Sendable {
+  let say: String
+  var head: String? = nil
+  var more: [String] = []
+
+  init(say: String) { self.say = say }
+
+  init(_ answer: AssistantAnswer) {
+    say = answer.say
+    head = answer.head
+    more = answer.more ?? []
+  }
+}
+
+/** What a total is made of, a line each: read on the screen, under the sentence Siri says, and not read out. */
+@available(iOS 27.0, *)
+private struct Lines: View {
+  let lines: [String]
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+        Text(line)
+          .font(.body)
+          .fixedSize(horizontal: false, vertical: true)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
+    }
+    // In line with the sentence above, which the system insets a little more than its views.
+    .padding(.horizontal, 27)
+    .padding(.vertical, 16)
+  }
+}
+
+/**
+ * The end of an intent. With something to show, Siri says only the total
+ * and the lines are on the screen; where there's no screen (AirPods,
+ * CarPlay) it says all of it, which is `say`.
+ */
+@available(iOS 27.0, *)
+@MainActor
+private func told(_ said: Said) -> some IntentResult & ProvidesDialog & ShowsSnippetView {
+  // Nothing to show: no view, as when an intent gives none.
+  guard let head = said.head, !said.more.isEmpty else { return .result(dialog: "\(said.say)", view: EmptyView()) }
+  return .result(dialog: IntentDialog(full: asSaid(said.say), supporting: asSaid(head)), view: Lines(lines: said.more))
 }
 
 /** The button a yes is asked with: Add, Create, or Remove against Keep. */
@@ -227,7 +280,7 @@ struct AskIntent: AppIntent, Conversation {
   func heardAmount(_ question: String) async throws -> Double? { try await $amount.requestValue("\(question)") }
 
   @MainActor
-  func perform() async throws -> some IntentResult & ProvidesDialog {
+  func perform() async throws -> some IntentResult & ProvidesDialog & ShowsSnippetView {
     // With neither a question nor a request, the server asks what's wanted.
     var first: [String: Any] = [:]
     if let topic {
@@ -236,7 +289,7 @@ struct AskIntent: AppIntent, Conversation {
       first["text"] = request
       if let amount { first["amount"] = amount }
     }
-    return .result(dialog: "\(try await converse(first))")
+    return told(try await converse(first))
   }
 }
 
@@ -279,12 +332,12 @@ struct AddSpendIntent: AppIntent, Conversation {
   func heardAmount(_ question: String) async throws -> Double? { try await $amount.requestValue("\(question)") }
 
   @MainActor
-  func perform() async throws -> some IntentResult & ProvidesDialog {
+  func perform() async throws -> some IntentResult & ProvidesDialog & ShowsSnippetView {
     var first: [String: Any] = ["text": spend, "hint": "spend"]
     if let group { first["groupId"] = group.id }
     if let amount { first["amount"] = amount }
     if let forWhat { first["description"] = forWhat }
-    return .result(dialog: "\(try await converse(first))")
+    return told(try await converse(first))
   }
 }
 
@@ -321,12 +374,12 @@ struct BalanceIntent: AppIntent {
     Summary("Check balances with \(\.$person) in \(\.$group)")
   }
 
-  func perform() async throws -> some IntentResult & ProvidesDialog {
+  @MainActor
+  func perform() async throws -> some IntentResult & ProvidesDialog & ShowsSnippetView {
     var query: [URLQueryItem] = []
     if let person { query.append(URLQueryItem(name: "with", value: person.name)) }
     if let group { query.append(URLQueryItem(name: "group", value: group.id)) }
-    let answer = try await SattleAPI.assistant("GET", "/assistant/balance", query: query)
-    return .result(dialog: "\(answer.say)")
+    return told(Said(try await SattleAPI.assistant("GET", "/assistant/balance", query: query)))
   }
 }
 
@@ -400,11 +453,11 @@ struct RecordPaymentIntent: AppIntent, Conversation {
   func heardAmount(_ question: String) async throws -> Double? { try await $amount.requestValue("\(question)") }
 
   @MainActor
-  func perform() async throws -> some IntentResult & ProvidesDialog {
+  func perform() async throws -> some IntentResult & ProvidesDialog & ShowsSnippetView {
     var first: [String: Any] = ["text": payment, "hint": "settle"]
     if let who { first["person"] = who }
     if let amount { first["amount"] = amount }
-    return .result(dialog: "\(try await converse(first))")
+    return told(try await converse(first))
   }
 }
 
@@ -542,8 +595,8 @@ struct NewGroupIntent: AppIntent, Conversation {
   func heard(_ question: String) async throws -> String { try await $group.requestValue("\(question)") }
 
   @MainActor
-  func perform() async throws -> some IntentResult & ProvidesDialog {
-    .result(dialog: "\(try await converse(["text": group, "hint": "group"]))")
+  func perform() async throws -> some IntentResult & ProvidesDialog & ShowsSnippetView {
+    told(try await converse(["text": group, "hint": "group"]))
   }
 }
 
@@ -578,11 +631,11 @@ struct AddMemberIntent: AppIntent, Conversation {
   func heard(_ question: String) async throws -> String { try await $who.requestValue("\(question)") }
 
   @MainActor
-  func perform() async throws -> some IntentResult & ProvidesDialog {
+  func perform() async throws -> some IntentResult & ProvidesDialog & ShowsSnippetView {
     var first: [String: Any] = ["hint": "member"]
     let names = [person?.name, who].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     if !names.isEmpty { first["text"] = names.joined(separator: " and ") }
     if let group { first["groupId"] = group.id }
-    return .result(dialog: "\(try await converse(first))")
+    return told(try await converse(first))
   }
 }
