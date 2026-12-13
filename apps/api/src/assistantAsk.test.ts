@@ -884,6 +884,38 @@ describe('POST /assistant/ask: groups and who’s in them', () => {
     expect((await reply(third, { text: 'er' })).say).toBe('I didn’t catch that. You can do it in Sattle.');
   });
 
+  it('takes only the group where who and which group were asked, and asks who', async () => {
+    const { turn, reply, members } = setup();
+    const who = await turn({ hint: 'member' });
+    expect(who.say).toBe('Who should I add?');
+    // The group alone isn't a question about the group: it's half the answer.
+    const whom = await reply(who, { text: 'Goa trip' });
+    expect(whom).toMatchObject({ kind: 'ask', field: 'person', say: 'Who should I add to Goa trip?' });
+    // Another group said instead changes it, and neither was a go wasted.
+    const other = await reply(whom, { text: 'to Flat 4B' });
+    expect(other.say).toBe('Who should I add to Flat 4B?');
+    const sure = await reply(other, { text: 'Tanish' });
+    expect(sure.say).toBe('Add Tanish to Flat 4B?');
+    await reply(sure, { confirmed: true });
+    expect((await members('g-flat')).map((m) => m.displayName)).toContain('Tanish');
+    // As the first words of the action, too.
+    expect((await turn({ text: 'Flat 4B', hint: 'member' })).say).toBe('Who should I add to Flat 4B?');
+  });
+
+  it('takes a name that’s also an everyday word, and asks again when puzzled', async () => {
+    const { say, turn, reply, to } = setup();
+    const who = await turn({ hint: 'member', groupId: 'g-flat' });
+    for (const name of ['Bill', 'Don', 'Guy']) expect((await reply(who, { text: name })).say, name).toBe(`Add ${name} to Flat 4B?`);
+    for (const lost of ['what can I say', 'I don’t know', 'not sure', 'the guys']) {
+      expect(await reply(who, { text: lost }), lost).toMatchObject({ kind: 'ask', field: 'person', say: 'Who should I add to Flat 4B?' });
+    }
+    // In a sentence, a capital is what tells Bill from the bill; a brand is a spend either way.
+    expect((await say('Add Bill to Flat 4B')).say).toBe('Add Bill to Flat 4B?');
+    for (const spend of ['add bill to Flat 4B', 'Add Uber to Goa trip', 'add Swiggy to Goa trip', 'add it to Goa trip', 'add it', 'add this']) expect(to(spend), spend).toBe('spend');
+    // Someone not yet named is still someone.
+    for (const someone of ['add him', 'add them', 'add him to Goa trip']) expect(to(someone), someone).toBe('member');
+  });
+
   it('sets, says and clears the default group', async () => {
     const { say, reply } = setup();
     expect((await say('make Goa trip my default group')).say).toBe('Goa trip is your default group now. A spend that doesn’t name a group goes there.');

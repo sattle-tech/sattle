@@ -574,15 +574,22 @@ function questionIn(outside: string, f: string, rest: string, g: Group | undefin
 
 /** What's bought, and nobody's name: it tells "add dinner to Goa trip", a spend, from "add tanish to Goa trip". */
 const BOUGHT =
-  /\b(?:dinner|lunch|breakfast|brunch|food|meals?|snacks?|drinks?|coffee|tea|chai|beer|pizza|cake|groceries|grocery|vegetables|veggies|milk|water|rent|cab|taxi|uber|ola|auto|rickshaw|petrol|fuel|diesel|gas|tickets?|movie|hotel|stay|flight|train|bus|metro|fare|toll|parking|shopping|bills?|electricity|wifi|internet|recharge|maid|cook|laundry|medicines?|gift|party|booking|tip|tax|expenses?|spends?|splits?|payments?)\b/;
+  /\b(?:dinner|lunch|breakfast|brunch|food|meals?|snacks?|drinks?|coffee|tea|chai|beer|pizza|cake|groceries|grocery|vegetables|veggies|milk|water|rent|cab|taxi|auto|rickshaw|petrol|fuel|diesel|gas|tickets?|movie|hotel|stay|flight|train|bus|metro|fare|toll|parking|shopping|bills?|electricity|wifi|internet|recharge|maid|cook|laundry|medicines?|gift|party|booking|tip|tax|expenses?|spends?|splits?|payments?)\b/;
+
+/** Paid for by name, and written with a capital as a person's is: "add Uber to Goa trip" is a spend all the same. */
+const BRANDS =
+  /\b(?:uber|ola|rapido|swiggy|zomato|blinkit|zepto|instamart|bigbasket|dunzo|netflix|spotify|hotstar|amazon|flipkart|myntra|irctc|airbnb|makemytrip|oyo|dominos|mcdonalds|kfc|starbucks|airtel|jio)\b/;
 
 /** The words around the names of who's added: "my friend Tanish as a new member". */
 const ADDED_AS =
-  /\b(?:as\s+)?(?:(?:an?|one|another|some|more)\s+)?(?:new\s+)?(?:members?|person|people|friends?|someone|somebody|guys?)\b|\b(?:my|our|the|also|too|now|here|there)\b/gi;
+  /\b(?:as\s+)?(?:(?:an?|one|another|some|more)\s+)?(?:new\s+)?(?:members?|person|people|friends?|someone|somebody|guys)\b|\b(?:my|our|the|also|too|now|here|there)\b/gi;
 
 /** Said where a name would be, and nobody's name: "add him", "add two people", "hmm, what". */
 const NOBODY =
-  /^(?:him|her|them|they|he|she|it|this|that|these|those|everyone|everybody|anyone|anybody|nobody|all|both|what|who|whom|why|how|when|where|which|hm+|um+|uh+|er+|yes|yeah|yep|no|ok|okay|sure|well|one|two|three|four|five|six|seven|eight|nine|ten|few|couple|some|more|others?|else|names?|i|dont|don|t|know|not|flatmates|roommates|housemates|colleagues|coworkers|classmates|teammates|batchmates|family|team|folks|buddies|mates|cousins|parents|siblings|neighbours|neighbors|kids|boys|girls)$/;
+  /^(?:him|her|them|they|he|she|it|this|that|these|those|everyone|everybody|anyone|anybody|nobody|all|both|what|who|whom|why|how|when|where|which|hm+|um+|uh+|er+|yes|yeah|yep|no|ok|okay|sure|well|one|two|three|four|five|six|seven|eight|nine|ten|few|couple|some|more|others?|else|names?|i|dont|t|know|not|flatmates|roommates|housemates|colleagues|coworkers|classmates|teammates|batchmates|family|team|folks|buddies|mates|cousins|parents|siblings|neighbours|neighbors|kids|boys|girls)$/;
+
+/** "I don't know", "not sure": no name in it, though "Don" alone is one. */
+const DUNNO = /\b(?:don t|dont|do not)\b|^dunno\b|\bnot sure\b|\bno idea\b/;
 
 /**
  * Who is added to a group, when that's what was said: "add Tanish to
@@ -610,15 +617,22 @@ function addedIn(s: string, hit: ReturnType<typeof groupIn>, known: Known, bare 
   const aGroup = where !== undefined && /^(?:groups?)?$/.test(where);
   const elsewhere = where !== undefined && !aGroup;
   const said = unjoin(readNames(words.replace(ADDED_AS, ' ').replace(/\s+/g, ' ').trim()), known.members.map((m) => m.displayName));
-  const names = said.filter((n) => !fold(n).split(' ').every((w) => NOBODY.test(w)));
-  const someone = names.length < said.length || /\b(?:members?|person|people|friends?|someone|somebody)\b/i.test(words);
+  const names = said.filter((n) => !DUNNO.test(fold(n)) && !fold(n).split(' ').every((w) => NOBODY.test(w)));
+  // Someone, not yet named: "add someone", "add two people", "add him". "Add it" and "add this" are of a thing.
+  const someone = /\b(?:members?|person|people|friends?|someone|somebody|him|her|them|everyone|everybody)\b/i.test(words);
   const to = Boolean(cut) || aGroup;
 
-  if (names.length === 0) return someone || (to && !elsewhere) ? [] : undefined;
+  if (names.length === 0) {
+    // "Add it to Goa trip" is of a thing, whose amount is still to come.
+    const thing = said.length > 0 && said.every((n) => /^(?:it|this|that|these|those)$/.test(fold(n)));
+    return someone || (to && !elsewhere && !thing) ? [] : undefined;
+  }
   const isKnown = (n: string) => membersNamed(n, known.members).length > 0;
+  // Something bought, not someone: a word for it written small ("add dinner to Goa trip", where "Add Bill to Flat 4B" is Bill), or a brand.
+  const bought = (n: string) => BRANDS.test(fold(n)) || (/^\p{Ll}/u.test(n) && BOUGHT.test(fold(n)));
   if (!names.every(isKnown)) {
     if (names.some((n) => n.split(/\s+/).length > 3 || !/^[\p{L}\p{M}'’. -]+$/u.test(n))) return undefined;
-    if (verb !== 'invite' && names.some((n) => BOUGHT.test(fold(n)))) return undefined;
+    if (verb !== 'invite' && names.some((n) => !isKnown(n) && bought(n))) return undefined;
     // Nobody known, and nowhere of the speaker's to add them: "add Uber", "add Netflix to subscriptions".
     if (!bare && verb !== 'invite' && (!to || elsewhere)) return undefined;
   }
@@ -687,7 +701,9 @@ export function route(said: string, known: Known, hint?: Hint): Route {
 
   // "Payments", "my expenses": the plural with no "add" before it asks for a list, and isn't a door.
   const listed = /(?:payments|settlements|transactions|entries|expenses|spends|bills|splits)$/.test(f) && !/^(?:add|new|create|make|log|record|enter|start|do|note|put|mark)\b/.test(f);
-  const door = listed ? null : DOOR.exec(f);
+  // One word with a capital, at "Who should I add?", is a name even when it's also a word for a spend: "Bill".
+  const aName = hint === 'member' && /^\p{Lu}[\p{L}'’-]*$/u.test(s);
+  const door = listed || aName ? null : DOOR.exec(f);
   if (door) return { to: 'door', hint: /^(?:payment|settlement|settle|mark)$/.test(door[1] ?? door[3] ?? door[4] ?? '') ? 'settle' : 'spend' };
 
   // "Add Tanish to United", "invite Dev": someone for a group, when nothing in it is an amount.
@@ -731,7 +747,8 @@ export function route(said: string, known: Known, hint?: Hint): Route {
   // At "Who should I add?", names are who, with or without the group: "Tanish", "Tanish and Riya to United".
   if (hint === 'member' && !asked && !hasAmount && !SETTLE_SAID.test(f)) {
     const who = addedIn(s, hit, known, true);
-    if (who?.length) return { to: 'member', people: who, group: g };
+    // Names; or only the group ("Goa trip", at "…and to which group?"), which is kept while who is asked.
+    if (who?.length || (who && g)) return { to: 'member', people: who, group: g };
   }
   if (question && !hasAmount) return question;
   const someone = personIn(rest, known.members);
@@ -1160,10 +1177,16 @@ function resume(c: z.infer<typeof Carry>, req: AskRequest, env: Env): Asked {
       if (state.task === 'member') {
         // The names, and the group if it's said with them ("Tanish to United"); or something else altogether, which is followed.
         const meant = route(req.text ?? '', env.known, 'member');
-        if (meant.to !== 'member') return text && meant.to !== 'unknown' && meant.to !== 'empty' ? go(meant, state.hint, state.tries, env, true) : again(state, env);
-        if (meant.people.length === 0) return again(state, env);
-        state.body.people = meant.people.map((n) => n.slice(0, 80));
+        if (meant.to !== 'member') {
+          // "What can I say?", or nothing that can be followed: the question again.
+          const lost = !text || meant.to === 'unknown' || meant.to === 'empty' || meant.to === 'help';
+          return lost ? again(state, env) : go(meant, state.hint, state.tries, env, true);
+        }
+        const before = state.body.groupId;
         if (meant.group) state.body.groupId = meant.group.id;
+        // Only the group was said: that's taken, and who is asked, which isn't a go wasted.
+        if (meant.people.length === 0) return meant.group && meant.group.id !== before ? step(state, env) : again(state, env);
+        state.body.people = meant.people.map((n) => n.slice(0, 80));
         break;
       }
       const who = personSaid(text);
