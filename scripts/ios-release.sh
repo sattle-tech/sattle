@@ -11,6 +11,8 @@
 #   VERSION_NAME          shown on the App Store   (default: the newest vX.Y.Z tag, else package.json)
 #   BUILD_NUMBER          must rise with every upload                (default: minutes since 1970)
 #   UPLOAD                0 exports the .ipa into dist-ios/ instead of uploading     (default: 1)
+#   INTERNAL_ONLY         1 marks the build for internal TestFlight testers only: App Store Connect
+#                         won't let it reach external testers or the App Store          (default: 0)
 #   PROVISIONING_PROFILE  name or UUID of an installed App Store profile. Signs by hand as Apple
 #                         Distribution with it. Unset, Xcode signs by itself through the account
 #                         signed in under Xcode > Settings > Accounts, making what it needs.
@@ -35,6 +37,10 @@ die() { echo "error: $*" >&2; exit 1; }
 
 command -v xcodebuild > /dev/null || die 'xcodebuild not found: install Xcode'
 command -v pod > /dev/null || die 'CocoaPods not found: brew install cocoapods'
+# Siri's App Intents (apps/mobile/app-intents) use the iOS 27 SDK, and Expo 58's prebuilt modules
+# are built with Xcode 27's Swift.
+XCODE_MAJOR="$(xcodebuild -version | awk 'NR == 1 { split($2, v, "."); print v[1] }')"
+[ "${XCODE_MAJOR:-0}" -ge 27 ] || die "Xcode 27 or later is needed, found $(xcodebuild -version | head -n1)"
 
 # As in the Android release: nothing here names a host.
 for name in EXPO_PUBLIC_API_URL EXPO_PUBLIC_APP_URL; do
@@ -62,6 +68,8 @@ VERSION_NAME="${VERSION_NAME:-$(node -p "require('$MOBILE/package.json').version
 BUILD_NUMBER="${BUILD_NUMBER:-$(( $(date +%s) / 60 ))}"
 [[ "$BUILD_NUMBER" =~ ^[0-9]+$ ]] || die "BUILD_NUMBER must be a number, got '$BUILD_NUMBER'"
 UPLOAD="${UPLOAD:-1}"
+INTERNAL_ONLY="${INTERNAL_ONLY:-0}"
+[[ "$INTERNAL_ONLY" =~ ^[01]$ ]] || die "INTERNAL_ONLY must be 0 or 1, got '$INTERNAL_ONLY'"
 BUNDLE_ID="$(node -p "require('$MOBILE/app.json').expo.ios.bundleIdentifier")"
 # prebuild signs the project for this team too.
 TEAM_ID="$(node -p "require('$MOBILE/app.json').expo.ios.appleTeamId")"
@@ -69,9 +77,6 @@ TEAM_ID="$(node -p "require('$MOBILE/app.json').expo.ios.appleTeamId")"
 export EXPO_PUBLIC_USE_MOCK=false
 # What the app says it is when it reports how it's used (apps/mobile/src/analytics).
 export EXPO_PUBLIC_APP_VERSION="$VERSION_NAME"
-# Expo 57's precompiled modules are built with Swift 6.3 and don't load under Xcode 27's Swift
-# 6.4. Built from source they work with either; a release can afford the extra minutes.
-export EXPO_USE_PRECOMPILED_MODULES=0
 
 # --- project ------------------------------------------------------------------------------
 
@@ -80,7 +85,7 @@ WORK="$(mktemp -d -t sattle-ios)"
 cp "$MOBILE/package.json" "$WORK/package.json"
 trap 'mv -f "$WORK/package.json" "$MOBILE/package.json"; rm -rf "$WORK"' EXIT
 
-echo "Building v$VERSION_NAME ($BUILD_NUMBER) against $EXPO_PUBLIC_API_URL"
+echo "Building v$VERSION_NAME ($BUILD_NUMBER) against $EXPO_PUBLIC_API_URL$([ "$INTERNAL_ONLY" = 1 ] && echo ', for internal testers only')"
 
 # --clean regenerates ios/ from app.json and the plugins, so stale native files from an older
 # config can't end up in a release. It installs the pods too.
@@ -123,6 +128,7 @@ xcodebuild archive -quiet \
 # --- export -------------------------------------------------------------------------------
 
 [ "$UPLOAD" = 1 ] && DESTINATION=upload || DESTINATION=export
+[ "$INTERNAL_ONLY" = 1 ] && INTERNAL_ONLY_KEY="<key>testFlightInternalTestingOnly</key><true/>" || INTERNAL_ONLY_KEY=""
 cat > "$WORK/ExportOptions.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -134,6 +140,7 @@ cat > "$WORK/ExportOptions.plist" <<PLIST
   $EXPORT_SIGNING
   <key>uploadSymbols</key><true/>
   <key>manageAppVersionAndBuildNumber</key><false/>
+  $INTERNAL_ONLY_KEY
 </dict>
 </plist>
 PLIST

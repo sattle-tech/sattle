@@ -165,7 +165,7 @@ export function GetPaidSheet({
   const [address, setAddress] = useState<Field>(EMPTY);
   const [upi, setUpi] = useState<Field>(EMPTY);
   const [busy, setBusy] = useState(false);
-  const upiInput = useRef<TextInput>(null);
+  const upiInput = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   const both = ways.lightning && ways.upi;
   // With the UPI ID still to fill in, Enter in the address goes on to it, rather than saving the address alone.
@@ -287,7 +287,7 @@ function WayField({
   onSubmit: () => void;
   /** There's another field to fill in after this one: Enter goes on to it, with the keyboard still up. */
   onNext?: () => void;
-  inputRef?: React.Ref<TextInput>;
+  inputRef?: React.Ref<React.ComponentRef<typeof TextInput>>;
   placeholder: string;
   about: string;
   /** Under the input, while it's still one. */

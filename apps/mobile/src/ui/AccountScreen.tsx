@@ -27,6 +27,7 @@ import { useFirstLoad, useViewPart } from '../data/useAppData';
 import { showsNostr } from '../prefs/currencyPrefs';
 import { useCurrencyPrefs } from '../prefs/useCurrencyPrefs';
 import { isMock, useWallet } from '../react/SattleProvider';
+import { siriAvailable } from '../siri/siri';
 import { APP_URL } from '../react/useSettleFlow';
 import { AppearancePicker, PAGE_TITLES, useGetPaid, type AccountPage } from './AccountPages';
 import { currencyName } from './CurrencyPicker';
@@ -46,6 +47,7 @@ export function AccountScreen({ onOpen, onOpenFaq }: AccountScreenProps) {
   const wallet = useWallet();
   // Who they are is what the app already has (AppData): nothing to wait for.
   const user = useViewPart((v) => v?.user);
+  const defaultGroup = useViewPart((v) => v?.groups.find((g) => g.group.id === v.defaultGroupId)?.group.name);
   const first = useFirstLoad();
   const { connection, receiveAt, upi, show, ways } = useGetPaid();
   // The demo's in-app wallet holds sats, so it goes with Lightning.
@@ -89,6 +91,12 @@ export function AccountScreen({ onOpen, onOpenFaq }: AccountScreenProps) {
           <AppearancePicker />
         </View>
       </Group>
+
+      {siriAvailable && (
+        <Group label="Siri">
+          {row('defaultGroup', defaultGroup ?? 'None')}
+        </Group>
+      )}
 
       {user && !isMock() && (
         <Group label="Sign-in">

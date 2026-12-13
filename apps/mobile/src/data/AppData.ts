@@ -1049,10 +1049,17 @@ function share(was: SyncView | null, now: SyncView): SyncView {
   const user = same(was.user, now.user);
   const joinRequests = same(was.joinRequests, now.joinRequests);
   const upiProfile = same(was.upiProfile, now.upiProfile);
-  if (groups === was.groups && user === was.user && joinRequests === was.joinRequests && upiProfile === was.upiProfile) {
+  const defaultGroupId = now.defaultGroupId;
+  if (
+    groups === was.groups &&
+    user === was.user &&
+    joinRequests === was.joinRequests &&
+    upiProfile === was.upiProfile &&
+    defaultGroupId === was.defaultGroupId
+  ) {
     return was;
   }
-  return { user, groups, joinRequests, upiProfile };
+  return { user, groups, joinRequests, upiProfile, ...(defaultGroupId !== undefined ? { defaultGroupId } : {}) };
 }
 
 /**

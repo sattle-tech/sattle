@@ -12,6 +12,7 @@ import type { SattleClient } from './src/client/SattleClient';
 import { tokenFingerprint, type AppData } from './src/data/AppData';
 import { useCurrenciesRead } from './src/prefs/useCurrencyPrefs';
 import { SattleProvider, buildAppData, buildClient, forgetSavedData, isMock } from './src/react/SattleProvider';
+import { siriSignedIn, siriSignedOut } from './src/siri/siri';
 import { watchForUpdates } from './src/react/useAppUpdate';
 import { keepAddress } from './src/ui/backNavigation';
 import { DemoApp } from './src/ui/DemoApp';
@@ -119,7 +120,7 @@ function Root() {
   // links app.json claims, and only once the site vouches for the app in public/.well-known.
   useEffect(() => {
     if (Platform.OS === 'web') return;
-    const open = (url: string | null) => {
+    const open = (url: string | null | undefined) => {
       const link = url ? parseSharedLink(url) : null;
       if (!link) return;
       if (link.page === 'join') {
@@ -252,9 +253,12 @@ function AccountGate({
     if (held !== null && held !== token) return;
     forgetSavedData();
     if (held !== null) await clearToken().catch(() => {});
+    siriSignedOut();
     setAccount({ kind: 'none' });
   };
   const open = (token: string): Extract<Account, { kind: 'ready' }> => {
+    // Every way in comes through here: launch, a new account, joining, a replaced key. Siri asks with the same key.
+    siriSignedIn(token);
     const client = buildClient(token);
     return { kind: 'ready', client, data: buildAppData(client, token, () => void signedOut(token)) };
   };
@@ -358,6 +362,7 @@ function AccountGate({
             account.data.clear();
             forgetSavedData();
             await clearToken();
+            siriSignedOut();
             setAccount({ kind: 'none' });
           }}
           // Already saved by the account screen. The old token no longer signs in. What was kept

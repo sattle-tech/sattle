@@ -328,6 +328,15 @@ export interface SattleClient {
    */
   setUpiOnGroupLink(groupId: string, on: boolean | null): Promise<UpiOnGroupLink>;
   clearUpiId(): Promise<UpiProfile>;
+
+  // -- Siri -----------------------------------------------------------------
+
+  /**
+   * The group a spend told to Siri goes to when it doesn't name one, or when
+   * the people named are in more than one group; null for none. In
+   * SyncView.defaultGroupId too. Throws `not_found` for a group the user isn't in.
+   */
+  setDefaultGroup(groupId: string | null): Promise<{ groupId: string | null }>;
   /**
    * Where to pay a member over UPI. Only for someone who owes them: throws
    * `conflict` otherwise, and `member_cannot_receive` if they have no UPI ID.

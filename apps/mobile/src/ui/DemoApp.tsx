@@ -38,6 +38,7 @@ import { JoinScreen } from './JoinScreen';
 import { NewGroupScreen } from './NewGroupScreen';
 import { AboveBottomBar, Loading, Screen, Sheet, Toast, useKeyboardUp, useToast } from './primitives';
 import { RestoreScreen } from './RestoreScreen';
+import { siriAvailable, useSiri, type SiriOpens } from '../siri/siri';
 import { SettleUpSheet } from './SettleUpSheet';
 import { OfflineBanner } from './OfflineBanner';
 import { UpdateBanner } from './UpdateBanner';
@@ -195,6 +196,18 @@ function Navigator({
   useHistoryDepth(depthOf(route));
 
   const openGroup = (groupId: string) => setRoute({ name: 'group', groupId });
+
+  // What Siri asks the app to open (siri.ts): a group, or what's owed to someone, on the sheet that pays it.
+  const siriOpens: SiriOpens = {
+    openGroup: (groupId) => {
+      setSettling(null);
+      openGroup(groupId);
+    },
+    pay: ({ group, members }, debt) => {
+      setRoute({ name: 'group', groupId: group.id });
+      setSettling({ debt, members, groupName: group.name, currency: group.currency });
+    },
+  };
 
   // Where the open group was reached from. Its own screens (an expense, History, Manage) lead back
   // to it, and from there Back still goes where it came from: Activity, or the groups list.
@@ -417,6 +430,7 @@ function Navigator({
     // the launch's own question about getting paid is up, or may yet come up, so the two never
     // stack and nothing goes up only to be taken down for it.
     <MessageHost held={getPaid.asking || getPaid.deciding}>
+      {siriAvailable && <SiriBridge opens={siriOpens} />}
       <View style={{ flex: 1 }}>
         <View style={{ flex: 1 }} pointerEvents={guarded ? 'none' : 'auto'}>
           <AboveBottomBar bottom={tab ? barSpace : undefined}>{body}</AboveBottomBar>
@@ -719,3 +733,13 @@ const useSheet = makeStyles((color) => ({
   chipText: { ...type.caption, color: color.inkMuted },
   note: { ...type.caption, color: color.inkMuted, width: '100%', textAlign: 'center' },
 }));
+
+/**
+ * Keeps what Siri can pick from in step with what the app knows, and opens
+ * what Siri asks for (useSiri). Draws nothing: a component of its own so that
+ * a sync redraws only it, not the screens.
+ */
+function SiriBridge({ opens }: { opens: SiriOpens }) {
+  useSiri(useView(), opens);
+  return null;
+}

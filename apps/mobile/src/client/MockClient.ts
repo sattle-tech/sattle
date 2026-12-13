@@ -106,6 +106,8 @@ export class MockClient implements SattleClient {
   private upiIds: Record<string, string> = { 'u-om': 'om@okhdfcbank' };
   /** user id → whether shared group links may show their UPI ID, in every group they're in. On until they choose. */
   private upiOnLinks: Record<string, boolean> = {};
+  /** The current user's default group (setDefaultGroup), or none. */
+  private defaultGroupId: string | null = null;
   /** member id → what that person chose for that one group, which wins. Absent while the group follows the other. */
   private upiOnLinkChoices: Record<string, boolean> = {};
   /**
@@ -263,6 +265,7 @@ export class MockClient implements SattleClient {
           })),
         joinRequests: this.myJoinRequests(),
         upiProfile: this.upiProfile(),
+        defaultGroupId: this.liveDefaultGroup(),
       };
       const now = versionOf(view);
       return now === version ? { version: now, unchanged: true } : { version: now, ...view };
@@ -1482,6 +1485,22 @@ export class MockClient implements SattleClient {
       if (on === null) delete this.upiOnLinkChoices[me.id];
       else this.upiOnLinkChoices[me.id] = on;
       return this.upiOnLinkOf(me);
+    });
+  }
+
+  /** The default group, if the user is still in it: one left or deleted is none, as on the server. */
+  private liveDefaultGroup(): string | null {
+    const id = this.defaultGroupId;
+    return id && this.groups.some((g) => g.id === id) && this.myMember(id) ? id : null;
+  }
+
+  setDefaultGroup(groupId: string | null) {
+    return this.call(() => {
+      if (groupId !== null && (!this.groups.some((g) => g.id === groupId) || !this.myMember(groupId))) {
+        throw new SattleError('not_found', 'That group doesn’t exist.');
+      }
+      this.defaultGroupId = groupId;
+      return { groupId };
     });
   }
 
