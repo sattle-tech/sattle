@@ -262,7 +262,8 @@ export function SettleUpSheet({
               label="Get a new invoice"
               variant="primary"
               busy={flow.busy}
-              onPress={() => flow.choose('invoice')}
+              // For the part they chose: left out, it would be for the whole debt.
+              onPress={() => flow.choose('invoice', flow.amount)}
             />
           </>
         ) : (
