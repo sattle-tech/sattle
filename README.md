@@ -2,11 +2,11 @@
 
 Split expenses with friends and settle up over Bitcoin Lightning or UPI. Nobody else needs to install anything.
 
-Try it at [sattle.tech](https://sattle.tech). The Android build is attached to each [GitHub release](https://github.com/sattle-tech/sattle/releases/latest).
+Try it at [sattle.tech](https://sattle.tech), or get the app from the [App Store](https://apps.apple.com/app/id6828881087) or [Google Play](https://play.google.com/store/apps/details?id=com.chanakya.sattle). The Android build is also attached to each [GitHub release](https://github.com/sattle-tech/sattle/releases/latest).
 
 Watch the [1:43 demo video](docs/demo/sattle-demo.mp4): one person with the app, a friend paying from a plain browser, and the group rebuilt from Nostr. It was recorded on a local server, so the payment in it is simulated.
 
-A monorepo: an Expo (React Native) app for Android and web (iOS builds from the same code but hasn't been released), a Node API on SQLite, and the domain package both of them share. The app runs against either an in-memory mock or the real API; one env var switches between them.
+A monorepo: an Expo (React Native) app for Android, iPhone and web, a Node API on SQLite, and the domain package both of them share. The app runs against either an in-memory mock or the real API; one env var switches between them.
 
 ## Quick start
 
@@ -640,10 +640,10 @@ The copies sit on the same disk as the database, so they cover a bad migration o
 Merging to `main` ships nothing. A release is one run of the `publish` workflow (`.github/workflows/publish.yml`), started from the Actions tab or:
 
 ```sh
-gh workflow run publish.yml -f bump_type=patch -f track=internal -f update_priority=0
+gh workflow run publish.yml -f bump_type=patch -f track=internal -f update_priority=0 -f ios_target=internal
 ```
 
-It takes the three inputs of the [Android release](#releasing-the-android-app) and runs four jobs, each once the one before has succeeded:
+It takes the three inputs of the [Android release](#releasing-the-android-app) and the two of the [iOS release](#releasing-the-ios-app), `ios_target` and `release_notes`, and runs four jobs, each once the one before has succeeded:
 
 1. `ci`: typecheck and tests.
 2. `android`: the Android release, up to the Play upload.
@@ -652,7 +652,7 @@ It takes the three inputs of the [Android release](#releasing-the-android-app) a
 
 The wait lines the two up only roughly. Play reviews `internal` in minutes and can take hours over `production`, and installed copies update when their owners let them. So a server change still has to work with the previous app.
 
-The `ios` job runs beside `wait`, once the Android release has tagged the version: it uploads the same commit, as the same version, to App Store Connect. The server doesn't wait for it, since App Review takes a day or more and starts only when someone sends the build for review. See [Releasing the iOS app](#releasing-the-ios-app).
+The `ios` job runs beside `wait`, once the Android release has tagged the version: it uploads the same commit, as the same version, to App Store Connect, and sends it on to `ios_target`. The server doesn't wait for it, since App Review takes a day or so. See [Releasing the iOS app](#releasing-the-ios-app).
 
 To ship one half alone, run its workflow on its own: `deploy.yml` for a server fix, `android-release.yml` for an app-only release.
 
@@ -697,7 +697,19 @@ What it needs from the repository:
 
 ### Releasing the iOS app
 
-The iOS half of a publish is the `Create iOS Release (App Store Connect)` workflow (`.github/workflows/ios-release.yml`). It builds the commit the Android release tagged, as that version, with the Android version code as its build number, and uploads it to App Store Connect, where it shows up in TestFlight. Nothing reaches the App Store until someone picks the build in App Store Connect and sends it for review. Run on its own, `gh workflow run ios-release.yml` uploads `main` as the newest tag's version, as the Android release's `none` does. App Store Connect takes that only while the version hasn't been released; after that, publish a new one.
+The iOS half of a publish is the `Create iOS Release (App Store Connect)` workflow (`.github/workflows/ios-release.yml`). It builds the commit the Android release tagged, as that version, with the Android version code as its build number, and uploads it to App Store Connect. A second job, `submit`, waits for Apple to process the build, usually 5 to 30 minutes and at most 90, and then sends it to the publish's `ios_target` (`target` when the workflow runs on its own), through `scripts/app-store-submit.mjs` and the App Store Connect API:
+
+| `ios_target` | Where the build goes |
+| --- | --- |
+| `internal` (default) | TestFlight's internal testers: it's added to every internal group that doesn't already get every build. There's no review, so it reaches them within minutes. |
+| `external` | TestFlight's external testers: it's added to every external group and sent to Beta App Review. Apple reviews the first build of a version, usually within a day; later builds of the same version mostly go through at once. The external group, and TestFlight's Test Information, have to exist first. |
+| `production` | The App Store. The version is made in App Store Connect, or the unsent one there becomes it, since App Store Connect keeps one at a time. It's given the build and its What's New, set to release itself once approved, and sent to App Review, which usually takes a day. While another version is still with Apple, in review or approved and not yet out, it stops before changing anything. |
+
+`release_notes` is the What to Test that TestFlight shows testers, or the What's New on the App Store. Left empty, testers get the commit subjects since the last tag, and the App Store gets "Bug fixes and improvements.", since commit subjects are written for us. The form in the Actions tab takes one line; `gh workflow run publish.yml … -f release_notes="$(cat notes.txt)"` takes more.
+
+Nothing marks a build sent to `internal` as internal-only, so App Store Connect can still send it to external testers or for review later. If `submit` fails, because Apple took longer than 90 minutes or App Review wants something filled in, fix that and re-run that job alone: every step looks before it acts, so it picks up where it stopped, and nothing is built again. `DRY_RUN=1` with the inputs the script lists reads App Store Connect and says what it would change, changing nothing.
+
+Run on its own, `gh workflow run ios-release.yml -f target=internal` uploads `main` as the newest tag's version, as the Android release's `none` does. App Store Connect takes that only while the version hasn't been released; after that, publish a new one.
 
 `just ios-release` does the same from a Mac: it regenerates `ios/` with `expo prebuild --clean`, archives a Release build into `dist-ios/`, and uploads it, signed and sent through the Apple account Xcode is signed in to. The archive stays there, so Xcode's Organizer can upload it by hand if the upload fails. `UPLOAD=0` exports the `.ipa` there instead. `INTERNAL_ONLY=1` marks the build for internal testing (Xcode's `testFlightInternalTestingOnly`), so App Store Connect lets it reach internal TestFlight testers only, never an external group or the App Store: the way to try a branch on real phones. `scripts/ios-release.sh` lists its inputs. It deletes and regenerates `apps/mobile/ios` and builds with a DerivedData folder of its own, so build nothing else from that folder while it runs, in Xcode or with `just ios`: two builds there at once pull files out from under each other. Every iOS build needs Xcode 27 or later, and `just ios`, `just ios-install` and the script stop with an error on an older one: Siri's App Intents (`apps/mobile/app-intents`) use the iOS 27 SDK, and Expo 58's prebuilt modules are built with Xcode 27's Swift. Every pull request also builds the app for the simulator, from the `ios-build` workflow on the same image as the release, and checks that Siri's actions made it into the app. It needs no secrets and signs nothing.
 
@@ -709,7 +721,7 @@ What it needs from the repository. Until all six secrets are set, a publish leav
 | --- | --- | --- |
 | Secrets | `IOS_DIST_CERT_P12_BASE64`, `IOS_DIST_CERT_PASSWORD` | An Apple Distribution certificate with its private key, exported from Keychain Access as a `.p12`, then `base64 -i cert.p12 \| pbcopy`. |
 | Secret | `IOS_PROFILE_BASE64` | An App Store provisioning profile for `tech.sattle.app`, base64 the same way. Make it after the App ID has Associated Domains turned on, which Xcode does on the first signed build from a Mac, or the build fails on the entitlement. |
-| Secrets | `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` | An App Store Connect API key with the App Manager role (Users and Access, Integrations), for the upload. `ASC_KEY_P8` is the text of the `.p8` file. |
+| Secrets | `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` | An App Store Connect API key with the App Manager role (Users and Access, Integrations), for the upload and for sending the build on. `ASC_KEY_P8` is the text of the `.p8` file. |
 | Variables | `EXPO_PUBLIC_API_URL`, `EXPO_PUBLIC_APP_URL` | The same two as the Android release. |
 
 ### Android updates

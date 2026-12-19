@@ -13,7 +13,7 @@
     "dev": "concurrently -k -n api,web -c yellow,cyan \"npm run dev -w @sattle/api\" \"EXPO_PUBLIC_USE_MOCK=false npm run web -w @sattle/mobile\"",
     "web": "npm run web -w @sattle/mobile",
     "api": "npm run dev -w @sattle/api",
-    "test": "npm run test --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present && node --test 'scripts/*.test.mjs'",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "e2e": "npm run e2e -w @sattle/e2e-web"
   },

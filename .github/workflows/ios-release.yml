@@ -5,6 +5,21 @@ on:
   # release does with `none`. App Store Connect takes that only while the version hasn't been
   # released; after that, publish a new version.
   workflow_dispatch:
+    inputs:
+      target:
+        description: 'Where the build goes: TestFlight internal testers, TestFlight external testers (after Beta App Review), or production (the App Store, after App Review)'
+        required: true
+        default: 'internal'
+        type: choice
+        options:
+          - internal
+          - external
+          - production
+      release_notes:
+        description: "What's new. Empty: the commits since the last tag for TestFlight, a general line for the App Store"
+        required: false
+        default: ''
+        type: string
   # publish.yml runs this with the version and build number the Android release used.
   workflow_call:
     inputs:
@@ -14,6 +29,14 @@ on:
       build_number:
         type: string
         required: true
+      target:
+        type: string
+        required: false
+        default: 'internal'
+      release_notes:
+        type: string
+        required: false
+        default: ''
 
 # Two uploads at once could race for the same build number.
 concurrency:
@@ -33,6 +56,10 @@ jobs:
     timeout-minutes: 75
     permissions:
       contents: read
+    outputs:
+      skip: ${{ steps.secrets.outputs.skip }}
+      version: ${{ steps.version.outputs.version }}
+      build_number: ${{ steps.version.outputs.build_number }}
 
     steps:
       - name: Check signing secrets
@@ -91,6 +118,7 @@ jobs:
           cache: npm
 
       - name: Determine Version
+        id: version
         if: steps.secrets.outputs.skip != 'true'
         env:
           VERSION: ${{ inputs.version }}
@@ -111,6 +139,8 @@ jobs:
           fi
           echo "VERSION_NAME=$VERSION" >> "$GITHUB_ENV"
           echo "BUILD_NUMBER=$BUILD" >> "$GITHUB_ENV"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "build_number=$BUILD" >> "$GITHUB_OUTPUT"
           echo "Building v$VERSION, build $BUILD"
 
       - name: Install Dependencies
@@ -174,3 +204,62 @@ jobs:
         run: |
           security delete-keychain "$RUNNER_TEMP/sattle-signing.keychain-db" 2>/dev/null || true
           rm -f "$RUNNER_TEMP"/AuthKey_*.p8 "$RUNNER_TEMP/sattle.mobileprovision"
+
+  # Sends the uploaded build on, once Apple has processed it: to TestFlight's internal testers,
+  # to its external testers through Beta App Review, or to App Review for the App Store
+  # (scripts/app-store-submit.mjs). A job of its own, on Linux, since it mostly waits on Apple;
+  # if it fails, re-running it alone picks up where it stopped, without building again.
+  submit:
+    name: Send to ${{ inputs.target }}
+    needs: release
+    if: needs.release.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    # Processing usually takes 5 to 30 minutes; the script waits up to 90.
+    timeout-minutes: 100
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Write the Release Notes
+        env:
+          NOTES: ${{ inputs.release_notes }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          set -e
+          NOTES_FILE="$RUNNER_TEMP/release-notes.txt"
+          if [ -n "$NOTES" ]; then
+            printf '%s\n' "$NOTES" > "$NOTES_FILE"
+          elif [ "$TARGET" != production ]; then
+            # Testers get what changed since the last tag, as the GitHub release lists it.
+            PREVIOUS=$(git describe --tags --abbrev=0 --match='v*' HEAD^ 2>/dev/null || git rev-list --max-parents=0 HEAD)
+            git log "$PREVIOUS..HEAD" --pretty=format:'- %s' > "$NOTES_FILE"
+          fi
+          # Commit subjects are written for us, so the App Store gets a general line unless given notes.
+          [ -s "$NOTES_FILE" ] || echo 'Bug fixes and improvements.' > "$NOTES_FILE"
+          echo "RELEASE_NOTES_FILE=$NOTES_FILE" >> "$GITHUB_ENV"
+          cat "$NOTES_FILE"
+
+      - name: Send the Build On
+        env:
+          TARGET: ${{ inputs.target }}
+          VERSION_NAME: ${{ needs.release.outputs.version }}
+          BUILD_NUMBER: ${{ needs.release.outputs.build_number }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          set -e
+          export ASC_KEY_PATH="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
+          printf '%s\n' "$ASC_KEY_P8" > "$ASC_KEY_PATH"
+          trap 'rm -f "$ASC_KEY_PATH"' EXIT
+          node scripts/app-store-submit.mjs
