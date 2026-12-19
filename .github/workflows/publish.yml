@@ -5,7 +5,8 @@ name: publish
 # two up only roughly: review takes minutes on internal and can take hours on production,
 # and installed copies update when their owners let them. So the server still has to
 # work with the previous app. The iOS app goes to App Store Connect alongside, as the same
-# version, and waits in TestFlight until someone sends it for review there.
+# version, and from there to ios_target: TestFlight's internal or external testers, or App
+# Review for the App Store.
 on:
   workflow_dispatch:
     inputs:
@@ -41,6 +42,20 @@ on:
           - '3'
           - '4'
           - '5'
+      ios_target:
+        description: 'Where the iOS build goes: TestFlight internal testers, TestFlight external testers (after Beta App Review), or production (the App Store, after App Review)'
+        required: true
+        default: 'internal'
+        type: choice
+        options:
+          - internal
+          - external
+          - production
+      release_notes:
+        description: "What's new on iOS. Empty: the commits since the last tag for TestFlight, a general line for the App Store"
+        required: false
+        default: ''
+        type: string
 
 # A publish started during another waits for it rather than cutting into its deploy.
 # GitHub holds only one waiting run, though, so a third publish cancels the waiting one.
@@ -76,6 +91,8 @@ jobs:
     with:
       version: ${{ needs.android.outputs.version }}
       build_number: ${{ needs.android.outputs.version_code }}
+      target: ${{ inputs.ios_target }}
+      release_notes: ${{ inputs.release_notes }}
 
   # Waits on the build as well as the clock, so a failed build never ships the server.
   # Re-running a failed build re-runs this too, and it counts from the new start.
