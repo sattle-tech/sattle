@@ -7,7 +7,7 @@
 
 import { devices } from '@playwright/test';
 
-import { UPI_STEP, button, clipboard, groupHeader, makeAccount, openGroup, openSplit, sheet } from '../src/actions';
+import { UPI_STEP, button, clipboard, groupHeader, makeAccount, openGroup, sheet } from '../src/actions';
 import { API_PORT } from '../src/env';
 import { expect, test } from '../src/fixtures';
 
@@ -101,8 +101,7 @@ test.describe('the browser’s back button', () => {
     await openGroup(page, 'Weekend');
     await button(page, 'Add expense').click();
     await page.getByPlaceholder('What was it for?').fill('Dinner');
-    await openSplit(page);
-    await button(sheet(page), 'Split by item').click();
+    await button(page, 'Split by item').click();
     await expect(page.getByText('Dinner · tap who had what', { exact: true })).toBeVisible();
     // The app's step in the browser's history: one per screen in, and Split by item is one more.
     const step = () => page.evaluate(() => (history.state as { sattleDepth?: number } | null)?.sattleDepth ?? 0);

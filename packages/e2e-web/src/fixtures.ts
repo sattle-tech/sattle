@@ -26,14 +26,14 @@ export type Currency = 'INR' | 'USD' | 'BTC';
  * split guide (apps/mobile/src/ui/tips.ts). A tip added to the app goes in
  * here too, or it shows up in every test.
  */
-export const TIPS_SEEN = JSON.stringify({ splitIntro: true, splitTour: true });
+export const TIPS_SEEN = JSON.stringify({ splitTour: true });
 
 export interface DeviceOptions {
   /** Whether this device has seen the first-launch tour. Default true: most tests start past it. */
   toured?: boolean;
   /**
-   * Whether this device has seen the app's one-time tips: the intro on Add expense and the tour of
-   * Who paid, how to split. Default true, so they're in no test's way. Apart from `toured` and
+   * Whether this device has seen the app's one-time tips: the tour of the split on Add expense.
+   * Default true, so they're in no test's way. Apart from `toured` and
    * `getPaidDone`: all three false is a phone opening the app for the very first time.
    */
   tips?: boolean;

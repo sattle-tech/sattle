@@ -2,15 +2,12 @@
  * The tips the app shows once on a device, the first time someone reaches
  * what they explain, and which of them this device has seen.
  *
- *   splitIntro   on Add expense, over the split card: Split differently is
- *                where someone is left out of a spend.
- *   splitTour    in Who paid, how to split: each thing in it, in turn.
+ *   splitTour    on Add expense: who paid, leaving someone out, and the
+ *                other ways to split, in turn.
  *
- * Seen means dealt with. Not now puts off the intro but leaves the tour for
- * the first time the sheet opens. Skip or Got it on the tour, or anything
- * else that ends it once it's up, marks every tip seen: someone who has been
- * through the sheet has no need of a pointer to it. Someone who closes the
- * app halfway through one gets it again, as with the tour at first launch.
+ * Seen means dealt with: Skip or Got it on the tour, or anything else that
+ * ends it once it's up. Someone who closes the app halfway through it gets it
+ * again, as with the tour at first launch.
  *
  * The device keeps them under one key (tipsStore), as an object with each
  * tip seen set to true, in name order, so a device that has seen them all
@@ -28,15 +25,16 @@ import { useSyncExternalStore } from 'react';
 
 import { readTips, writeTips } from './tipsStore';
 
-export type Tip = 'splitIntro' | 'splitTour';
+export type Tip = 'splitTour';
 
 /** Every tip the app has. A new one goes here, and in the browser tests' "seen" (packages/e2e-web/src/fixtures.ts). */
-export const TIPS: readonly Tip[] = ['splitIntro', 'splitTour'];
+export const TIPS: readonly Tip[] = ['splitTour'];
 
 /**
  * The names kept as seen, from what was stored. Anything unreadable is
  * nothing seen, so every tip shows. Names this version doesn't know are
  * kept, so a tip seen in a newer one isn't shown again after going back.
+ * Older ones kept a second, splitIntro, which nothing asks about now.
  */
 export function parseTips(raw: string | null): string[] {
   if (!raw) return [];
@@ -52,7 +50,7 @@ export function parseTips(raw: string | null): string[] {
     .map(([tip]) => tip);
 }
 
-/** `{"splitIntro":true,"splitTour":true}`: each one seen, in name order. */
+/** `{"splitTour":true}`: each one seen, in name order. */
 export const serializeTips = (seen: Iterable<string>) =>
   JSON.stringify(Object.fromEntries([...new Set(seen)].sort().map((tip) => [tip, true])));
 

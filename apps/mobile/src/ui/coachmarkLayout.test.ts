@@ -11,10 +11,10 @@ import {
   cardWidth,
   holeAround,
   holeRadius,
-  layOut,
   overlaps,
   placeCard,
   scrimPath,
+  scrollToShow,
   type Rect,
 } from './coachmarkLayout';
 
@@ -121,6 +121,17 @@ describe('placeCard', () => {
     }
   });
 
+  it('stays on the side it’s on as it grows, until there’s no room left there for an arrow', () => {
+    // Room for the card under the hole and 80 points over; then a line is added to the card.
+    const hole = { x: 24, y: bottom(bounds) - card.height - 80 - 52, width: 364, height: 52 };
+    expect(placeCard(hole, card, bounds).side).toBe('below');
+    const taller = { ...card, height: card.height + 40 };
+    expect(placeCard(hole, taller, bounds).side).toBe('above');
+    const stayed = placeCard(hole, taller, bounds, 'below');
+    expect(stayed).toMatchObject({ side: 'below', gap: 40, clear: true });
+    expect(placeCard(hole, { ...card, height: card.height + 60 }, bounds, 'below').side).toBe('above');
+  });
+
   it('sits in the middle when there’s nothing to point at', () => {
     const p = placeCard(null, card, bounds);
     expect(p.side).toBe('middle');
@@ -135,37 +146,33 @@ describe('placeCard', () => {
   });
 });
 
-describe('layOut', () => {
-  // The split card on Add expense, and Split differently at its foot.
-  const size = { width: 328, height: 220 };
-  const whole = { x: 20, y: 188, width: 320, height: 192 };
-  const link = { x: 20, y: 336, width: 320, height: 44 };
+describe('scrollToShow', () => {
+  // A form under a 100-point header on a 640-point phone, and a card that wants 300 points beside its target.
+  const view = { x: 0, y: 100, width: 360, height: 540 };
+  const row = (y: number) => ({ x: 20, y, width: 320, height: 52 });
+  const room = 300;
 
-  it('spotlights the whole target when the card fits beside it with room for the arrow', () => {
-    const tall = cardBounds({ x: 0, y: 0, width: 412, height: 780 }, { top: 0, bottom: 0 });
-    const l = layOut([whole, link], 6, size, tall, phone);
-    expect(l.target).toBe(0);
-    expect(l.hole).toEqual(holeAround(whole, 6, phone));
-    expect(l.card.side).toBe('below');
+  it('leaves the screen alone when the target is on it with room for the card under it or over it', () => {
+    expect(scrollToShow(row(120), view, 0, room)).toBeNull();
+    expect(scrollToShow(row(560), view, 40, room)).toBeNull();
   });
 
-  it('narrows to the part that matters when the card would cover the whole of it', () => {
-    // A 360 by 640 phone: the card fits neither under the whole split card nor over it.
-    const small = cardBounds({ x: 0, y: 0, width: 360, height: 584 }, { top: 0, bottom: 0 });
-    expect(placeCard(holeAround(whole, 6, phone), size, small).clear).toBe(false);
-    const l = layOut([whole, link], 6, size, small, phone);
-    expect(l.target).toBe(1);
-    expect(l.card.side).toBe('above');
-    expect(l.card.gap).toBeGreaterThanOrEqual(GAP.least);
-    expect(overlaps({ x: l.card.x, y: l.card.y, ...size }, l.hole!)).toBe(false);
+  it('brings a target that is off the screen, or half off it, to the top of the view', () => {
+    // At 700 with nothing scrolled: 600 below the top of the view, less the margin over it.
+    expect(scrollToShow(row(700), view, 0, room)).toBe(600 - MARGIN);
+    expect(scrollToShow(row(620), view, 0, room)).toBe(520 - MARGIN);
+    // Scrolled past it: back up to it.
+    expect(scrollToShow(row(-80), view, 400, room)).toBe(400 - 180 - MARGIN);
   });
 
-  it('takes the last when the card fits beside none of them, and the middle with no target', () => {
-    const huge = { width: 328, height: 700 };
-    expect(layOut([whole, link], 6, huge, bounds, phone).target).toBe(1);
-    const none = layOut([null], 6, size, bounds, phone);
-    expect(none.hole).toBeNull();
-    expect(none.card.side).toBe('middle');
+  it('scrolls for a target that is in view but leaves the card no room on either side', () => {
+    expect(scrollToShow(row(350), view, 0, room)).toBe(250 - MARGIN);
+  });
+
+  it('never asks for less than the top, nor for where it already is', () => {
+    expect(scrollToShow(row(90), view, 5, room)).toBe(0);
+    const tall = { x: 20, y: 100 + MARGIN, width: 320, height: 500 };
+    expect(scrollToShow(tall, view, 200, room)).toBeNull();
   });
 });
 

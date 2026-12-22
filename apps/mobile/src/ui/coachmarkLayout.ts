@@ -85,43 +85,39 @@ export interface Placement extends Point {
  * more. Across, it's centred on the hole and kept inside `bounds`. A card
  * that fits nowhere is kept on the screen, even if that covers the hole:
  * words that can be read beat a hole that can be seen.
+ *
+ * `on` is the side it's on already. It stays there while an arrow can still
+ * be drawn: a line added to the card as someone taps in the hole shouldn't
+ * send it to the other side from under their eyes.
  */
-export function placeCard(hole: Rect | null, card: Size, bounds: Rect, gap: { want: number } = GAP): Placement {
+export function placeCard(hole: Rect | null, card: Size, bounds: Rect, on?: Side): Placement {
   const middle = hole ? hole.x + hole.width / 2 : bounds.x + bounds.width / 2;
   const x = clamp(middle - card.width / 2, bounds.x, bounds.x + bounds.width - card.width);
   if (!hole) return { x, y: bounds.y + Math.max(0, (bounds.height - card.height) / 2), side: 'middle', gap: 0, clear: true };
   // What each side has left over once the card is in it.
   const below = bounds.y + bounds.height - (hole.y + hole.height) - card.height;
   const above = hole.y - bounds.y - card.height;
-  const side = below >= gap.want ? 'below' : above >= gap.want ? 'above' : below >= above ? 'below' : 'above';
+  const stays = (on === 'below' && below >= GAP.least) || (on === 'above' && above >= GAP.least);
+  const side = stays ? on : below >= GAP.want ? 'below' : above >= GAP.want ? 'above' : below >= above ? 'below' : 'above';
   const spare = side === 'below' ? below : above;
-  const room = clamp(spare, 0, gap.want);
+  const room = clamp(spare, 0, GAP.want);
   const y = side === 'below' ? hole.y + hole.height + room : hole.y - room - card.height;
   return { x, y: clamp(y, bounds.y, bounds.y + bounds.height - card.height), side, gap: room, clear: spare >= 0 };
 }
 
-export interface Layout {
-  hole: Rect | null;
-  card: Placement;
-  /** Which of the targets it's for. */
-  target: number;
-}
-
 /**
- * The hole and the card for the first of `targets` the card fits beside
- * with room for the arrow; failing that, the first it fits beside at all;
- * failing that, the last. Give them widest first: a whole card, then the one
- * link on it that matters, so a small screen still gets a hole the card
- * doesn't cover and an arrow to it.
+ * How far down the screen should be scrolled for a tip about `target`: null
+ * when it's fine where it is, all of it in `view` with `room` for the card and
+ * its arrow under it or over it. Otherwise the target goes to the top of the
+ * view, with the rest of it for the card. `offset` is how far down it is now.
+ * Near the end of what scrolls it can't get that far; it stops where it stops.
  */
-export function layOut(targets: Array<Rect | null>, pad: number, card: Size, bounds: Rect, stage: Size): Layout {
-  const all = (targets.length ? targets : [null]).map((t, target) => {
-    const hole = t ? holeAround(t, pad, stage) : null;
-    return { hole, card: placeCard(hole, card, bounds), target };
-  });
-  return (
-    all.find((l) => l.card.clear && l.card.gap >= GAP.least) ?? all.find((l) => l.card.clear) ?? all[all.length - 1]!
-  );
+export function scrollToShow(target: Rect, view: Rect, offset: number, room: number): number | null {
+  const above = target.y - view.y;
+  const below = view.y + view.height - (target.y + target.height);
+  if (above >= 0 && below >= 0 && Math.max(above, below) >= room) return null;
+  const to = Math.max(0, offset + above - MARGIN);
+  return Math.abs(to - offset) < 1 ? null : to;
 }
 
 export interface Arrow {
