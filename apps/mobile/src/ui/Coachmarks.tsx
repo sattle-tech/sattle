@@ -110,6 +110,8 @@ export interface CoachmarksProps {
   };
   /** How long to wait before the first measure, for something still being drawn. */
   delay?: number;
+  /** The first step is on the screen. Until then nothing is dimmed, and a tap goes where it would without it. */
+  onShow?: () => void;
   /** What a screen reader calls it. */
   label?: string;
 }
@@ -139,7 +141,7 @@ const AnimatedPath = Animated.createAnimatedComponent(Path);
 /** data-coach in a browser, for the tests (see the top). React Native's types don't have dataSet. */
 const mark = (name: 'spotlight' | 'halo' | 'arrow' | 'card') => (native ? null : ({ dataSet: { coach: name } } as object));
 
-export function Coachmarks({ steps, at, onAt, onEnd, scroller, delay = 0, label = 'Tip' }: CoachmarksProps) {
+export function Coachmarks({ steps, at, onAt, onEnd, scroller, delay = 0, onShow, label = 'Tip' }: CoachmarksProps) {
   const color = useColors();
   const s = useStyles();
   const insets = useSafeAreaInsets();
@@ -155,8 +157,8 @@ export function Coachmarks({ steps, at, onAt, onEnd, scroller, delay = 0, label 
   const [frame, setFrame] = useState<Frame | null>(null);
   // The same, for the measuring loop, which outlives renders.
   const placed = useRef<Frame | null>(null);
-  const latest = useRef({ onEnd, reduce, scroller });
-  latest.current = { onEnd, reduce, scroller };
+  const latest = useRef({ onEnd, onShow, reduce, scroller });
+  latest.current = { onEnd, onShow, reduce, scroller };
 
   const width = rootWidth === null ? null : cardWidth(rootWidth);
   const shown = frame !== null;
@@ -262,6 +264,7 @@ export function Coachmarks({ steps, at, onAt, onEnd, scroller, delay = 0, label 
     if (first) {
       // The keyboard would cover what it points at.
       Keyboard.dismiss();
+      latest.current.onShow?.();
       if (motion) Animated.timing(dim, { toValue: 1, duration: 220, useNativeDriver: native }).start();
       else dim.setValue(1);
     }

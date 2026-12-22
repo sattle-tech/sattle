@@ -118,6 +118,25 @@ test.describe('Split by parts', () => {
   });
 });
 
+test.describe('On a small phone', () => {
+  test.use({ viewport: { width: 320, height: 568 } });
+
+  test('names are whole beside a field, however long the amount', async ({ person }) => {
+    const { page } = await person('Yash');
+    await createGroup(page, { name: 'Trip', people: ['Priyanka', 'Kabir'] });
+    await openForm(page);
+    await expenseForm.amount(page).fill('37036.50');
+    for (const way of ['Parts', 'Percent', 'Amount'] as const) {
+      await expenseForm.split(page, way).click();
+      const name = expenseForm.between(page, 'Priyanka').getByText('Priyanka', { exact: true });
+      await expect(name).toBeVisible();
+      expect(await name.evaluate((el) => el.scrollWidth <= el.clientWidth), way).toBe(true);
+    }
+    await expenseForm.split(page, 'Parts').click();
+    await expect(page.getByText('₹12,345.50', { exact: true })).toHaveCount(3);
+  });
+});
+
 test.describe('Going from one way of splitting to another', () => {
   test('a field left with the cursor in it is filled in afresh, and typing replaces it', async ({ person }) => {
     const { page } = await person('Yash');

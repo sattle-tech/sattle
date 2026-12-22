@@ -232,6 +232,24 @@ test.describe('the tour on Add expense', () => {
     await expect.poll(() => depth(page)).toBe(2);
   });
 
+  test('going to Split by item before it has shown leaves it for the way back', async ({ person }) => {
+    const { page } = await newcomer(person);
+    // Tapped the moment the form is there, before the tour has had time to be placed.
+    await page.evaluate(() => {
+      new MutationObserver((_, seen) => {
+        const label = [...document.querySelectorAll('[role="button"]')].find((b) => b.textContent === 'Split by item');
+        if (!label) return;
+        seen.disconnect();
+        (label as HTMLElement).click();
+      }).observe(document.body, { childList: true, subtree: true });
+    });
+    await button(page, 'Add expense').click();
+    await expect(page.getByText('Add what was on the bill, then tap who had each thing.')).toBeVisible();
+    expect(await kept(page)).toBeNull();
+    await back(page);
+    await onStep(page, 1);
+  });
+
   test('the i beside the split plays it again, and what’s been typed stays', async ({ person }) => {
     const { page } = await newcomer(person, { tips: true });
     await openForm(page);
@@ -350,6 +368,13 @@ test.describe('where it’s drawn', () => {
     const people = Array.from({ length: 15 }, (_, i) => `Traveller ${i + 1}`);
     const { page } = await newcomer(person, {}, people);
     await openForm(page);
+    await onStep(page, 1);
+    // The wheel over what's in the spotlight doesn't pull the form from under it.
+    const { x, y } = (await paidBy(page).boundingBox())!;
+    await page.mouse.move(x + 20, y + 20);
+    await page.mouse.wheel(0, 400);
+    await page.waitForTimeout(600);
+    expect((await paidBy(page).boundingBox())!.y).toBe(y);
     await walk(page, 'Traveller 1');
     await tip.gotIt(page).click();
     await expect(expenseForm.amount(page)).toBeFocused();

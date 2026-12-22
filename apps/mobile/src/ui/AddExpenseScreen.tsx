@@ -44,7 +44,7 @@
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -139,6 +139,8 @@ export function AddExpenseScreen({
   const color = useColors();
   const s = useStyles();
   const insets = useSafeAreaInsets();
+  // Too narrow for a name, a field and an amount side by side: the amount goes under the name.
+  const narrow = useWindowDimensions().width < 380;
   const appData = useAppData();
   // The group's people as they are now, not as they were when the form opened: someone taken out
   // on another phone meanwhile drops out of the split, rather than have the server refuse it.
@@ -193,6 +195,8 @@ export function AddExpenseScreen({
   const [tour, setTour] = useState<{ at: number; wait: number } | null>(() =>
     adding && tourSeen === false ? { at: 0, wait: 150 } : null
   );
+  /** Whether it's on the screen yet, rather than still waiting for the form to be drawn. */
+  const tourShown = useRef(false);
   /** What a tap in the tour's hole just did, said back on its card. */
   const [ack, setAck] = useState<string | null>(null);
   const scroller = useRef<React.ComponentRef<typeof ScrollView>>(null);
@@ -220,10 +224,11 @@ export function AddExpenseScreen({
   const playTour = () => {
     // Down before anything is measured: what it points at may be under it.
     Keyboard.dismiss();
+    tourShown.current = false;
     setAck(null);
     setTour({ at: 0, wait: 0 });
   };
-  /** `closed` is by going on to Split by item from it. Only a tour that showed can end, so it's seen. */
+  /** Only one that showed is ended, so it's been seen. `closed` is by going on to Split by item from it. */
   const endTour = (how: 'done' | 'skipped' | 'closed') => {
     markTipSeen('splitTour');
     analytics.action('split guide', { outcome: how, step: tour?.at ?? 0 });
@@ -505,6 +510,8 @@ export function AddExpenseScreen({
           scrolled.current = e.nativeEvent.contentOffset.y;
         }}
         scrollEventThrottle={16}
+        // The tour does the scrolling while it's up: a drag in its hole would pull the form from under it.
+        scrollEnabled={!tour}
         // The keyboard coming up leaves it less room.
         onLayout={keepFieldInView}
         importantForAccessibility={underTour}
@@ -619,7 +626,8 @@ export function AddExpenseScreen({
                       <Pill
                         label="Split by item"
                         onPress={() => {
-                          if (tour) endTour('closed');
+                          // One that hadn't shown yet starts on the way back instead.
+                          if (tour && tourShown.current) endTour('closed');
                           // The form is drawn afresh on the way back, from the top.
                           scrolled.current = 0;
                           setByItem(true);
@@ -635,6 +643,8 @@ export function AddExpenseScreen({
                   const on = included.includes(m.id);
                   const share = split.parts?.find((p) => p.memberId === m.id);
                   const field = way !== 'equal' && on && !locked;
+                  const amount = share ? fmt(share.amount) : '—';
+                  const under = narrow && field && way !== 'exact';
                   return (
                     <View
                       key={m.id}
@@ -656,6 +666,7 @@ export function AddExpenseScreen({
                         accessibilityLabel={`Include ${m.displayName}`}
                         aria-checked={on}
                         accessibilityState={{ checked: on }}
+                        accessibilityValue={under ? { text: amount } : undefined}
                         style={s.personToggle}
                       >
                         <View>
@@ -667,9 +678,12 @@ export function AddExpenseScreen({
                             </View>
                           )}
                         </View>
-                        <Text style={[s.personName, !on && s.personOut]} numberOfLines={1}>
-                          {m.displayName}
-                        </Text>
+                        <View style={{ flex: 1 }}>
+                          <Text style={[s.personName, !on && s.personOut]} numberOfLines={1}>
+                            {m.displayName}
+                          </Text>
+                          {under && <Text style={s.shareUnder}>{amount}</Text>}
+                        </View>
                       </Pressable>
                       {field && (
                         <View style={s.fieldWrap}>
@@ -704,10 +718,8 @@ export function AddExpenseScreen({
                           )}
                         </View>
                       )}
-                      {!(field && way === 'exact') && (
-                        <Text style={[s.personShare, !on && s.personShareOut]}>
-                          {on ? (share ? fmt(share.amount) : '—') : 'Not in this'}
-                        </Text>
+                      {!(field && way === 'exact') && !under && (
+                        <Text style={[s.personShare, !on && s.personShareOut]}>{on ? amount : 'Not in this'}</Text>
                       )}
                     </View>
                   );
@@ -744,6 +756,9 @@ export function AddExpenseScreen({
           }}
           onEnd={endTour}
           delay={tour.wait}
+          onShow={() => {
+            tourShown.current = true;
+          }}
           scroller={{ view: scroller, offset: scrolled }}
           label="How splitting works"
         />
@@ -1061,7 +1076,8 @@ const useStyles = makeStyles((color) => ({
     borderBottomColor: color.line,
   },
   personToggle: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm + 2, minHeight: 48 },
-  personName: { flex: 1, fontSize: 15, color: color.ink },
+  personName: { fontSize: 15, color: color.ink },
+  shareUnder: { ...type.amountSm, fontSize: 13, color: color.inkMuted },
   personOut: { color: color.inkFaint, textDecorationLine: 'line-through' },
   tick: {
     position: 'absolute',
