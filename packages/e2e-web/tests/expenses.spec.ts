@@ -10,7 +10,6 @@ import {
   ancestor,
   back,
   button,
-  closeSplit,
   createGroup,
   debtCard,
   expenseForm,
@@ -20,10 +19,10 @@ import {
   joinAs,
   memberRow,
   openGroup,
-  openSplit,
   saveExpense,
   sheet,
 } from '../src/actions';
+import type { Api } from '../src/api';
 import { expect, test } from '../src/fixtures';
 
 import type { Page } from '@playwright/test';
@@ -51,13 +50,11 @@ test.describe('Split equally', () => {
     await expenseForm.amount(page).fill('99');
     await expect(page.getByText('₹33 each', { exact: true })).toBeVisible();
     await expect(page.getByText('₹33', { exact: true })).toHaveCount(3);
-    await openSplit(page);
     await expenseForm.between(page, 'Carl').click();
-    await expect(sheet(page).getByText('₹49.50', { exact: true })).toHaveCount(2);
-    await expect(sheet(page).getByText('Not in this', { exact: true })).toHaveCount(1);
+    await expect(page.getByText('₹49.50', { exact: true })).toHaveCount(2);
+    await expect(page.getByText('Not in this', { exact: true })).toHaveCount(1);
     await expenseForm.between(page, 'Bob').click();
-    await expect(sheet(page).getByText('₹99', { exact: true })).toHaveCount(1);
-    await closeSplit(page);
+    await expect(page.getByText('₹99', { exact: true })).toHaveCount(1);
     await expect(page.getByText('Split equally between 1', { exact: true })).toBeVisible();
     await expenseForm.description(page).fill('Mine');
     await saveExpense(page);
@@ -91,35 +88,54 @@ test.describe('Split by parts', () => {
     await openForm(page);
     await expenseForm.description(page).fill('Villa');
     await expenseForm.amount(page).fill('300');
-    await openSplit(page);
     await expenseForm.split(page, 'Parts').click();
-    await expect(sheet(page).getByText('Someone had twice as much? Give them 2 parts.')).toBeVisible();
+    await expect(page.getByText('Someone had twice as much? Give them 2 parts.')).toBeVisible();
     await expect(expenseForm.parts(page, 'Yash')).toHaveValue('1');
-    await expect(sheet(page).getByText('₹100', { exact: true })).toHaveCount(3);
+    await expect(page.getByText('₹100', { exact: true })).toHaveCount(3);
     // Tapping a field that's filled in selects it, so what's typed replaces the 1 rather than adding to it.
     await expenseForm.parts(page, 'Yash').click();
     await expenseForm.parts(page, 'Yash').pressSequentially('2');
     await expect(expenseForm.parts(page, 'Yash')).toHaveValue('2');
-    await expect(sheet(page).getByText('₹150', { exact: true })).toHaveCount(1);
-    await expect(sheet(page).getByText('₹75', { exact: true })).toHaveCount(2);
+    await expect(page.getByText('₹150', { exact: true })).toHaveCount(1);
+    await expect(page.getByText('₹75', { exact: true })).toHaveCount(2);
     // No parts is no share: it says so, and won't save.
     await expenseForm.parts(page, 'Bob').fill('0');
-    await expect(sheet(page).getByText('Give everyone in the split at least 1 part, or leave them out.')).toBeVisible();
+    await expect(page.getByText('Give everyone in the split at least 1 part, or leave them out.')).toBeVisible();
     await expenseForm.parts(page, 'Bob').fill('1');
     await expenseForm.between(page, 'Carl').click();
-    await expect(sheet(page).getByText('₹200', { exact: true })).toHaveCount(1);
-    await expect(sheet(page).getByText('₹100', { exact: true })).toHaveCount(1);
+    await expect(page.getByText('₹200', { exact: true })).toHaveCount(1);
+    await expect(page.getByText('₹100', { exact: true })).toHaveCount(1);
     await expenseForm.parts(page, 'Yash').fill('99');
-    await expect(sheet(page).getByText('₹297', { exact: true })).toBeVisible();
-    await expect(sheet(page).getByText('₹3', { exact: true })).toBeVisible();
+    await expect(page.getByText('₹297', { exact: true })).toBeVisible();
+    await expect(page.getByText('₹3', { exact: true })).toBeVisible();
     await expenseForm.parts(page, 'Yash').fill('98');
-    await closeSplit(page);
     await expect(page.getByText('Split by parts between 2', { exact: true })).toBeVisible();
     await saveExpense(page);
     await expect(paidLine(page, 'You', '₹300')).toBeVisible();
     await expect(page.getByText('split by parts, 2 ways', { exact: true })).toBeVisible();
     // 300 × 98/99 = ₹296.97 to Yash, ₹3.03 to Bob, which Bob owes.
     await expect(debtCard(page, 'Bob pays you').getByText('₹3.03')).toBeVisible();
+  });
+});
+
+test.describe('Going from one way of splitting to another', () => {
+  test('a field left with the cursor in it is filled in afresh, and typing replaces it', async ({ person }) => {
+    const { page } = await person('Yash');
+    await createGroup(page, { name: 'Trip', people: ['Bob'] });
+    await openForm(page);
+    await expenseForm.amount(page).fill('300');
+    await expenseForm.split(page, 'Amount').click();
+    await expenseForm.exact(page, 'Bob').click();
+    await expenseForm.exact(page, 'Bob').pressSequentially('100');
+    await expenseForm.split(page, 'Parts').click();
+    await expect(expenseForm.parts(page, 'Bob')).toHaveValue('1');
+    await expect(expenseForm.parts(page, 'Bob')).not.toBeFocused();
+    await expenseForm.parts(page, 'Bob').click();
+    await expenseForm.parts(page, 'Bob').pressSequentially('2');
+    await expect(expenseForm.parts(page, 'Bob')).toHaveValue('2');
+    // What was typed the other way is kept for going back to.
+    await expenseForm.split(page, 'Amount').click();
+    await expect(expenseForm.exact(page, 'Bob')).toHaveValue('100');
   });
 });
 
@@ -130,22 +146,18 @@ test.describe('Split by percent', () => {
     await openForm(page);
     await expenseForm.description(page).fill('Dinner');
     await expenseForm.amount(page).fill('200');
-    await openSplit(page);
     await expenseForm.split(page, 'Percent').click();
     await expect(expenseForm.percent(page, 'Yash')).toHaveValue('34');
     await expect(expenseForm.percent(page, 'Bob')).toHaveValue('33');
-    await expect(sheet(page).getByText('Adds up to ₹200.', { exact: true })).toBeVisible();
+    await expect(page.getByText(/of 100% so far/)).toHaveCount(0);
     await expenseForm.percent(page, 'Yash').fill('50');
-    await expect(sheet(page).getByText('116% of 100% so far.', { exact: true })).toBeVisible();
-    await closeSplit(page);
+    await expect(page.getByText('116% of 100% so far.', { exact: true })).toBeVisible();
     await saveExpense(page);
     await expect(page.getByText('116% of 100% so far.').first()).toBeVisible();
-    await openSplit(page);
     await expenseForm.percent(page, 'Bob').fill('25');
     await expenseForm.percent(page, 'Carl').fill('25');
-    await expect(sheet(page).getByText('₹100', { exact: true })).toHaveCount(1);
-    await expect(sheet(page).getByText('₹50', { exact: true })).toHaveCount(2);
-    await closeSplit(page);
+    await expect(page.getByText('₹100', { exact: true })).toHaveCount(1);
+    await expect(page.getByText('₹50', { exact: true })).toHaveCount(2);
     await saveExpense(page);
     await expect(page.getByText('exact amounts, 3 ways', { exact: true })).toBeVisible();
     await groupTab(page, 'Members');
@@ -160,7 +172,6 @@ test.describe('Split by percent, once a percent is typed', () => {
     await createGroup(page, { name: 'Trip', people: ['Bob', 'Carl'] });
     await openForm(page);
     await expenseForm.amount(page).fill('200');
-    await openSplit(page);
     await expenseForm.split(page, 'Percent').click();
     // Before anything is typed, the even split follows who's in.
     await expenseForm.between(page, 'Carl').click();
@@ -171,10 +182,10 @@ test.describe('Split by percent, once a percent is typed', () => {
     await expenseForm.percent(page, 'Yash').fill('50');
     await expenseForm.between(page, 'Carl').click();
     await expect(expenseForm.percent(page, 'Bob')).toHaveValue('33');
-    await expect(sheet(page).getByText('83% of 100% so far.', { exact: true })).toBeVisible();
+    await expect(page.getByText('83% of 100% so far.', { exact: true })).toBeVisible();
     await expenseForm.between(page, 'Carl').click();
     await expect(expenseForm.percent(page, 'Carl')).toHaveValue('33');
-    await expect(sheet(page).getByText('116% of 100% so far.', { exact: true })).toBeVisible();
+    await expect(page.getByText('116% of 100% so far.', { exact: true })).toBeVisible();
   });
 });
 
@@ -185,25 +196,21 @@ test.describe('Split by amount', () => {
     await openForm(page);
     await expenseForm.description(page).fill('Dinner');
     await expenseForm.amount(page).fill('300');
-    await openSplit(page);
     await expenseForm.split(page, 'Amount').click();
-    await expect(sheet(page).getByText('₹300 still to share out.')).toBeVisible();
+    await expect(page.getByText('₹300 still to share out.')).toBeVisible();
     await expenseForm.exact(page, 'Yash').fill('100');
-    await expect(sheet(page).getByText('₹200 still to share out.')).toBeVisible();
+    await expect(page.getByText('₹200 still to share out.')).toBeVisible();
     await expenseForm.exact(page, 'Bob').fill('100');
-    await expect(sheet(page).getByText('₹100 still to share out.')).toBeVisible();
+    await expect(page.getByText('₹100 still to share out.')).toBeVisible();
     await expenseForm.exact(page, 'Carl').fill('150');
-    await expect(sheet(page).getByText('₹50 more than the total.')).toBeVisible();
-    await closeSplit(page);
+    await expect(page.getByText('₹50 more than the total.')).toBeVisible();
     await saveExpense(page);
     await expect(page.getByText('₹50 more than the total.').first()).toBeVisible();
     await expect(expenseForm.description(page)).toBeVisible();
-    await openSplit(page);
     await expenseForm.exact(page, 'Carl').fill('');
-    await expect(sheet(page).getByText('₹100 still to share out.')).toBeVisible();
+    await expect(page.getByText('₹100 still to share out.')).toBeVisible();
     await expenseForm.exact(page, 'Carl').fill('100');
-    await expect(sheet(page).getByText('Adds up to ₹300.')).toBeVisible();
-    await closeSplit(page);
+    await expect(page.getByText(/still to share out|more than the total/)).toHaveCount(0);
     await saveExpense(page);
     await expect(page.getByText('exact amounts, 3 ways', { exact: true })).toBeVisible();
     await groupTab(page, 'Members');
@@ -216,7 +223,6 @@ test.describe('Split by amount', () => {
     const { page } = await person('Yash');
     await createGroup(page, { name: 'Trip', people: ['Bob'] });
     await openForm(page);
-    await openSplit(page);
     await expenseForm.split(page, 'Amount').click();
     await expect(expenseForm.exact(page, 'Bob')).toBeVisible();
     await expenseForm.between(page, 'Bob').click();
@@ -232,8 +238,7 @@ test.describe('Split by item', () => {
     await createGroup(page, { name: 'Trip', people: ['Bob', 'Carl'] });
     await openForm(page);
     await expenseForm.description(page).fill('Seafood dinner');
-    await openSplit(page);
-    await button(sheet(page), 'Split by item').click();
+    await button(page, 'Split by item').click();
     await expect(page.getByText('Seafood dinner · tap who had what', { exact: true })).toBeVisible();
     await expect(page.getByText('Add what was on the bill, then tap who had each thing.')).toBeVisible();
 
@@ -271,15 +276,13 @@ test.describe('Split by item', () => {
     const { page } = await person('Yash');
     await createGroup(page, { name: 'Trip', people: ['Bob'] });
     await openForm(page);
-    await openSplit(page);
-    await button(sheet(page), 'Split by item').click();
+    await button(page, 'Split by item').click();
     await page.getByRole('textbox', { name: 'Item 1', exact: true }).fill('Thali');
     await page.getByRole('textbox', { name: 'Price of Thali', exact: true }).fill('640');
     await page.getByRole('checkbox', { name: 'Bob had Thali', exact: true }).click();
     await back(page);
     await expenseForm.description(page).fill('Lunch');
-    await openSplit(page);
-    await button(sheet(page), 'Split by item').click();
+    await button(page, 'Split by item').click();
     await expect(page.getByRole('textbox', { name: 'Item 1', exact: true })).toHaveValue('Thali');
     await expect(page.getByRole('textbox', { name: 'Price of Thali', exact: true })).toHaveValue('640');
     await expect(page.getByRole('checkbox', { name: 'Bob had Thali', exact: true })).toHaveAttribute('aria-checked', 'true');
@@ -291,8 +294,7 @@ test.describe('Split by item', () => {
     await createGroup(page, { name: 'Trip', people: ['Bob'] });
     await openForm(page);
     await expenseForm.amount(page).fill('50');
-    await openSplit(page);
-    await button(sheet(page), 'Split by item').click();
+    await button(page, 'Split by item').click();
     await page.getByRole('textbox', { name: 'Price of Item 1', exact: true }).fill('80');
     await expect(page.getByText('Item 1 has nobody on it yet. Tap whoever had it.')).toBeVisible();
     await expect(button(page, 'Save ₹80').locator('..')).toHaveAttribute('aria-disabled', 'true');
@@ -316,14 +318,35 @@ test.describe('What the form refuses', () => {
     await saveExpense(page);
     await expect(page.getByText('Enter an amount.')).toBeVisible();
     await expenseForm.amount(page).fill('100');
-    await openSplit(page);
     await expenseForm.between(page, 'Yash').click();
     await expenseForm.between(page, 'Bob').click();
-    await closeSplit(page);
     await expect(page.getByText('Nobody in the split yet', { exact: true })).toBeVisible();
     await saveExpense(page);
     await expect(page.getByText('Pick at least one person.').first()).toBeVisible();
     await expect(groupHeader(page)).toHaveCount(0);
+  });
+
+  test('says so where Save is, however far down a big group the form is, until it’s put right', async ({ person }) => {
+    const people = ['Asha', 'Bob', 'Carl', 'Dee', 'Esha', 'Farid', 'Gita', 'Hari', 'Isha', 'Jai', 'Kabir', 'Lila'];
+    const seed = async (api: Api) => {
+      await api.seedGroup({ name: 'Trip', people });
+    };
+    const { page } = await person('Yash', { seed });
+    await openGroup(page, 'Trip');
+    await openForm(page);
+    await expenseForm.description(page).fill('Villa');
+    await expenseForm.amount(page).fill('1300');
+    await expenseForm.split(page, 'Amount').click();
+    await expenseForm.exact(page, 'Lila').fill('100');
+    await expect(expenseForm.description(page)).not.toBeInViewport();
+    await saveExpense(page);
+    // Under the top bar, and again under the list it's about.
+    await expect(page.getByText('₹1,200 still to share out.')).toHaveCount(2);
+    await expect(page.getByText('₹1,200 still to share out.').first()).toBeInViewport();
+    await expenseForm.exact(page, 'Lila').fill('1300');
+    await expect(page.getByText(/still to share out/)).toHaveCount(0);
+    await saveExpense(page);
+    await expect(groupHeader(page)).toBeVisible();
   });
 
   for (const [typed, shown] of [
@@ -382,7 +405,8 @@ test.describe('Who paid', () => {
     const { page } = await person('Yash');
     await createGroup(page, { name: 'Trip', people: ['Bob'] });
     await button(page, 'Add expense').click();
-    await expect(page.getByText('Paid by You · today', { exact: true })).toBeVisible();
+    await expect(expenseForm.paidBy(page, 'Yash')).toHaveAttribute('aria-checked', 'true');
+    await expect(expenseForm.paidBy(page, 'Bob')).toHaveAttribute('aria-checked', 'false');
     await back(page);
     await addExpense(page, { description: 'Villa', amount: '100' });
     await expect(paidLine(page, 'You', '₹100')).toBeVisible();
@@ -459,9 +483,7 @@ test.describe('Changing an expense', () => {
     await expect(page.getByText('₹150.25', { exact: true })).toHaveCount(2);
     await expenseForm.description(page).fill('Supper');
     await expenseForm.amount(page).fill('450');
-    await openSplit(page);
     await expenseForm.paidBy(page, 'Bob').click();
-    await closeSplit(page);
     await saveExpense(page, 'Save changes');
     await expect(page.getByText('Supper', { exact: true })).toBeVisible();
     await expect(paidLine(page, 'Bob', '₹450')).toBeVisible();
@@ -527,11 +549,9 @@ test.describe('Changing an expense', () => {
     await page.getByText('Villa', { exact: true }).click();
     await expect(page.getByText('This was split by parts. It opens as the amounts each person owes.')).toBeVisible();
     await expect(page.getByText('Split by amount between 2', { exact: true })).toBeVisible();
-    await openSplit(page);
     await expect(expenseForm.exact(page, 'Yash')).toHaveValue('200');
     await expect(expenseForm.exact(page, 'Bob')).toHaveValue('100');
-    await expect(sheet(page).getByText('Adds up to ₹300.')).toBeVisible();
-    await closeSplit(page);
+    await expect(page.getByText(/still to share out|more than the total/)).toHaveCount(0);
     await saveExpense(page, 'Save changes');
     await expect(page.getByText('exact amounts, 2 ways', { exact: true })).toBeVisible();
   });
@@ -559,6 +579,12 @@ test.describe('Changing an expense', () => {
     await expect(button(alice.page, 'Save changes')).toHaveCount(0);
     await expect(button(alice.page, 'Delete expense')).toHaveCount(0);
     await expect(expenseForm.description(alice.page)).toHaveValue('Dinner');
+    // Who paid and what each owes are there to read, and none of the ways to change them.
+    await expect(alice.page.getByRole('radio')).toHaveCount(1);
+    await expect(expenseForm.paidBy(alice.page, 'Bob')).toHaveAttribute('aria-checked', 'true');
+    await expect(alice.page.getByText('₹100', { exact: true })).toHaveCount(3);
+    await expect(button(alice.page, 'Split by item')).toHaveCount(0);
+    await expect(alice.page.getByRole('button', { name: 'How splitting works' })).toHaveCount(0);
     await back(alice.page);
     await alice.page.getByText('Cab', { exact: true }).click();
     await expect(alice.page.getByText(/can change this, because they paid it/)).toHaveCount(0);

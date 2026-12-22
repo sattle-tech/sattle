@@ -4,7 +4,9 @@ import { TIPS, createTips, parseTips, serializeTips, type TipStore } from './tip
 import { readTips, writeTips } from './tipsStore';
 
 /** Every tip seen, as the device keeps it, and as the browser tests start each device with it. */
-const ALL_SEEN = '{"splitIntro":true,"splitTour":true}';
+const ALL_SEEN = '{"splitTour":true}';
+/** As an older version kept it, which had a tip of its own over the form as well. */
+const OLDER = '{"splitIntro":true,"splitTour":true}';
 
 /** A device's storage, scripted: what it holds, or what it throws, and what's written to it. */
 function fakeStore(held: string | null | Error, { writeFails = false } = {}) {
@@ -29,19 +31,19 @@ describe('parseTips and serializeTips', () => {
   });
 
   it('keeps every tip the same way on every device: each set to true, in name order', () => {
-    expect(serializeTips(['splitTour', 'splitIntro', 'splitTour'])).toBe(ALL_SEEN);
+    expect(serializeTips(['splitTour', 'splitIntro', 'splitTour'])).toBe(OLDER);
     expect(serializeTips(TIPS)).toBe(ALL_SEEN);
   });
 
   it('is nothing seen when what was kept can’t be read, so every tip shows', () => {
-    for (const raw of [null, '', 'not json', '"splitIntro"', '["splitIntro"]', 'null', '42']) {
+    for (const raw of [null, '', 'not json', '"splitTour"', '["splitTour"]', 'null', '42']) {
       expect(parseTips(raw), String(raw)).toEqual([]);
     }
     expect(parseTips('{"splitIntro":false,"splitTour":"yes"}')).toEqual([]);
   });
 
   it('keeps a name it doesn’t know, so a tip seen in a newer version stays seen', () => {
-    expect(parseTips('{"splitIntro":true,"somethingNew":true}')).toEqual(['splitIntro', 'somethingNew']);
+    expect(parseTips('{"splitTour":true,"somethingNew":true}')).toEqual(['splitTour', 'somethingNew']);
   });
 });
 
@@ -49,17 +51,25 @@ describe('createTips', () => {
   it('doesn’t know until the device has answered', async () => {
     const { store } = fakeStore(ALL_SEEN);
     const tips = createTips(store);
-    expect(tips.seen('splitIntro')).toBeUndefined();
+    expect(tips.seen('splitTour')).toBeUndefined();
     await tips.read;
-    expect(tips.seen('splitIntro')).toBe(true);
     expect(tips.seen('splitTour')).toBe(true);
+  });
+
+  it('goes by the tour alone on a device an older version kept tips on', async () => {
+    const been = createTips(fakeStore(OLDER).store);
+    await been.read;
+    expect(been.seen('splitTour')).toBe(true);
+    // Not now, on the tip over the form, put the tour off rather than being done with it.
+    const putOff = createTips(fakeStore('{"splitIntro":true}').store);
+    await putOff.read;
+    expect(putOff.seen('splitTour')).toBe(false);
   });
 
   it('shows every tip when the device can’t say', async () => {
     const { store } = fakeStore(new Error('keychain locked'));
     const tips = createTips(store);
     await tips.read;
-    expect(tips.seen('splitIntro')).toBe(false);
     expect(tips.seen('splitTour')).toBe(false);
   });
 
@@ -67,7 +77,7 @@ describe('createTips', () => {
     for (const held of [null, '{oops']) {
       const tips = createTips(fakeStore(held).store);
       await tips.read;
-      expect(tips.seen('splitIntro')).toBe(false);
+      expect(tips.seen('splitTour')).toBe(false);
     }
   });
 
@@ -77,15 +87,7 @@ describe('createTips', () => {
     await tips.read;
     tips.markSeen('splitTour');
     expect(tips.seen('splitTour')).toBe(true);
-    await vi.waitFor(() => expect(writes).toEqual([ALL_SEEN]));
-  });
-
-  it('marks several at once, as ending the tour does', async () => {
-    const { store, writes } = fakeStore(null);
-    const tips = createTips(store);
-    await tips.read;
-    tips.markSeen('splitIntro', 'splitTour');
-    await vi.waitFor(() => expect(writes).toEqual([ALL_SEEN]));
+    await vi.waitFor(() => expect(writes).toEqual([OLDER]));
   });
 
   it('keeps what the device had when a tip is marked seen before it answered', async () => {
@@ -104,17 +106,16 @@ describe('createTips', () => {
     expect(writes).toEqual([]);
     answer('{"splitIntro":true}');
     await tips.read;
-    expect(tips.seen('splitIntro')).toBe(true);
     expect(tips.seen('splitTour')).toBe(true);
-    await vi.waitFor(() => expect(writes).toEqual([ALL_SEEN]));
+    await vi.waitFor(() => expect(writes).toEqual([OLDER]));
   });
 
   it('carries on when the device can’t keep it: seen until the app closes', async () => {
     const { store } = fakeStore(null, { writeFails: true });
     const tips = createTips(store);
     await tips.read;
-    tips.markSeen('splitIntro');
-    expect(tips.seen('splitIntro')).toBe(true);
+    tips.markSeen('splitTour');
+    expect(tips.seen('splitTour')).toBe(true);
     // A failed write isn't an unhandled rejection: vitest fails the run on one.
     await new Promise((r) => setTimeout(r, 0));
   });
@@ -125,7 +126,7 @@ describe('createTips', () => {
     await tips.read;
     const heard = vi.fn();
     tips.subscribe(heard);
-    tips.markSeen('splitIntro', 'splitTour');
+    tips.markSeen('splitTour');
     await new Promise((r) => setTimeout(r, 0));
     expect(writes).toEqual([]);
     expect(heard).not.toHaveBeenCalled();
@@ -135,14 +136,14 @@ describe('createTips', () => {
     const { store } = fakeStore(null);
     const tips = createTips(store);
     const heard = vi.fn();
-    const stop = tips.subscribe(heard);
+    tips.subscribe(heard);
     await tips.read;
     expect(heard).toHaveBeenCalledTimes(1);
-    tips.markSeen('splitIntro');
-    expect(heard).toHaveBeenCalledTimes(2);
-    stop();
+    const gone = vi.fn();
+    tips.subscribe(gone)();
     tips.markSeen('splitTour');
     expect(heard).toHaveBeenCalledTimes(2);
+    expect(gone).not.toHaveBeenCalled();
   });
 });
 

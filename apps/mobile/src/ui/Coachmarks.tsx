@@ -12,26 +12,27 @@
  *
  * Where things are comes from measureInWindow, and the overlay measures
  * itself the same way and is drawn from the window's corner. That's what
- * keeps it right inside a sheet, whose Modal is a window of its own on
- * Android: the overlay and what it points at are measured in the same one.
- * It also lets the dim run past the overlay to the window's edges, so a tip
- * over a screen in a laptop's middle column dims the whole window.
+ * keeps it right wherever the screen is drawn. It also lets the dim run past
+ * the overlay to the window's edges, so a tip over a screen in a laptop's
+ * middle column dims the whole window.
  *
- * Something still sliding in, like a sheet, isn't pointed at until it has
- * stopped moving: the first step waits `delay`, then measures until three
- * readings in a row agree. After that the hole travels from each step to the next,
- * the card fades in beside it, and the arrow draws itself in. While it's up
- * it measures again every half second and follows anything that moved. With
- * Reduce Motion on, nothing pulses, travels or draws itself in.
+ * On a screen that scrolls, given its `scroller`, each step first scrolls to
+ * what it's about, if that is off the screen or leaves the card no room.
+ *
+ * Something still moving isn't pointed at until it has stopped: the first
+ * step, and any that scrolled, measures until three readings in a row agree,
+ * the first after waiting `delay`. After that the hole travels from each step
+ * to the next, the card fades in beside it, and the arrow draws itself in.
+ * While it's up it measures again every half second and follows anything that
+ * moved. With Reduce Motion on, nothing pulses, travels or draws itself in.
  *
  * For a screen reader it's a dialog named `label`, and each step's words are
  * read as they change. On a phone what's behind it is out of reach while it's
- * up. In a browser it's a dialog without aria-modal: the sheet it sits in
- * already is one, and the tests find a sheet as the last aria-modal on the
- * page. Its buttons are named for what they do to the tip ("Next tip",
- * "Skip the guide"), so none is taken for a screen's own Next or Skip. The
- * back button and Escape end it, as Skip does, before they close anything
- * under it.
+ * up. In a browser it's a dialog without aria-modal: the tests find a sheet
+ * as the last aria-modal on the page. Its buttons are named for what they do
+ * to the tip ("Next tip", "Skip the guide"), so none is taken for a screen's
+ * own Next or Skip. The back button and Escape end it, as Skip does, before
+ * they close anything under it.
  *
  * In a browser the spotlight, its halo, the arrow and the card carry
  * data-coach, so a test can check where each is drawn against what it points
@@ -45,6 +46,7 @@ import {
   Easing,
   Keyboard,
   Platform,
+  type ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -62,9 +64,11 @@ import {
   blockersAround,
   cardBounds,
   cardWidth,
+  holeAround,
   holeRadius,
-  layOut,
+  placeCard,
   scrimPath,
+  scrollToShow,
   type Arrow,
   type Placement,
   type Rect,
@@ -80,12 +84,6 @@ export interface Coachmark {
    * can't flatten away: `collapsable={false}`.
    */
   target: React.RefObject<React.ComponentRef<typeof View> | null>;
-  /**
-   * The part of the target that matters most, spotlit in its place when the
-   * card can't sit beside the whole of it with room for the arrow: on a small
-   * screen, the link on a card rather than the card.
-   */
-  narrow?: React.RefObject<React.ComponentRef<typeof View> | null>;
   title: string;
   body?: string;
   /** Short lines under the body, each led by a word in bold, like the ways to split. */
@@ -105,19 +103,15 @@ export interface CoachmarksProps {
   onAt?: (at: number) => void;
   /** Got it on the last step is `done`; Skip, the back button and Escape are `skipped`. */
   onEnd: (how: 'done' | 'skipped') => void;
-  /** For a single tip that asks something: two answers in place of Skip, Back and Next. */
-  answers?: { yes: Answer; no: Answer };
-  /** How long to wait before the first measure, for something still sliding in. */
+  /** What the targets scroll in, if they do, and how far down it is. */
+  scroller?: {
+    view: React.RefObject<React.ComponentRef<typeof ScrollView> | null>;
+    offset: React.RefObject<number>;
+  };
+  /** How long to wait before the first measure, for something still being drawn. */
   delay?: number;
-  /** The first step is on the screen. */
-  onShow?: () => void;
   /** What a screen reader calls it. */
   label?: string;
-}
-
-interface Answer {
-  label: string;
-  onPress: () => void;
 }
 
 /** Everything one step needs to be drawn, in the window's coordinates. */
@@ -145,7 +139,7 @@ const AnimatedPath = Animated.createAnimatedComponent(Path);
 /** data-coach in a browser, for the tests (see the top). React Native's types don't have dataSet. */
 const mark = (name: 'spotlight' | 'halo' | 'arrow' | 'card') => (native ? null : ({ dataSet: { coach: name } } as object));
 
-export function Coachmarks({ steps, at, onAt, onEnd, answers, delay = 0, onShow, label = 'Tip' }: CoachmarksProps) {
+export function Coachmarks({ steps, at, onAt, onEnd, scroller, delay = 0, label = 'Tip' }: CoachmarksProps) {
   const color = useColors();
   const s = useStyles();
   const insets = useSafeAreaInsets();
@@ -161,8 +155,8 @@ export function Coachmarks({ steps, at, onAt, onEnd, answers, delay = 0, onShow,
   const [frame, setFrame] = useState<Frame | null>(null);
   // The same, for the measuring loop, which outlives renders.
   const placed = useRef<Frame | null>(null);
-  const latest = useRef({ onEnd, onShow, reduce });
-  latest.current = { onEnd, onShow, reduce };
+  const latest = useRef({ onEnd, reduce, scroller });
+  latest.current = { onEnd, reduce, scroller };
 
   const width = rootWidth === null ? null : cardWidth(rootWidth);
   const shown = frame !== null;
@@ -189,24 +183,38 @@ export function Coachmarks({ steps, at, onAt, onEnd, answers, delay = 0, onShow,
     const begun = Date.now();
     let reading = '';
     let still = 0;
+    // Scrolled to once, as the step begins: after that it's followed wherever it goes.
+    let revealed = placed.current?.at === index;
+    let scrolled = false;
     const tick = async () => {
-      const [r, t, c, n] = await Promise.all([
-        measure(root),
-        measure(step.target),
-        measure(card),
-        step.narrow ? measure(step.narrow) : null,
-      ]);
+      const [r, t, c] = await Promise.all([measure(root), measure(step.target), measure(card)]);
       if (!alive) return;
       const prev = placed.current;
       if (r && c) {
-        const now = JSON.stringify([r, t, n, c.height].map((v) => (typeof v === 'number' ? v : roundRect(v))));
+        const now = JSON.stringify([r, t, c.height].map((v) => (typeof v === 'number' ? v : roundRect(v))));
         still = now === reading ? still + 1 : 0;
         reading = now;
-        // The first time, only once it has stopped moving, or has had long enough to.
-        if (prev || still >= 2 || Date.now() - begun > 1500) {
+        // The first time, or after scrolling, only once it has stopped moving, or has had long enough to.
+        if ((prev && !scrolled) || still >= 2 || Date.now() - begun > 1500) {
+          if (!revealed) {
+            revealed = true;
+            const in_ = latest.current.scroller;
+            const view = in_ && t ? await measure(in_.view) : null;
+            if (!alive) return;
+            const to = view && scrollToShow(t!, view, in_!.offset.current, c.height + GAP.want);
+            if (to !== null) {
+              // At once, not gliding: a phone says where things are again only when a glide is over.
+              in_!.view.current?.scrollTo({ y: to, animated: false });
+              scrolled = true;
+              still = 0;
+              timer = setTimeout(tick, 60);
+              return;
+            }
+          }
           const stage = { width: Math.max(win.width, r.x + r.width), height: Math.max(win.height, r.y + r.height) };
           const size = { width, height: c.height };
-          const { hole, card: spot } = layOut(n ? [t, n] : [t], step.pad ?? 6, size, cardBounds(r, insets), stage);
+          const hole = t && holeAround(t, step.pad ?? 6, stage);
+          const spot = placeCard(hole, size, cardBounds(r, insets), prev?.at === index ? prev.card.side : undefined);
           const arrow =
             hole && spot.side !== 'middle' && spot.gap >= GAP.least ? arrowBetween(hole, { ...spot, ...size }, spot.side) : null;
           const fresh = !prev || prev.at !== index;
@@ -241,7 +249,7 @@ export function Coachmarks({ steps, at, onAt, onEnd, answers, delay = 0, onShow,
     };
     // The step's target and words are what it measures; the rest is where it fits.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [index, step.target, step.narrow, step.ack, step.title, width, win.width, win.height, insets.top, insets.bottom]);
+  }, [index, step.target, step.ack, step.title, width, win.width, win.height, insets.top, insets.bottom]);
 
   // A step has been placed: bring it in.
   const shownAt = useRef<number | null>(null);
@@ -254,7 +262,6 @@ export function Coachmarks({ steps, at, onAt, onEnd, answers, delay = 0, onShow,
     if (first) {
       // The keyboard would cover what it points at.
       Keyboard.dismiss();
-      latest.current.onShow?.();
       if (motion) Animated.timing(dim, { toValue: 1, duration: 220, useNativeDriver: native }).start();
       else dim.setValue(1);
     }
@@ -428,23 +435,13 @@ export function Coachmarks({ steps, at, onAt, onEnd, answers, delay = 0, onShow,
             </View>
           )}
           <View style={s.footer}>
-            {answers ? (
-              <>
-                <View style={{ flex: 1 }} />
-                <Pill label={answers.no.label} onPress={answers.no.onPress} />
-                <Pill label={answers.yes.label} variant="primary" onPress={answers.yes.onPress} />
-              </>
+            <Pill label="Skip" variant="soft" accessibilityLabel="Skip the guide" onPress={() => onEnd('skipped')} />
+            <View style={{ flex: 1 }} />
+            {index > 0 && <Pill label="Back" accessibilityLabel="Previous tip" onPress={() => onAt?.(index - 1)} />}
+            {last ? (
+              <Pill label="Got it" variant="primary" onPress={() => onEnd('done')} />
             ) : (
-              <>
-                <Pill label="Skip" variant="soft" accessibilityLabel="Skip the guide" onPress={() => onEnd('skipped')} />
-                <View style={{ flex: 1 }} />
-                {index > 0 && <Pill label="Back" accessibilityLabel="Previous tip" onPress={() => onAt?.(index - 1)} />}
-                {last ? (
-                  <Pill label="Got it" variant="primary" onPress={() => onEnd('done')} />
-                ) : (
-                  <Pill label="Next" variant="primary" accessibilityLabel="Next tip" onPress={() => onAt?.(index + 1)} />
-                )}
-              </>
+              <Pill label="Next" variant="primary" accessibilityLabel="Next tip" onPress={() => onAt?.(index + 1)} />
             )}
           </View>
         </Animated.View>
@@ -557,7 +554,9 @@ export function useReducedMotion(): boolean {
 }
 
 /** Where a view is in the window, or null if it isn't on the screen. A view that isn't there may never answer. */
-function measure(ref: React.RefObject<React.ComponentRef<typeof View> | null>): Promise<Rect | null> {
+function measure(
+  ref: React.RefObject<React.ComponentRef<typeof View> | React.ComponentRef<typeof ScrollView> | null>
+): Promise<Rect | null> {
   return new Promise((resolve) => {
     const node = ref.current;
     if (!node) return resolve(null);

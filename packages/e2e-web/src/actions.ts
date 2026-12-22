@@ -289,15 +289,12 @@ export interface SpendInput {
   exact?: Record<string, string>;
 }
 
-/**
- * The expense form's fields. Who paid and how it's split are in the sheet
- * Split differently opens (`openSplit`), so those need it up first.
- */
+/** The expense form's fields: the amount, what it was for, who paid and how it's split, all on the one page. */
 export const expenseForm = {
   description: (page: Page) => page.getByPlaceholder('What was it for?'),
   amount: (page: Page) => page.getByPlaceholder('0').first(),
-  paidBy: (page: Page, name: string) => sheet(page).getByRole('radio', { name, exact: true }),
-  split: (page: Page, way: SplitWay) => sheet(page).getByRole('radio', { name: way, exact: true }),
+  paidBy: (page: Page, name: string) => page.getByRole('radio', { name, exact: true }),
+  split: (page: Page, way: SplitWay) => page.getByRole('radio', { name: way, exact: true }),
   between: (page: Page, name: string) => page.getByRole('checkbox', { name: `Include ${name}`, exact: true }),
   parts: (page: Page, name: string) => page.getByRole('textbox', { name: `${name}'s parts`, exact: true }),
   percent: (page: Page, name: string) => page.getByRole('textbox', { name: `${name}'s percent`, exact: true }),
@@ -306,31 +303,15 @@ export const expenseForm = {
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** Split differently, on the expense form: the sheet with who paid and how to split. */
-export async function openSplit(page: Page) {
-  await button(page, 'Split differently').click();
-  await expect(page.getByText('Who paid, how to split', { exact: true })).toBeVisible();
-}
-
-/** Done, on that sheet. */
-export async function closeSplit(page: Page) {
-  await button(sheet(page), 'Done').click();
-  await expect(page.getByText('Who paid, how to split', { exact: true })).toBeHidden();
-}
-
 /** The expense form, filled in but not saved. */
 export async function fillExpense(page: Page, input: SpendInput) {
   await expenseForm.amount(page).fill(input.amount);
   await expenseForm.description(page).fill(input.description);
-  const inSheet = input.paidBy || input.split || input.exclude?.length || input.shares || input.exact;
-  if (!inSheet) return;
-  await openSplit(page);
   if (input.paidBy) await expenseForm.paidBy(page, input.paidBy).click();
   if (input.split) await expenseForm.split(page, input.split).click();
   for (const name of input.exclude ?? []) await expenseForm.between(page, name).click();
   for (const [name, n] of Object.entries(input.shares ?? {})) await expenseForm.parts(page, name).fill(String(n));
   for (const [name, amount] of Object.entries(input.exact ?? {})) await expenseForm.exact(page, name).fill(amount);
-  await closeSplit(page);
 }
 
 /** Saves the expense form, from its top corner. */

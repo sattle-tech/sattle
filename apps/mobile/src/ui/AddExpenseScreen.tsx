@@ -2,13 +2,16 @@
  * Add an expense, or change one.
  *
  * The amount comes first and largest, since it is what everyone checks, then
- * what it was for. Under them, one card says who paid and how it is split,
- * and the split resolved to each person's amount as it is typed, including
- * where the remainder lands. Splitwise hides this and people distrust it;
- * showing it costs one call to resolveParts and removes the doubt entirely.
+ * what it was for. Under them, one card says who paid and how it is split:
+ * the ways to split, and everyone in the group with what they'd owe, worked
+ * out as it is typed, including where the remainder lands. Splitwise hides
+ * this and people distrust it; showing it costs one call to resolveParts and
+ * removes the doubt entirely.
  *
- * Who paid and how to split live in a sheet, opened from that card, since
- * most expenses are paid by whoever adds them and split equally:
+ * It's all on the one page, already filled in the way most expenses go: paid
+ * by whoever adds it, split equally between everyone. So the usual one is an
+ * amount, a name and Save, and changing the split is a tap on what's there:
+ * a person to leave them out or put them back, or another way to split.
  *
  *   Equal     everyone in it pays the same.
  *   Amount    each person's amount is typed, and it won't save until they
@@ -17,29 +20,31 @@
  *   Percent   each person's percent, reaching 100. Saved as the exact
  *             amounts they come to: the server keeps amounts, not percents.
  *
- * Split by item, from the same sheet, is for a bill with lines on it: each
- * line's price, and who had it. It comes to exact amounts too, and saves.
+ * Split by item, beside them, is for a bill with lines on it: each line's
+ * price, and who had it. It comes to exact amounts too, and saves.
  *
  * Given an `expense`, the same form edits it and can delete it. An expense
  * is its payer's to change, and whoever added it (canChangeExpense), so for
- * anyone else the form is shown but can't be used, and it says whose it is. An expense keeps only
- * what each person owes, not the shares behind it, so editing one split
- * unevenly opens it as amounts.
+ * anyone else the form is shown but can't be used, without the ways to split,
+ * and it says whose it is. An expense keeps only what each person owes, not
+ * the shares behind it, so editing one split unevenly opens it as amounts.
  *
  * Amounts are typed in the group's currency: rupees with paise after the
  * point, dollars with cents, or whole sats in a group kept in bitcoin.
  *
- * A new expense is split equally between everyone, and leaving someone out
- * is in the sheet, which people miss. So the first time a device adds one, a
- * tip over the split card points at Split differently, and the first time
- * the sheet opens, by either way in, a tour points at each thing in it in
- * turn (Coachmarks, tips.ts). Its key step asks for a tap on a person and
- * says what the tap did. The i beside Done plays it again. Neither shows
- * where the form can't be used.
+ * Save is in the top bar, which stays put, and what it refuses is said right
+ * under it: the page scrolls in a big group, and the end of it can be out of
+ * sight.
+ *
+ * The first time a device adds an expense, a tour points at each thing in
+ * the split in turn (Coachmarks, tips.ts), scrolling to any that is off the
+ * screen. Its key step asks for a tap on a person and says what the tap did.
+ * The i beside the split plays it again. It never shows by itself on an
+ * expense being changed, nor at all where the form can't be used.
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -72,8 +77,6 @@ import {
   KeyboardBar,
   Pill,
   Segmented,
-  Sheet,
-  SheetBody,
 } from './primitives';
 import { faceFor, initialOf, makeStyles, radius, shadow, space, type, useColorMode, useColors } from './theme';
 import { markTipSeen, useTipSeen } from './tips';
@@ -108,9 +111,9 @@ type Way = 'equal' | 'exact' | 'shares' | 'percent';
 /** `label` is short enough for four side by side on a 320-point phone; `title` says it on the card. */
 const WAYS: ReadonlyArray<{ value: Way; label: string; title: string; hint: string }> = [
   { value: 'equal', label: 'Equal', title: 'equally', hint: 'Everyone pays the same.' },
-  { value: 'exact', label: 'Amount', title: 'by amount', hint: 'Type what each person owes. It needs to add up to the total.' },
+  { value: 'exact', label: 'Amount', title: 'by amount', hint: 'Type what each person owes.' },
   { value: 'shares', label: 'Parts', title: 'by parts', hint: 'Someone had twice as much? Give them 2 parts.' },
-  { value: 'percent', label: 'Percent', title: 'by percent', hint: 'Type each person’s percent. It needs to reach 100%.' },
+  { value: 'percent', label: 'Percent', title: 'by percent', hint: 'Type each person’s percent.' },
 ];
 
 /** A line on a bill, for Split by item. `who` are the members who had it. */
@@ -170,7 +173,6 @@ export function AddExpenseScreen({
     shares: {},
     percent: {},
   }));
-  const [details, setDetails] = useState(false);
   const [byItem, setByItem] = useState(false);
   // Held here, not in ItemSplit, so the bill's lines are still there after going back to the form.
   const [items, setItems] = useState<Item[]>([{ key: 0, name: '', price: '', who: [] }]);
@@ -184,69 +186,70 @@ export function AddExpenseScreen({
   const amountField = useRef<React.ComponentRef<typeof TextInput>>(null);
   const nameField = useRef<React.ComponentRef<typeof TextInput>>(null);
 
-  // The guide: the intro over the split card, and the tour of the sheet (see the top).
+  // The tour (see the top). A device that hasn't yet said whether it has seen it is waited for.
   const adding = !expense;
-  const introSeen = useTipSeen('splitIntro');
   const tourSeen = useTipSeen('splitTour');
-  const intro = adding && !locked && introSeen === false;
-  /** The tour's step while it's up, and how long it gives the sheet to finish sliding in first. */
-  const [tour, setTour] = useState<{ at: number; wait: number } | null>(null);
-  // Only a tour that showed is marked seen: one closed while it was still waiting comes round again.
-  const tourShown = useRef(false);
+  /** The tour's step while it's up, and how long it gives the form to be drawn first. */
+  const [tour, setTour] = useState<{ at: number; wait: number } | null>(() =>
+    adding && tourSeen === false ? { at: 0, wait: 150 } : null
+  );
   /** What a tap in the tour's hole just did, said back on its card. */
   const [ack, setAck] = useState<string | null>(null);
-  const splitCard = useRef<React.ComponentRef<typeof View>>(null);
-  const splitLink = useRef<React.ComponentRef<typeof View>>(null);
+  const scroller = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  /** How far down the form is scrolled. */
+  const scrolled = useRef(0);
   const paidByBlock = useRef<React.ComponentRef<typeof View>>(null);
   const outRow = useRef<React.ComponentRef<typeof View>>(null);
   const waysBlock = useRef<React.ComponentRef<typeof View>>(null);
   const byItemButton = useRef<React.ComponentRef<typeof View>>(null);
-  const doneButton = useRef<React.ComponentRef<typeof View>>(null);
   /** Who the tour leaves out, if asked: the first person who isn't the one adding it. */
   const outMember = members.find((m) => m.id !== me?.id) ?? members[0];
-  // The amount is ready to type as the form opens, unless the intro is up: the keyboard would cover
-  // what it points at. A device that hadn't yet said whether it has seen the intro is waited for.
-  const [focusAtOnce] = useState(() => adding && introSeen !== undefined && !intro);
-  const askedFirst = useRef(introSeen !== undefined);
+  // The amount is ready to type as the form opens, unless the tour is up: the keyboard would cover
+  // what it points at.
+  const [focusAtOnce] = useState(() => adding && tourSeen === true);
+  const askedFirst = useRef(tourSeen !== undefined);
   useEffect(() => {
-    if (askedFirst.current || introSeen === undefined) return;
+    if (askedFirst.current || tourSeen === undefined) return;
     askedFirst.current = true;
-    if (adding && !intro) amountField.current?.focus();
+    if (!adding) return;
+    if (tourSeen) amountField.current?.focus();
+    else setTour({ at: 0, wait: 150 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [introSeen]);
+  }, [tourSeen]);
 
-  const startTour = (wait: number) => {
-    tourShown.current = false;
+  const playTour = () => {
+    // Down before anything is measured: what it points at may be under it.
+    Keyboard.dismiss();
     setAck(null);
-    setTour({ at: 0, wait });
+    setTour({ at: 0, wait: 0 });
   };
+  /** `closed` is by going on to Split by item from it. Only a tour that showed can end, so it's seen. */
   const endTour = (how: 'done' | 'skipped' | 'closed') => {
-    // Through the sheet, or done with it: the intro has nothing left to point at either.
-    if (tourShown.current) markTipSeen('splitIntro', 'splitTour');
+    markTipSeen('splitTour');
     analytics.action('split guide', { outcome: how, step: tour?.at ?? 0 });
     setTour(null);
     setAck(null);
+    // On to the first thing to fill in, as if the form had just opened.
+    if (how !== 'closed' && adding && !amountText) {
+      scroller.current?.scrollTo({ y: 0, animated: true });
+      amountField.current?.focus();
+    }
   };
-  /** Who paid and how to split. The first time on this device it brings the tour, and `guide` asks for it anyway. */
-  const openDetails = (guide = false) => {
-    setDetails(true);
-    // The sheet takes about 300 ms to slide in; the tour waits that out, then for it to be still.
-    if (!locked && (guide || tourSeen === false)) startTour(350);
-  };
-  const closeDetails = () => {
-    if (tour) endTour('closed');
-    setDetails(false);
-  };
-  // The intro's answers. Either way it's been seen; tapping the card through its hole is Show me.
-  const showMe = () => {
-    markTipSeen('splitIntro');
-    analytics.action('split intro', { outcome: 'show me' });
-    openDetails(true);
-  };
-  const notNow = () => {
-    markTipSeen('splitIntro');
-    analytics.action('split intro', { outcome: 'not now' });
-    amountField.current?.focus();
+
+  /**
+   * Keeps the field being typed in above the keyboard, with a little of what's under it: the
+   * people are far enough down the form for the keyboard to come up over them. A browser does it itself.
+   */
+  const keepFieldInView = () => {
+    const field = Platform.OS === 'web' ? null : TextInput.State.currentlyFocusedInput();
+    const view = scroller.current;
+    if (!field || !view) return;
+    field.measureInWindow((_x, y, _width, height) =>
+      view.measureInWindow((_left, top, _across, tall) => {
+        const under = y + height + space.xxl + space.lg - (top + tall);
+        if (under > 0) view.scrollTo({ y: scrolled.current + under, animated: true });
+      })
+    );
   };
 
   const amountMinor = useMemo(() => parseAmount(amountText, currency), [amountText, currency]);
@@ -286,7 +289,7 @@ export function AddExpenseScreen({
       const left = amountMinor - parts.reduce((sum, p) => sum + p.amount, 0);
       if (left > 0) return { parts, note: `${fmt(left)} still to share out.`, bad: true };
       if (left < 0) return { parts, note: `${fmt(-left)} more than the total.`, bad: true };
-      return { parts, note: `Adds up to ${fmt(amountMinor)}.`, bad: false };
+      return { parts, note: '', bad: false };
     }
     if (way === 'percent') {
       const pct = Math.round(inSplit.reduce((sum, m) => sum + num(raw('percent', m.id)), 0) * 100) / 100;
@@ -306,17 +309,21 @@ export function AddExpenseScreen({
         },
         currency
       );
-      return { parts, note: `Adds up to ${fmt(amountMinor)}.`, bad: false };
+      return { parts, note: '', bad: false };
     } catch (e) {
       return { parts: null, note: e instanceof Error ? e.message : 'That split doesn’t work.', bad: true };
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inSplit.map((m) => m.id).join(), amountMinor, way, typed, paidBy, groupId, description, currency]);
 
-  const toggle = (id: string) =>
+  // What Save refused is up beside it, not down by what's wrong, so changing anything takes it away.
+  const toggle = (id: string) => {
+    setError(null);
     setIncluded((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
 
-  const typeFor = (w: 'exact' | 'shares' | 'percent', id: string, value: string) =>
+  const typeFor = (w: 'exact' | 'shares' | 'percent', id: string, value: string) => {
+    setError(null);
     setTyped((prev) => {
       // The first percent typed fixes everyone else's where they're showing.
       const start =
@@ -325,6 +332,7 @@ export function AddExpenseScreen({
           : prev[w];
       return { ...prev, [w]: { ...start, [id]: value } };
     });
+  };
 
   /** What goes to the server: equal and parts as they are, amounts and percents as the amounts they resolved to. */
   const toInput = (): ExpenseInput => {
@@ -371,8 +379,6 @@ export function AddExpenseScreen({
     onAdded();
   };
 
-  const nameOf = (id: string) => members.find((m) => m.id === id)?.displayName ?? 'Someone';
-  const payerName = paidBy === me?.id ? 'You' : nameOf(paidBy);
   const wayLabel = WAYS.find((w) => w.value === way)!;
   const splitTitle =
     inSplit.length === 0
@@ -380,14 +386,13 @@ export function AddExpenseScreen({
       : way === 'equal'
         ? `Split equally between ${inSplit.length}`
         : `Split ${wayLabel.title} between ${inSplit.length}`;
-  const splitSub = split.bad
-    ? split.note
-    : way === 'equal'
+  // Split equally, what each comes to says it better than the hint does.
+  const waySays =
+    way === 'equal' && inSplit.length > 0 && amountMinor > 0
       ? `${amountMinor % inSplit.length ? 'about ' : ''}${fmt(Math.floor(amountMinor / inSplit.length))} each`
-      : 'Everyone’s share adds up';
-  const when = expense ? `added ${dayWord(expense.createdAt)}` : 'today';
+      : wayLabel.hint;
 
-  /** The tour, in the order a first split goes: who paid, who's in, how, by item, and back. */
+  /** The tour, in the order a first split goes: who paid, who's in, how, and by item. */
   const tourSteps: Coachmark[] = [
     {
       key: 'paid',
@@ -400,7 +405,7 @@ export function AddExpenseScreen({
       key: 'out',
       target: outRow,
       title: 'Not in this one?',
-      body: 'Tap a person to leave them out of this spend. They’ll show Not in this and owe nothing. Tap again to put them back.',
+      body: `${adding ? 'It’s split equally between everyone to start with. ' : ''}Tap a person to leave them out, and they’ll owe nothing. Tap again to put them back.`,
       ack,
       pad: 4,
       radius: 12,
@@ -421,13 +426,6 @@ export function AddExpenseScreen({
       target: byItemButton,
       title: 'An itemised bill?',
       body: 'Split by item: add each line and tick who had it.',
-      radius: 999,
-    },
-    {
-      key: 'done',
-      target: doneButton,
-      title: 'All set',
-      body: 'Tap Done to go back. The card shows who pays what before you save.',
       radius: 999,
     },
   ];
@@ -472,13 +470,15 @@ export function AddExpenseScreen({
     );
   }
 
-  // Android has no modal views: while the intro is up, the form is out of a screen reader's reach.
-  const underIntro = intro && Platform.OS === 'android' ? 'no-hide-descendants' : 'auto';
+  // Android has no modal views: while the tour is up, the form is out of a screen reader's reach.
+  const underTour = tour && Platform.OS === 'android' ? 'no-hide-descendants' : 'auto';
 
   return (
-    // While the intro is up the screen is lifted over the tab bar under it, so the dim covers that too.
-    <View style={[s.screen, intro && s.lifted]}>
-      <View style={[s.top, { paddingTop: insets.top + space.sm }]} importantForAccessibility={underIntro}>
+    // While the tour is up the screen is lifted over the tab bar under it, so the dim covers that too.
+    // Always a view of its own: if only lifting made it one, Android would put everything in it into
+    // another parent as the tour ends, and the amount would lose the keyboard it had just been given.
+    <View style={[s.screen, tour && s.lifted]} collapsable={false}>
+      <View style={[s.top, { paddingTop: insets.top + space.sm }]} importantForAccessibility={underTour}>
         <Glyph name="close" label="Close without saving" onPress={onBack} />
         <View style={{ flex: 1 }}>
           <Text style={s.topLabel}>{expense ? 'Edit expense in' : 'Add expense to'}</Text>
@@ -491,10 +491,23 @@ export function AddExpenseScreen({
         )}
       </View>
 
+      {error && (
+        <View style={s.refused}>
+          <ErrorState message={error} />
+        </View>
+      )}
+
       <ScrollView
+        ref={scroller}
         contentContainerStyle={[s.body, { paddingBottom: space.xxl + insets.bottom }]}
         keyboardShouldPersistTaps="handled"
-        importantForAccessibility={underIntro}
+        onScroll={(e) => {
+          scrolled.current = e.nativeEvent.contentOffset.y;
+        }}
+        scrollEventThrottle={16}
+        // The keyboard coming up leaves it less room.
+        onLayout={keepFieldInView}
+        importantForAccessibility={underTour}
       >
         {locked && (
           <View style={s.notice}>
@@ -512,7 +525,10 @@ export function AddExpenseScreen({
               ref={amountField}
               style={s.amountInput}
               value={amountText}
-              onChangeText={setAmountText}
+              onChangeText={(v) => {
+                setError(null);
+                setAmountText(v);
+              }}
               placeholder="0"
               placeholderTextColor={color.inkFaint}
               keyboardType={keyboard}
@@ -530,7 +546,10 @@ export function AddExpenseScreen({
             ref={nameField}
             style={s.input}
             value={description}
-            onChangeText={setDescription}
+            onChangeText={(v) => {
+              setError(null);
+              setDescription(v);
+            }}
             placeholder="What was it for?"
             placeholderTextColor={color.inkFaint}
             // The server's limit. Saving doesn't wait for the server, so it's held to here instead.
@@ -539,50 +558,170 @@ export function AddExpenseScreen({
             returnKeyType="done"
           />
 
-          <View style={s.card} ref={splitCard} collapsable={false}>
-            <Pressable
-              onPress={() => (intro ? showMe() : openDetails())}
-              accessibilityRole="button"
-              accessibilityLabel={`Paid by ${payerName}, ${when}. Change`}
-              style={({ pressed }) => [s.paidRow, pressed && { backgroundColor: color.surfaceSunken }]}
-            >
-              <Text style={s.paidText}>
-                <Text style={s.muted}>Paid by</Text> {payerName} <Text style={s.muted}>· {when}</Text>
-              </Text>
-              <Glyph name="chevronRight" ink={color.inkMuted} size={16} />
-            </Pressable>
-            <View style={s.splitRow}>
-              <Faces names={inSplit.map((m) => ({ name: m.displayName, me: m.id === me?.id }))} />
-              <View style={{ flex: 1, gap: 2 }}>
-                <Text style={s.splitTitle}>{splitTitle}</Text>
-                <Text style={[s.splitSub, split.bad && !split.quiet && { color: color.danger }]}>{splitSub}</Text>
+          <View style={[s.card, locked && s.flat]}>
+            <View style={s.part}>
+              <View style={{ gap: space.sm }} ref={paidByBlock} collapsable={false}>
+                <View style={s.partHead}>
+                  <Text style={s.label}>Paid by</Text>
+                  <Text style={s.note}>{expense ? `Added ${dayWord(expense.createdAt)}` : 'Today'}</Text>
+                </View>
+                <View style={s.chips}>
+                  {/* Someone else's expense is only to read: who paid it, and not who might have. */}
+                  {members
+                    .filter((m) => !locked || m.id === paidBy)
+                    .map((m) => {
+                      const on = paidBy === m.id;
+                      return (
+                        <Pressable
+                          key={m.id}
+                          disabled={locked}
+                          onPress={() => {
+                            analytics.tap('Paid by', { control: 'chip' });
+                            setPaidBy(m.id);
+                          }}
+                          accessibilityRole="radio"
+                          aria-checked={on}
+                          accessibilityState={{ selected: on }}
+                          style={[s.chip, on && s.chipOn]}
+                        >
+                          <Text style={[s.chipText, on && s.chipTextOn]}>{m.displayName}</Text>
+                        </Pressable>
+                      );
+                    })}
+                </View>
               </View>
             </View>
-            <Pressable
-              ref={splitLink}
-              collapsable={false}
-              onPress={() => (intro ? showMe() : openDetails())}
-              accessibilityRole="button"
-              style={s.differently}
-            >
-              <Text style={s.link}>Split differently</Text>
-            </Pressable>
-          </View>
 
-          {!split.bad && split.parts && (
-            <View>
-              <Text style={s.previewHead}>Who pays what</Text>
-              {split.parts.map((p) => (
-                <View key={p.memberId} style={s.previewRow}>
-                  <Text style={s.previewName}>{nameOf(p.memberId)}</Text>
-                  <Text style={s.previewAmount}>{fmt(p.amount)}</Text>
+            <View style={[s.part, s.partUnder]}>
+              <View style={s.partHead}>
+                <Text style={s.splitTitle}>{splitTitle}</Text>
+                {!locked && (
+                  <View style={s.info}>
+                    <Glyph name="info" label="How splitting works" ink={color.inkMuted} onPress={playTour} />
+                  </View>
+                )}
+              </View>
+              {!locked && (
+                <>
+                  <View ref={waysBlock} collapsable={false}>
+                    <Segmented
+                      options={WAYS}
+                      value={way}
+                      onChange={(w) => {
+                        setError(null);
+                        setWay(w);
+                      }}
+                    />
+                  </View>
+                  <View style={s.byItemRow}>
+                    <Text style={[s.note, { flex: 1 }]}>{waySays}</Text>
+                    <View ref={byItemButton} collapsable={false}>
+                      <Pill
+                        label="Split by item"
+                        onPress={() => {
+                          if (tour) endTour('closed');
+                          // The form is drawn afresh on the way back, from the top.
+                          scrolled.current = 0;
+                          setByItem(true);
+                        }}
+                      />
+                    </View>
+                  </View>
+                </>
+              )}
+
+              <View>
+                {members.map((m, i) => {
+                  const on = included.includes(m.id);
+                  const share = split.parts?.find((p) => p.memberId === m.id);
+                  const field = way !== 'equal' && on && !locked;
+                  return (
+                    <View
+                      key={m.id}
+                      style={[s.personRow, i === members.length - 1 && !split.bad && { borderBottomWidth: 0 }]}
+                      ref={m.id === outMember?.id ? outRow : undefined}
+                      collapsable={false}
+                    >
+                      <Pressable
+                        disabled={locked}
+                        onPress={() => {
+                          analytics.tap('Between', { control: 'row', on: !on });
+                          toggle(m.id);
+                          // On the tour's step about it, the card says what the tap did.
+                          if (onOutStep && m.id === outMember?.id) {
+                            setAck(on ? `${m.displayName} is out of this one.` : `${m.displayName} is back in.`);
+                          }
+                        }}
+                        accessibilityRole="checkbox"
+                        accessibilityLabel={`Include ${m.displayName}`}
+                        aria-checked={on}
+                        accessibilityState={{ checked: on }}
+                        style={s.personToggle}
+                      >
+                        <View>
+                          <Avatar name={m.displayName} me={m.id === me?.id} dim={!on} size={32} />
+                          {/* Ticked, so it's plain they can be unticked. */}
+                          {on && !locked && (
+                            <View style={s.tick}>
+                              <Glyph name="check" ink={color.onAccent} size={10} weight={4} />
+                            </View>
+                          )}
+                        </View>
+                        <Text style={[s.personName, !on && s.personOut]} numberOfLines={1}>
+                          {m.displayName}
+                        </Text>
+                      </Pressable>
+                      {field && (
+                        <View style={s.fieldWrap}>
+                          {way === 'exact' && !sats && <Text style={s.fieldAffix}>{currencySign(currency)}</Text>}
+                          <TextInput
+                            // Another way to split is another field: one still focused from the last wouldn't
+                            // select what's in it when tapped, and what's typed would be added on.
+                            key={way}
+                            // An amount has the row to itself; parts and percents have what they come to beside them.
+                            style={[s.field, { width: way === 'exact' ? 96 : 60 }]}
+                            value={raw(way, m.id)}
+                            onChangeText={(v) => typeFor(way, m.id, v)}
+                            placeholder="0"
+                            placeholderTextColor={color.inkFaint}
+                            keyboardType={way === 'exact' ? keyboard : 'decimal-pad'}
+                            // Parts and percents start filled in, so a tap selects them: typing replaces, not adds on.
+                            selectTextOnFocus
+                            onFocus={(e) => {
+                              keepSelectedOnWeb(e);
+                              keepFieldInView();
+                            }}
+                            accessibilityLabel={
+                              way === 'exact'
+                                ? `${m.displayName}'s amount${sats ? ' in sats' : ''}`
+                                : way === 'shares'
+                                  ? `${m.displayName}'s parts`
+                                  : `${m.displayName}'s percent`
+                            }
+                          />
+                          {(way !== 'exact' || sats) && (
+                            <Text style={s.fieldAffix}>{way === 'percent' ? '%' : way === 'shares' ? 'parts' : 'sats'}</Text>
+                          )}
+                        </View>
+                      )}
+                      {!(field && way === 'exact') && (
+                        <Text style={[s.personShare, !on && s.personShareOut]}>
+                          {on ? (share ? fmt(share.amount) : '—') : 'Not in this'}
+                        </Text>
+                      )}
+                    </View>
+                  );
+                })}
+                {/* Only what's still to do: a split that works says so by the amounts beside everyone. */}
+                <View accessibilityLiveRegion="polite">
+                  {split.bad && (
+                    <Text style={[s.note, s.toDo, !split.quiet && { color: color.danger }]}>{split.note}</Text>
+                  )}
                 </View>
-              ))}
+              </View>
             </View>
-          )}
+          </View>
         </View>
-
-        {error && <ErrorState message={error} />}
 
         {expense && !locked && (
           <ConfirmButton
@@ -595,172 +734,18 @@ export function AddExpenseScreen({
       </ScrollView>
       <KeyboardBar />
 
-      <Sheet
-        visible={details}
-        onClose={closeDetails}
-        overlay={
-          tour && (
-            <Coachmarks
-              steps={tourSteps}
-              at={tour.at}
-              onAt={(at) => {
-                setAck(null);
-                setTour((t) => t && { ...t, at });
-              }}
-              onEnd={endTour}
-              delay={tour.wait}
-              onShow={() => {
-                tourShown.current = true;
-              }}
-              label="How splitting works"
-            />
-          )
-        }
-      >
-        <SheetBody
-          title="Who paid, how to split"
-          action={
-            <View style={s.sheetActions}>
-              {!locked && (
-                <Glyph name="info" label="How splitting works" ink={color.inkMuted} onPress={() => startTour(0)} />
-              )}
-              <View ref={doneButton} collapsable={false}>
-                <Pill label="Done" variant="primary" onPress={closeDetails} />
-              </View>
-            </View>
-          }
-        >
-          <View style={{ gap: space.sm }} ref={paidByBlock} collapsable={false}>
-            <Text style={s.label}>Paid by</Text>
-            <View style={s.chips}>
-              {members.map((m) => {
-                const on = paidBy === m.id;
-                return (
-                  <Pressable
-                    key={m.id}
-                    onPress={() => {
-                      analytics.tap('Paid by', { control: 'chip' });
-                      setPaidBy(m.id);
-                    }}
-                    accessibilityRole="radio"
-                    aria-checked={on}
-                    accessibilityState={{ selected: on }}
-                    style={[s.chip, on && s.chipOn]}
-                  >
-                    <Text style={[s.chipText, on && s.chipTextOn]}>{m.displayName}</Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </View>
-
-          <View style={s.byItemRow}>
-            <Text style={s.note}>{expense ? `Added ${dayWord(expense.createdAt)}` : 'Added today'}</Text>
-            <View ref={byItemButton} collapsable={false}>
-              <Pill
-                label="Split by item"
-                onPress={() => {
-                  closeDetails();
-                  setByItem(true);
-                }}
-              />
-            </View>
-          </View>
-
-          <View ref={waysBlock} collapsable={false}>
-            <Segmented options={WAYS} value={way} onChange={setWay} />
-          </View>
-          <Text style={s.note}>{wayLabel.hint}</Text>
-
-          <View>
-            {members.map((m) => {
-              const on = included.includes(m.id);
-              const share = split.parts?.find((p) => p.memberId === m.id);
-              const field = way !== 'equal' && on;
-              return (
-                <View
-                  key={m.id}
-                  style={s.personRow}
-                  ref={m.id === outMember?.id ? outRow : undefined}
-                  collapsable={false}
-                >
-                  <Pressable
-                    onPress={() => {
-                      analytics.tap('Between', { control: 'row', on: !on });
-                      toggle(m.id);
-                      // On the tour's step about it, the card says what the tap did.
-                      if (onOutStep && m.id === outMember?.id) {
-                        setAck(on ? `${m.displayName} is out of this one.` : `${m.displayName} is back in.`);
-                      }
-                    }}
-                    accessibilityRole="checkbox"
-                    accessibilityLabel={`Include ${m.displayName}`}
-                    aria-checked={on}
-                    accessibilityState={{ checked: on }}
-                    style={s.personToggle}
-                  >
-                    <Avatar name={m.displayName} me={m.id === me?.id} dim={!on} size={32} />
-                    <Text style={[s.personName, !on && s.personOut]} numberOfLines={1}>
-                      {m.displayName}
-                    </Text>
-                  </Pressable>
-                  {field && (
-                    <View style={s.fieldWrap}>
-                      {way === 'exact' && !sats && <Text style={s.fieldAffix}>{currencySign(currency)}</Text>}
-                      <TextInput
-                        style={s.field}
-                        value={raw(way, m.id)}
-                        onChangeText={(v) => typeFor(way, m.id, v)}
-                        placeholder="0"
-                        placeholderTextColor={color.inkFaint}
-                        keyboardType={way === 'exact' ? keyboard : 'decimal-pad'}
-                        // Parts and percents start filled in, so a tap selects them: typing replaces, not adds on.
-                        selectTextOnFocus
-                        onFocus={keepSelectedOnWeb}
-                        accessibilityLabel={
-                          way === 'exact'
-                            ? `${m.displayName}'s amount${sats ? ' in sats' : ''}`
-                            : way === 'shares'
-                              ? `${m.displayName}'s parts`
-                              : `${m.displayName}'s percent`
-                        }
-                      />
-                      <Text style={s.fieldAffix}>
-                        {way === 'percent' ? '%' : way === 'shares' ? 'parts' : sats ? 'sats' : ''}
-                      </Text>
-                    </View>
-                  )}
-                  {!(field && way === 'exact') && (
-                    <Text style={[s.personShare, !on && s.personShareOut]}>
-                      {on ? (share ? fmt(share.amount) : '—') : 'Not in this'}
-                    </Text>
-                  )}
-                </View>
-              );
-            })}
-          </View>
-          <Text style={[s.note, split.bad && !split.quiet && { color: color.danger }]} accessibilityLiveRegion="polite">
-            {split.note}
-          </Text>
-        </SheetBody>
-      </Sheet>
-
-      {intro && (
+      {tour && (
         <Coachmarks
-          steps={[
-            {
-              key: 'intro',
-              target: splitCard,
-              narrow: splitLink,
-              title: 'Someone not in this one?',
-              body: 'New expenses are split equally between everyone. Tap Split differently to leave people out, change who paid, or split by amount, parts or percent.',
-              radius: 22,
-            },
-          ]}
-          at={0}
-          onEnd={notNow}
-          answers={{ yes: { label: 'Show me', onPress: showMe }, no: { label: 'Not now', onPress: notNow } }}
-          delay={150}
+          steps={tourSteps}
+          at={tour.at}
+          onAt={(at) => {
+            setAck(null);
+            setTour((t) => t && { ...t, at });
+          }}
+          onEnd={endTour}
+          delay={tour.wait}
+          scroller={{ view: scroller, offset: scrolled }}
+          label="How splitting works"
         />
       )}
     </View>
@@ -786,29 +771,6 @@ function dayWord(iso: string): string {
   if (days === 0) return 'today';
   if (days === 1) return 'yesterday';
   return dateFormat('en-GB', { day: 'numeric', month: 'short' }).format(d);
-}
-
-/** Up to five faces, overlapping, then how many more. */
-function Faces({ names }: { names: Array<{ name: string; me: boolean }> }) {
-  const color = useColors();
-  const s = useStyles();
-  const shown = names.slice(0, 5);
-  return (
-    <View style={s.faces} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-      {shown.map((n, i) => (
-        <View key={`${n.name}-${i}`} style={[s.faceRing, i > 0 && { marginLeft: -8 }]}>
-          <Avatar name={n.name} me={n.me} size={32} />
-        </View>
-      ))}
-      {names.length > 5 && (
-        <View style={[s.faceRing, { marginLeft: -8 }]}>
-          <View style={[s.more, { borderColor: color.lineStrong }]}>
-            <Text style={s.moreText}>+{names.length - 5}</Text>
-          </View>
-        </View>
-      )}
-    </View>
-  );
 }
 
 /**
@@ -1026,6 +988,7 @@ const useStyles = makeStyles((color) => ({
   itemTitle: { fontSize: 17, fontWeight: '700', color: color.ink },
   body: { paddingHorizontal: space.lg + 4, paddingTop: space.sm, gap: space.lg },
 
+  refused: { paddingHorizontal: space.lg + 4, paddingVertical: space.sm },
   notice: { padding: space.md, borderRadius: radius.md, backgroundColor: color.surfaceSunken },
   noticeText: { ...type.body, color: color.inkMuted },
   note: { fontSize: 13, lineHeight: 18, color: color.inkMuted },
@@ -1065,51 +1028,14 @@ const useStyles = makeStyles((color) => ({
     borderColor: color.line,
     ...shadow,
   },
-  paidRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.sm,
-    minHeight: 48,
-    paddingHorizontal: space.lg,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: color.line,
-  },
-  paidText: { flex: 1, fontSize: 15, color: color.ink },
-  splitRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, paddingVertical: space.md + 2 },
-  splitTitle: { fontSize: 15, fontWeight: '600', color: color.ink },
-  splitSub: { fontSize: 14, color: color.inkMuted },
-  differently: {
-    minHeight: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: color.line,
-  },
-  faces: { flexDirection: 'row' },
-  faceRing: { borderRadius: 999, borderWidth: 2, borderColor: color.surface },
-  more: {
-    width: 32,
-    height: 32,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderStyle: 'dashed',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: color.surface,
-  },
-  moreText: { fontSize: 12, fontWeight: '600', color: color.inkMuted },
-
-  previewHead: { fontSize: 13, fontWeight: '500', color: color.inkMuted, paddingBottom: space.xs },
-  previewRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    height: 40,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: color.line,
-  },
-  previewName: { fontSize: 15, color: color.ink },
-  previewAmount: { ...type.amountMd, fontSize: 15, color: color.ink },
+  // Faded, its shadow would show through it: Android draws one under the whole card.
+  flat: { elevation: 0 },
+  part: { gap: space.md, padding: space.lg },
+  partUnder: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.line },
+  partHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm },
+  splitTitle: { flex: 1, fontSize: 15, fontWeight: '600', color: color.ink },
+  // A full-size target that takes no more room than the line it's on.
+  info: { marginVertical: -space.md, marginRight: -space.md },
 
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   chip: {
@@ -1125,7 +1051,6 @@ const useStyles = makeStyles((color) => ({
   chipText: { fontSize: 14, color: color.ink },
   chipTextOn: { fontWeight: '600', color: color.accent },
   byItemRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.md },
-  sheetActions: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
 
   personRow: {
     flexDirection: 'row',
@@ -1138,8 +1063,22 @@ const useStyles = makeStyles((color) => ({
   personToggle: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm + 2, minHeight: 48 },
   personName: { flex: 1, fontSize: 15, color: color.ink },
   personOut: { color: color.inkFaint, textDecorationLine: 'line-through' },
-  personShare: { minWidth: 80, textAlign: 'right', ...type.amountMd, fontSize: 15, color: color.ink },
+  tick: {
+    position: 'absolute',
+    right: -4,
+    bottom: -4,
+    width: 18,
+    height: 18,
+    borderRadius: 999,
+    borderWidth: 2,
+    borderColor: color.surface,
+    backgroundColor: color.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  personShare: { minWidth: 72, textAlign: 'right', ...type.amountMd, fontSize: 15, color: color.ink },
   personShareOut: { fontFamily: undefined, fontSize: 13, color: color.inkFaint },
+  toDo: { paddingTop: space.md },
   fieldWrap: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
   fieldAffix: { fontSize: 13, color: color.inkMuted },
   field: {
