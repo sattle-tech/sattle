@@ -9,7 +9,7 @@
 
 import type { Page } from '@playwright/test';
 
-import { button, makeAccount } from '../src/actions';
+import { button, makeAccount, openGroup } from '../src/actions';
 import { expect, test } from '../src/fixtures';
 import { changeMessage, clearMessages, makeMessage } from '../src/messages.helpers';
 
@@ -232,6 +232,36 @@ test.describe('a message from the admin site', () => {
     await expect(popup(page).getByText('After that')).toBeVisible();
     expect(await page.evaluate(() => (window as unknown as { early?: boolean }).early ?? false)).toBe(false);
     expect((await kept(page, made.id))?.shows).toBe(1);
+  });
+
+  test('has the screen to itself: the tip about the camera waits for it, and isn’t taken as seen', async ({ api, device }) => {
+    await makeMessage(api);
+    const { token } = await api.account('Yash');
+    await api.as(token).seedGroup({ name: 'Trip', people: ['Bob'] });
+    const { page } = await device({ token, scanner: { scans: [], tipped: false } });
+    // What the admin site has to say is slow to come, and they're on the group by then.
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    await page.route(
+      (url) => url.pathname === '/messages',
+      async (route) => {
+        await answered;
+        await route.continue().catch(() => {});
+      }
+    );
+    await page.goto('/');
+    await openGroup(page, 'Trip');
+    const tip = page.locator('[data-coach="spotlight"]');
+    await expect(tip).toBeVisible();
+
+    answer();
+    await expect(popup(page).getByText('Sattle has a new look')).toBeVisible();
+    await expect(tip).toHaveCount(0);
+    // One press closes one thing.
+    await page.keyboard.press('Escape');
+    await expect(popup(page)).toHaveCount(0);
+    await expect(tip).toBeVisible();
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('sattle.tips') ?? '{}') as Record<string, boolean>)).not.toHaveProperty('scanCamera');
   });
 
   test('isn’t sent where it isn’t meant to go: another platform, a version, paused, or not yet', async ({ api, person }) => {

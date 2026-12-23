@@ -225,7 +225,7 @@ apps/mobile/                 @sattle/mobile: Expo
       AccountPages.tsx       The pages under Account: UPI ID, Lightning wallet and address, currencies, sign-in key, Nostr, the trust disclosure, deleting.
       ActivityScreen.tsx     Every group's expenses, their edits and removals, and payments, newest first, with what each did for you.
       TabBar.tsx             Groups, Activity, Account: a floating capsule, Liquid Glass on iPhone, solid on Android and the web.
-      FaqScreen.tsx          Behind that FAQ: how getting paid, confirming, UPI, the links and the account work, for the ways to pay the reader uses.
+      FaqScreen.tsx          Behind that FAQ: how getting paid, confirming, UPI, scanning a bill, the links and the account work, for the ways to pay the reader uses.
       GuestPayScreen.tsx     The /s/<token> page. No app, no signup. Lightning, UPI, or a choice of the two.
       JoinScreen.tsx         The /join/<token> page: which group it is, who you are, and asking to join.
       GroupGuestScreen.tsx   The /g/<token> page, where the shared link lands: the whole group, read-only, Lightning, UPI and Mark as paid on each debt, and Join.

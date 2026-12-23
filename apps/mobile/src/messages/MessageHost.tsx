@@ -27,6 +27,10 @@
  * one while another is up or on its way down, which would leave a message
  * counted as shown that nobody saw.
  *
+ * What the app draws over itself in the same way, a tip that points at
+ * something, asks whether a popup is up first (useMessageUp): it would be
+ * hidden under it, and the next press of the back button would be its.
+ *
  * What's up can be taken back. Each open checks it against the latest list,
  * so one that was paused, deleted or changed on the admin site comes down or
  * changes. A popup that can't be closed checks more often, each time the app
@@ -37,7 +41,7 @@
  * on, with the message's id), which is how the admin site counts them.
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { AppState, Image, Linking, Platform, Pressable, Text, View } from 'react-native';
 import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -96,6 +100,10 @@ function useShownOnce(up: AppMessageView | null, held: boolean) {
     record('message shown', up);
   }, [up, held]);
 }
+
+const PopupUp = createContext(false);
+/** Whether one of the admin site's popups is over the app. */
+export const useMessageUp = () => useContext(PopupUp);
 
 export function MessageHost({ children, held = false }: { children: React.ReactNode; held?: boolean }) {
   const insets = useSafeAreaInsets();
@@ -202,7 +210,9 @@ export function MessageHost({ children, held = false }: { children: React.ReactN
           />
         )}
         <SafeAreaInsetsContext.Provider value={banner ? { ...insets, top: 0 } : insets}>
-          <View style={{ flex: 1 }}>{children}</View>
+          <PopupUp.Provider value={covered}>
+            <View style={{ flex: 1 }}>{children}</View>
+          </PopupUp.Provider>
         </SafeAreaInsetsContext.Provider>
       </View>
       {popup && (

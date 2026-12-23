@@ -1081,18 +1081,21 @@ test.describe('A group’s invite', () => {
 });
 
 test.describe('The FAQ', () => {
-  const questions = ['How do I scan a bill?', 'What if it reads the bill wrong?', 'Does the photo of a bill leave my phone?'];
+  const questions = ['How do I scan a bill?', 'How does Sattle read a bill?', 'What if it reads the bill wrong?', 'Does the photo of a bill leave my phone?'];
 
-  test('says how a bill is scanned, and that the picture stays on the phone', async ({ person }) => {
+  test('says how a bill is scanned and read, and that the picture stays on the phone', async ({ person }) => {
     const { page } = await person('Yash', { scanner: { scans: [] }, currencies: ['INR'] });
     await accountPage(page, 'FAQ');
     await expect(page.getByText('Scanning a bill', { exact: true })).toBeVisible();
     for (const question of questions) await page.getByRole('button', { name: question }).click();
     await expect(page.getByText(/^In a group kept in rupees, .* Photos and Files, beside the button that takes it/)).toBeVisible();
     await expect(page.getByText(/tap Share there and choose Sattle/)).toBeVisible();
-    await expect(page.getByText(/^Sattle’s server gets the expense you save\. It’s also told how many lines were read/)).toBeVisible();
+    await expect(page.getByText(/^On your phone, in two steps\. First Google Play services, which is part of your phone, finds the words/)).toBeVisible();
+    await expect(page.getByText('Nothing is sent to a server or an AI service to be read.', { exact: true })).toBeVisible();
+    await expect(page.getByText(/^The camera is used only while its screen is open/)).toBeVisible();
+    await expect(page.getByText(/^Sattle’s server gets the expense you save: .* It’s also told how many lines were read/)).toBeVisible();
     await expect(page.getByText(/^The top of the page says whether the lines come to the bill’s own total/)).toBeVisible();
-    await expect(page.getByText(/^No\. Google Play services, which is part of your phone, reads it there/)).toBeVisible();
+    await expect(page.getByText(/^No\. Your phone reads it, and the photo Sattle took/)).toBeVisible();
   });
 
   test('says nothing of it to someone who doesn’t use rupees, or whose phone can’t', async ({ person }) => {

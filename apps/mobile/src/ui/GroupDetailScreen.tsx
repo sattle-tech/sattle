@@ -96,6 +96,7 @@ import {
   useViewPart,
 } from '../data/useAppData';
 import { groupViewFrom, upsert, withGroup, withMember, without, type GroupView } from '../data/views';
+import { useMessageUp } from '../messages/MessageHost';
 import { useActionKeys, useClient, usePaymentMode } from '../react/SattleProvider';
 import { groupLinkToShare, groupLinkUrl } from '../react/useSettleFlow';
 import { warmUpiApps } from '../upi/warmUpiApps';
@@ -336,7 +337,9 @@ export function GroupDetailScreen({
   // Once on a device, that the camera's there, whether the app is new to them or only the camera is.
   // Not over anything else, or on the way to a scan they've asked for already.
   const cameraSpot = useRef<React.ComponentRef<typeof View>>(null);
-  const tip = useTipSeen('scanCamera') === false && scan.camera !== null && !scan.popup && !scanAsked && !over && !asked && !covered;
+  const messageUp = useMessageUp();
+  const tip =
+    useTipSeen('scanCamera') === false && scan.camera !== null && !scan.popup && !scanAsked && !over && !asked && !covered && !messageUp;
   const cameraTip = useMemo<Coachmark[]>(
     () => [
       {

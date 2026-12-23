@@ -168,8 +168,14 @@ const UPI_FAQS: Faq[] = [
 ];
 
 /** What's told of a scan: the record in bill/useBillScan.tsx. */
-const SERVER_HEARS = 'Sattle’s server gets the expense you save. It’s also told how many lines were read, and whether they added up, but never what they said.';
-/** What reads the bill, and what's told of it, is the phone's half of modules/bill-scanner. What's saved is ui/ItemSplit's. */
+const SERVER_HEARS =
+  'Sattle’s server gets the expense you save: its description, which starts as the name of the place, the total, who paid and what each person owes. It’s also told how many lines were read, and whether they added up, but never what they said.';
+/** The camera's screen is bill/ScanCamera.tsx, and what's chosen comes from the phone's own pickers, which hand over that and no more. */
+const SATTLE_SEES = 'The camera is used only while its screen is open, and Sattle gets only the photos and files you choose or share.';
+/**
+ * What finds the words, and what's told of it, is the phone's half of modules/bill-scanner. What they come to is
+ * bill/readBill.ts, and what's saved is ui/ItemSplit's.
+ */
 const BILL_FAQS: Faq[] = [
   {
     question: 'How do I scan a bill?',
@@ -178,6 +184,16 @@ const BILL_FAQS: Faq[] = [
       `One can come from another app too: tap Share there and choose Sattle.${IPHONE ? ' Share them one at a time.' : ''}`,
       'When the food and the drinks come on two bills, choose photos of both together, or scan the second from Split by item and choose Add to them. Each keeps its own taxes, so whoever only ate pays none of the bar’s.',
       'What’s saved is the total and what each person owes, as for any other expense. The lines aren’t kept.',
+    ],
+  },
+  {
+    question: 'How does Sattle read a bill?',
+    answer: [
+      `On your phone, in two steps. First ${
+        IPHONE ? 'the text reader built into your iPhone' : 'Google Play services, which is part of your phone,'
+      } finds the words on the picture, and where each one is. Then Sattle puts them back in rows and works out what each is: an item and its price, GST, a service charge, a discount or the total.`,
+      'It checks itself by adding up: the quantity times the price should come to the amount, and the items and charges to the total. So a digit that was misread can often be put right.',
+      'Nothing is sent to a server or an AI service to be read.',
     ],
   },
   {
@@ -192,12 +208,14 @@ const BILL_FAQS: Faq[] = [
     answer: IPHONE
       ? [
           'No. Your iPhone reads it, with no need of the internet, and the photo Sattle took, or its copy of what you chose or shared, is deleted once it has been read.',
+          SATTLE_SEES,
           SERVER_HEARS,
         ]
       : [
-          'No. Google Play services, which is part of your phone, reads it there. The photo Sattle took, or its copy of what you chose or shared, is deleted once it has been read.',
+          'No. Your phone reads it, and the photo Sattle took, or its copy of what you chose or shared, is deleted once it has been read.',
+          SATTLE_SEES,
           SERVER_HEARS,
-          'Google isn’t sent the picture or what it says. It does hear that something was read: your phone’s make and model, how long it took, and whether it worked.',
+          'Google Play services finds the words, and Google isn’t sent the picture or what it says. It does hear that something was read: your phone’s make and model, how long it took, and whether it worked.',
           'The first time needs the internet, to fetch the text reader. After that it works without.',
         ],
   },

@@ -89,10 +89,10 @@
   <h3>How the app is used</h3>
   <p>The app reports to our server what happens in it, so we can see how Sattle is used and improve it:</p>
   <ul>
-    <li>which screens, sheets and pages are shown, and which buttons are pressed, by their label (or a fixed name, where a label would contain someone's name);</li>
+    <li>which screens, sheets, pages and tips are shown, and which buttons are pressed, by their label (or a fixed name, where a label would contain someone's name);</li>
     <li>when the app opens, goes to the background and comes back;</li>
     <li>when it hands something to another app, and which kind: a wallet, a UPI app, the share sheet or the clipboard. The invoice, UPI ID, link or text itself is never included;</li>
-    <li>when you scan a bill: whether it could be read, how many items and charges were on it, whether they added up, and how long that took. Nothing that was on it is included;</li>
+    <li>when you scan a bill: whether you photographed, chose or shared it, whether it could be read, how many items and charges were on it, whether they added up, and how long that took. Nothing that was on it is included;</li>
     <li>error messages shown on screen.</li>
   </ul>
   <p>Each report carries a random ID the app creates for this installation, an ID for the current session, the platform (Android, iOS or web), the app version, and when it happened. When you are signed in, it is linked to your account, and what that installation reported before you signed up becomes part of your account's record. Pay link and group link tokens, invoices and UPI IDs are never recorded. On an iPhone the installation ID is kept in the keychain, so deleting and reinstalling the app on the same phone keeps it until the phone is erased.</p>
@@ -105,7 +105,13 @@
   </ul>
 
   <h3>Scanning a bill</h3>
-  <p>In a group kept in rupees, you can photograph a bill, choose a photo or a PDF of one, or share a photo or a PDF of one with the app from another app, and it makes a list of what's on it. Your phone does the reading. The picture or file isn't sent to us or to anyone else, and the app deletes its copy once it has been read. What you then save is an expense like any other: its description, the total, who paid and what each person owes.</p>
+  <p>In a group kept in rupees, you can photograph a bill, choose a photo or a PDF of one, or share one with the app from another app. The app then lists what's on it, so you can say who had what.</p>
+  <ul>
+    <li><strong>Your phone does the reading.</strong> The words are found by a text reader on the phone: the one built into iOS on an iPhone, or Google Play services on an Android phone. The app then works out, also on your phone, which of them are items, prices, taxes and the total. Nothing is sent to a server or an AI service to be read.</li>
+    <li><strong>The picture isn't sent or kept.</strong> It isn't sent to us or to anyone else, and the app deletes its copy once it has been read. A photo or file of your own stays where it was.</li>
+    <li><strong>What you save is an expense like any other:</strong> its description, the total, who paid and what each person owes. The description starts as the name of the place, if the bill has one, and you can change it. The list of items isn't sent to us, and the app doesn't keep it once you save.</li>
+    <li><strong>The camera and your photos.</strong> The app uses the camera only while its camera screen is open, and only if you allow it. You can turn it off in your phone's settings and still choose or share a bill. The app gets only the photos and files you choose or share, not the rest.</li>
+  </ul>
   <p>The same camera can scan a group's QR code, to join the group. That is read on your phone too, and the app then opens the group's link as if you had tapped it.</p>
 
   <h3>What we don't collect</h3>
@@ -132,13 +138,13 @@
     <li><strong>Oracle Cloud</strong> hosts our server and database in India.</li>
     <li><strong>Cloudflare</strong> delivers and protects our website and server traffic.</li>
     <li><strong>CoinGecko</strong> provides the Bitcoin exchange rate. Our server requests the rate on its own; no user data is sent.</li>
-    <li><strong>Google.</strong> On an Android phone, the app reads a bill or a group's QR code with Google Play services, on the phone. Neither the picture nor what it says is sent to Google or to us. Google does receive information about the reading itself: your phone's make, model and Android version, the app's name and version, identifiers for your phone and this installation, the size of the picture, how long it took and any error. The first time, Google Play services downloads what it needs for this. If you never use the camera in the app, or choose or share a bill, none of this happens.</li>
+    <li><strong>Google.</strong> On an Android phone, the app reads a bill or a group's QR code with Google Play services, on the phone. Neither the picture nor what it says is sent to Google. Google does receive information about the reading itself: your phone's make, model and Android version, the app's name and version, identifiers for your phone and this installation, the size of the picture, how long it took and any error. The first time, Google Play services downloads what it needs for this. If you never use the camera in the app, or choose or share a bill, none of this happens.</li>
     <li><strong>Apple.</strong> On an iPhone, the app asks the App Store whether a newer version of Sattle is out, at most once an hour while you use it. The request names the app and your phone's region, and Apple sees the IP address it comes from. When you pay by UPI, the app also fetches the App Store icons of the UPI apps it can open. That request names the same list of apps for everyone, so it doesn't say which of them are on your phone. Neither request sends any account or group data.</li>
   </ul>
   <p>We may also disclose data if the law requires it, or to protect the safety of our users or the service.</p>
 
   <h2>5. Your wallet connection</h2>
-  <p>The wallet connection string you paste is a secret that lets whoever holds it make requests to your wallet. We store it on our server and use it only to create and check invoices for payments made to you. We never use it to send money from your wallet. The app shows you which permissions the connection grants and warns you if it allows more than receiving. Disconnect, on the Wallet screen, makes our server forget it. You can also revoke the connection at any time in your wallet app, after which we can no longer use it.</p>
+  <p>The wallet connection string you paste is a secret that lets whoever holds it make requests to your wallet. We store it on our server and use it only to create and check invoices for payments made to you. We never use it to send money from your wallet. The app shows you which permissions the connection grants and warns you if it allows more than receiving. Disconnect wallet, in the app under Account, Lightning wallet, makes our server forget it. You can also revoke the connection at any time in your wallet app, after which we can no longer use it.</p>
 
   <h2>6. Where data is stored and how it is protected</h2>
   <p>Data is stored on our server in India. All connections between the app and the server are encrypted with HTTPS. Access to the server is limited to the people who run Sattle. Data on the server is not end-to-end encrypted, so it can be read by us. No method of storing data is completely secure, and we cannot guarantee absolute security.</p>
@@ -148,7 +154,7 @@
   <p>When you delete your account in the app, your sign-in key stops working, and your wallet connection, the pay links you made, your requests to join groups and your record of how the app was used are deleted. A group that only you could open is deleted with everything in it. In groups you share, your name and balance stay, because the other members' records need them. Encrypted backup entries already published to Nostr relays can't be withdrawn. When you ask us to delete your data, we delete it within 30 days, except where we must keep it by law.</p>
 
   <h2>8. Your choices and rights</h2>
-  <p>You can delete your account yourself in the app, under Account, and disconnect your wallet on the Wallet screen. You can also ask us to access, correct, export or delete your personal data, or to remove your wallet connection, by emailing <a href="mailto:reach.oms2004@gmail.com">reach.oms2004@gmail.com</a>. Depending on where you live, you may have further rights under laws such as India's Digital Personal Data Protection Act, 2023 or the EU's GDPR, including the right to complain to a data protection authority. If someone added you to a group without your knowledge, you can ask us to remove your name.</p>
+  <p>You can delete your account yourself in the app, under Account, and disconnect your wallet there. You can also ask us to access, correct, export or delete your personal data, or to remove your wallet connection, by emailing <a href="mailto:reach.oms2004@gmail.com">reach.oms2004@gmail.com</a>. Depending on where you live, you may have further rights under laws such as India's Digital Personal Data Protection Act, 2023 or the EU's GDPR, including the right to complain to a data protection authority. If someone added you to a group without your knowledge, you can ask us to remove your name.</p>
 
   <h2>9. Children</h2>
   <p>Sattle involves payments and is intended for people aged 18 and over. We do not knowingly collect data from children. If you believe a child has given us data, contact us and we will delete it.</p>
