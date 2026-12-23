@@ -63,6 +63,26 @@ jobs:
             console.log(`All ${want.length} actions, and ${(d.autoShortcuts || []).length} App Shortcuts`);
           ' "$meta"
 
+      # The native modules in apps/mobile/modules. Expo leaves out one it can't find without a word:
+      # the app builds and runs, and has no camera for a bill. This is the list it was built with.
+      - name: Check our own native modules are in the app
+        working-directory: ./apps/mobile
+        run: |
+          names="$(grep -rhoE --include='*.swift' 'class [A-Za-z]+: (Module|ExpoAppDelegateSubscriber)' modules | sed -E 's/class ([A-Za-z]+):.*/\1/')"
+          [ -n "$names" ] || { echo "::error::Found none of our native modules in apps/mobile/modules"; exit 1; }
+          for name in $names; do
+            grep -q "$name\.self" ios/Pods/Target\ Support\ Files/Pods-sattle/ExpoModulesProvider.swift || { echo "::error::Not in the app: $name"; exit 1; }
+            echo "$name is in the app"
+          done
+
+      # The Home Screen widgets are a program of their own that Xcode puts inside the app. An app
+      # without it builds and runs all the same, and simply has no widgets to choose from.
+      - name: Check the widgets are in the app
+        run: |
+          widgets="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphonesimulator/sattle.app/PlugIns/SattleWidgets.appex"
+          [ -x "$widgets/SattleWidgets" ] || { echo "::error::Not in the app: PlugIns/SattleWidgets.appex"; exit 1; }
+          echo "The widgets are in the app"
+
       # Only Siri needs iOS 27 (its Swift is @available(iOS 27.0, *)); the app runs from Expo's
       # minimum up. A minimum raised to 27 to quiet an availability error would drop every older iPhone.
       - name: Check the app still runs below iOS 27

@@ -73,13 +73,16 @@ const minorPerTyped = (currency: string) => (isBitcoin(currency) ? 1 : 100);
  * is not: an expense can't be negative, and dropping the sign would save it as
  * if it were. A minus is any hyphen or dash, and the minus sign itself (U+2212): pasted text
  * and some keyboards don't use the ASCII one.
+ *
+ * It stops at the most a number holds to the paisa, which is also the most the server takes: a
+ * digit held down goes past that in a second, and sharing it out would never come to an end.
  */
 const MINUS = /[-\u2010-\u2015\u2212\uFE63\uFF0D]/;
 
 export function parseAmount(text: string, currency = 'INR'): number {
   if (MINUS.test(text)) return 0;
   const n = Number(text.replace(/[^0-9.]/g, ''));
-  return Number.isFinite(n) ? Math.round(n * minorPerTyped(currency)) : 0;
+  return Number.isNaN(n) ? 0 : Math.min(Math.round(n * minorPerTyped(currency)), Number.MAX_SAFE_INTEGER);
 }
 
 /** The reverse, for a field that opens on an amount already saved. */

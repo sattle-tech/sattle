@@ -8,7 +8,7 @@
  * wifi will see all three.
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -19,6 +19,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   type ViewStyle,
   View,
 } from 'react-native';
@@ -183,6 +184,43 @@ export function useKeyboardCover() {
   // bar's height is read from the window, not from useSafeAreaInsets: under the tab bar that says the
   // tab bar's (AboveBottomBar).
   return height && Platform.OS === 'android' ? height + (initialWindowMetrics?.insets.bottom ?? 0) : height;
+}
+
+/**
+ * For a page of fields: keeps the one being typed in above the keyboard, with a little of what's
+ * under it. Give the ScrollView `view`, and `onScroll`, and `keep` as its onLayout, since the
+ * keyboard coming up leaves it less room, and as each field's onFocus. A browser does it itself.
+ */
+export function useFieldInView() {
+  const view = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  /** How far down the page is scrolled. */
+  const scrolled = useRef(0);
+  const keep = React.useCallback(() => {
+    const field = Platform.OS === 'web' ? null : TextInput.State.currentlyFocusedInput();
+    const page = view.current;
+    if (!field || !page) return;
+    field.measureInWindow((_x, y, _width, height) =>
+      page.measureInWindow((_left, top, _across, tall) => {
+        const under = y + height + space.xxl + space.lg - (top + tall);
+        if (under > 0) page.scrollTo({ y: scrolled.current + under, animated: true });
+      })
+    );
+  }, []);
+  const onScroll = React.useCallback((e: { nativeEvent: { contentOffset: { y: number } } }) => {
+    scrolled.current = e.nativeEvent.contentOffset.y;
+  }, []);
+  return { view, scrolled, keep, onScroll };
+}
+
+/**
+ * For a field with selectTextOnFocus. A browser puts the caret where the field was clicked as the
+ * click ends, which is after it was selected: that click's end is let go, so the selection stays.
+ */
+export function keepSelectedOnWeb(e: { target: unknown }) {
+  if (Platform.OS !== 'web') return;
+  const field = e.target as HTMLInputElement;
+  field.select();
+  field.addEventListener('mouseup', (up) => up.preventDefault(), { once: true });
 }
 
 /**
@@ -388,6 +426,78 @@ export function Dialog({
 }
 
 /**
+ * Dialog's card, drawn in the page and not as a Modal, over all of the view it's put last in. For
+ * what comes up beside the app's sheets and dialogs, or just before the phone's own camera: an
+ * iPhone doesn't put one up while another is up, or on its way down.
+ *
+ * What it says scrolls when it's more than the screen holds, with `buttons` always in reach under
+ * it. `onClose` is for a tap outside it and a browser's Escape key, and without one they do
+ * nothing. The back button is `onBack`, or the same as those, and never reaches what's underneath.
+ */
+export function Popup({
+  top,
+  title,
+  buttons,
+  onClose,
+  onBack = onClose,
+  children,
+}: {
+  /** From edge to edge over the title: a picture. */
+  top?: React.ReactNode;
+  title?: string;
+  buttons?: React.ReactNode;
+  onClose?: () => void;
+  onBack?: () => void;
+  children?: React.ReactNode;
+}) {
+  const s = useStyles();
+  const insets = useSafeAreaInsets();
+  // One that went up by itself waits for a tap before it takes a browser's back button: see useTapped.
+  const tapped = useTapped();
+  useBack(tapped ? () => onBack?.() : undefined, true);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    // Whatever was being typed underneath is put away.
+    Keyboard.dismiss();
+    if (Platform.OS !== 'web') return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') close.current?.();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  return (
+    <View style={s.popup} collapsable={false} accessibilityViewIsModal>
+      <Pressable
+        style={s.dialogBackdrop}
+        onPress={onClose}
+        disabled={!onClose}
+        accessibilityRole={onClose ? 'button' : undefined}
+        accessibilityLabel={onClose ? 'Close' : undefined}
+      />
+      <View
+        style={[s.popupCenter, { paddingTop: insets.top + space.xl, paddingBottom: insets.bottom + space.xl }]}
+        pointerEvents="box-none"
+      >
+        <View style={s.popupCard} accessibilityRole="alert">
+          {/* As tall as what it says, up to the screen: past that the words scroll, and the buttons stay put. */}
+          <ScrollView style={s.popupScroll} bounces={false}>
+            {top}
+            <View style={[s.popupWords, !buttons && { paddingBottom: space.xl }]}>
+              {title && <Text style={s.dialogTitle}>{title}</Text>}
+              {children}
+            </View>
+          </ScrollView>
+          {buttons && <View style={s.popupButtons}>{buttons}</View>}
+        </View>
+      </View>
+    </View>
+  );
+}
+
+/**
  * Slides up over whatever screen is showing. Tapping outside it closes it, and so does the back button.
  */
 export function Sheet({
@@ -485,6 +595,14 @@ const GLYPHS = {
   chevronDown: 'M6 9l6 6 6-6',
   chevronRight: 'M9 5l7 7-7 7',
   info: 'M12 3a9 9 0 1 1 0 18a9 9 0 1 1 0-18M12 11v6M12 7.5v.5',
+  chevronUp: 'M6 15l6-6 6 6',
+  minus: 'M5 12h14',
+  camera:
+    'M4 8h3l1.5-2.5h7L17 8h3a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 20 19H4a1.5 1.5 0 0 1-1.5-1.5v-8A1.5 1.5 0 0 1 4 8zM12 10a3.3 3.3 0 1 1 0 6.6a3.3 3.3 0 1 1 0-6.6',
+  photo:
+    'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM8.5 8a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3M21 15.5l-5-5L6.5 20',
+  file: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h6',
+  torch: 'M13 2.5L5 13.5h6l-1 8 8-11h-6z',
   // A keyboard, and an arrow down under it.
   keyboardDown:
     'M5 3h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM7 7.5h.01M10.3 7.5h.01M13.7 7.5h.01M17 7.5h.01M8 11.5h8M9 18.5l3 3 3-3',
@@ -500,6 +618,7 @@ export type GlyphName = keyof typeof GLYPHS;
 export function Glyph({
   name,
   label,
+  track,
   onPress,
   ink,
   on,
@@ -509,6 +628,8 @@ export function Glyph({
 }: {
   name: GlyphName;
   label?: string;
+  /** As on Button: what a tap is recorded as when the label holds a name. */
+  track?: string;
   onPress?: () => void;
   ink?: string;
   on?: string;
@@ -535,7 +656,7 @@ export function Glyph({
   return (
     <Pressable
       onPress={() => {
-        analytics.tap(label ?? name, { control: 'icon' });
+        analytics.tap(track ?? label ?? name, { control: 'icon' });
         onPress();
       }}
       accessibilityRole="button"
@@ -1004,6 +1125,24 @@ const useStyles = makeStyles((color) => ({
     ...shadow,
   },
   dialogTitle: { ...type.title, color: color.ink, marginBottom: space.xs },
+  // Over the whole window: in a browser that's past the app's column too, as a Modal's would be.
+  popup: { position: (Platform.OS === 'web' ? 'fixed' : 'absolute') as 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
+  popupCenter: { flex: 1, justifyContent: 'center', paddingHorizontal: space.xl },
+  popupCard: {
+    width: '100%',
+    maxWidth: layout.dialogWidth,
+    // Never taller than the screen between its insets.
+    maxHeight: '100%',
+    alignSelf: 'center',
+    backgroundColor: color.surface,
+    borderRadius: radius.lg,
+    overflow: 'hidden',
+    ...shadow,
+  },
+  // No taller than what's in it, and the first to give way when the card runs out of room.
+  popupScroll: { flexGrow: 0, flexShrink: 1 },
+  popupWords: { paddingHorizontal: space.xl, paddingTop: space.xl, gap: space.sm },
+  popupButtons: { gap: space.xs, paddingHorizontal: space.xl, paddingTop: space.sm + space.md, paddingBottom: space.xl },
   // A flow child, not absolutely placed: native layout ignores auto margins on an absolute box.
   sheetFrame: { flex: 1, justifyContent: 'flex-end', alignItems: 'center' },
   sheet: {

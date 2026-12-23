@@ -20,6 +20,8 @@ ios *args: _xcode-27
 # (metro-cache, metro-file-map-*) is cleared first, so a stale one can't ship old JS or old .env
 # values. Asks which device unless one is named.
 # Signed for the team in app.json (ios.appleTeamId), whose account Xcode must be signed in to.
+# The Mac needs a development profile for the app and one for its widgets. Expo doesn't let xcodebuild
+# make them: `just ios-release`, or a run on the iPhone from Xcode, does.
 ios-install *args: _xcode-27
     rm -rf "${TMPDIR:-/tmp}"/metro-*
     cd {{mobile}} && npx expo run:ios --configuration Release --no-bundler --device {{args}}

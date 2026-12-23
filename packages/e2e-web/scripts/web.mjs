@@ -25,9 +25,9 @@ const port = Number(process.env.E2E_WEB_PORT ?? 8900);
 const apiUrl = process.env.E2E_API_URL ?? `http://127.0.0.1:${process.env.E2E_API_PORT ?? 3900}`;
 const webUrl = process.env.E2E_WEB_URL ?? `http://127.0.0.1:${port}`;
 
-// What the last export was built for. Served again only when it was built for these addresses.
+// What the last export was built for. Served again only when it was built for these addresses, and for these tests.
 const stamp = path.join(dist, '.e2e-built-for');
-const wanted = JSON.stringify({ apiUrl, webUrl });
+const wanted = JSON.stringify({ apiUrl, webUrl, e2e: true });
 const reusable = existsSync(stamp) && readFileSync(stamp, 'utf8') === wanted;
 
 /**
@@ -56,6 +56,8 @@ if (!(process.env.E2E_SKIP_EXPORT === '1' && reusable)) {
       EXPO_PUBLIC_API_URL: apiUrl,
       EXPO_PUBLIC_APP_URL: webUrl,
       EXPO_PUBLIC_APP_VERSION: 'e2e',
+      // Takes a stand-in for a phone's bill scanner from the page (src/scanner.ts). No other build looks for one.
+      EXPO_PUBLIC_E2E: 'true',
     },
   });
   if (r.status !== 0) process.exit(r.status ?? 1);

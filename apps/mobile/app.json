@@ -16,7 +16,17 @@
       },
       "infoPlist": {
         "CFBundleDisplayName": "Sattle",
-        "LSApplicationQueriesSchemes": ["tez", "gpay", "phonepe", "paytmmp", "credpay", "bhim", "sbiyono", "navipay"]
+        "LSApplicationQueriesSchemes": ["tez", "gpay", "phonepe", "paytmmp", "credpay", "bhim", "sbiyono", "navipay"],
+        "NSCameraUsageDescription": "The app uses the camera to scan a bill and fill in its items and prices for you, or to scan a group's QR code. The photo isn't sent anywhere or kept.",
+        "CFBundleDocumentTypes": [
+          {
+            "CFBundleTypeName": "Bill",
+            "CFBundleTypeRole": "Viewer",
+            "LSHandlerRank": "Alternate",
+            "LSItemContentTypes": ["public.image", "com.adobe.pdf"]
+          }
+        ],
+        "LSSupportsOpeningDocumentsInPlace": false
       }
     },
     "android": {
@@ -48,6 +58,7 @@
       "./plugins/withAndroidReleaseSigning",
       "./plugins/withIosSceneLifecycle",
       "./plugins/withIosReleaseSigning",
+      "./plugins/withIosWidgets",
       ["expo-secure-store", { "faceIDPermission": false }],
       ["expo-navigation-bar", { "enforceContrast": false }],
       [

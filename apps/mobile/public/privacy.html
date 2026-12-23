@@ -46,7 +46,7 @@
 <body>
 <main>
   <h1>Privacy Policy</h1>
-  <p class="meta">Sattle · Effective 9 November 2026</p>
+  <p class="meta">Sattle · Effective 23 December 2026</p>
 
   <p>Sattle is an app for splitting shared expenses with friends and settling up over the Bitcoin Lightning Network or UPI. It is run by the Sattle team ("we", "us"). This policy covers the Sattle app for Android, iOS and the web, the web app at <a href="https://sattle.tech">sattle.tech</a> (and at its earlier address, sattle.axiosiiitl.dev), pay links, and the Sattle server that they talk to.</p>
 
@@ -54,7 +54,7 @@
     <ul>
       <li>We store what you enter to split expenses: group names, people's names, expenses, and payments between members.</li>
       <li>We never hold your money. Payments go directly from one person's Lightning wallet or bank account to another's.</li>
-      <li>We don't ask for your email, phone number, contacts, location or photos.</li>
+      <li>We don't ask for your email, phone number, contacts or location. If you scan a bill, your phone reads it, and the picture never leaves it.</li>
       <li>We record how the app is used, such as which screens are opened and which buttons are pressed, to improve it. We don't use advertising or anyone else's analytics, we don't track you across other companies' apps or websites, and we don't sell or rent data to anyone.</li>
       <li>You can delete your account in the app, under Account, or ask us to delete your data at any time at <a href="mailto:reach.oms2004@gmail.com">reach.oms2004@gmail.com</a>.</li>
     </ul>
@@ -92,6 +92,7 @@
     <li>which screens, sheets and pages are shown, and which buttons are pressed, by their label (or a fixed name, where a label would contain someone's name);</li>
     <li>when the app opens, goes to the background and comes back;</li>
     <li>when it hands something to another app, and which kind: a wallet, a UPI app, the share sheet or the clipboard. The invoice, UPI ID, link or text itself is never included;</li>
+    <li>when you scan a bill: whether it could be read, how many items and charges were on it, whether they added up, and how long that took. Nothing that was on it is included;</li>
     <li>error messages shown on screen.</li>
   </ul>
   <p>Each report carries a random ID the app creates for this installation, an ID for the current session, the platform (Android, iOS or web), the app version, and when it happened. When you are signed in, it is linked to your account, and what that installation reported before you signed up becomes part of your account's record. Pay link and group link tokens, invoices and UPI IDs are never recorded. On an iPhone the installation ID is kept in the keychain, so deleting and reinstalling the app on the same phone keeps it until the phone is erased.</p>
@@ -103,8 +104,12 @@
     <li><strong>Network provider:</strong> our traffic passes through Cloudflare, which processes IP addresses and request details to deliver and protect the service.</li>
   </ul>
 
+  <h3>Scanning a bill</h3>
+  <p>In a group kept in rupees, you can photograph a bill, choose a photo or a PDF of one, or share a photo or a PDF of one with the app from another app, and it makes a list of what's on it. Your phone does the reading. The picture or file isn't sent to us or to anyone else, and the app deletes its copy once it has been read. What you then save is an expense like any other: its description, the total, who paid and what each person owes.</p>
+  <p>The same camera can scan a group's QR code, to join the group. That is read on your phone too, and the app then opens the group's link as if you had tapped it.</p>
+
   <h3>What we don't collect</h3>
-  <p>Sattle does not collect your email address, phone number, contacts, location, photos, files, or your device's advertising ID or other hardware identifiers. The only identifier it creates is the random installation ID described above. It contains no advertising software, and no analytics or crash-reporting software from anyone else. It never asks for your wallet's recovery phrase or private keys, or for card or bank details.</p>
+  <p>Sattle does not collect your email address, phone number, contacts, location, photos, files, or your device's advertising ID or other hardware identifiers. The only identifier it creates is the random installation ID described above. It contains no advertising software, and no crash-reporting software from anyone else. Nor does it contain anyone else's analytics, with one exception: on an Android phone, the text reader that Google provides tells Google how it ran (see section 4). It never asks for your wallet's recovery phrase or private keys, or for card or bank details.</p>
 
   <h2>2. How we use data</h2>
   <p>We use the data above only to provide Sattle: to show groups and balances, record expenses, create and track payments and pay links, keep the service working and secure, and understand how the app is used so we can improve it. We do not use it for advertising or profiling, and we do not sell or rent it.</p>
@@ -127,6 +132,7 @@
     <li><strong>Oracle Cloud</strong> hosts our server and database in India.</li>
     <li><strong>Cloudflare</strong> delivers and protects our website and server traffic.</li>
     <li><strong>CoinGecko</strong> provides the Bitcoin exchange rate. Our server requests the rate on its own; no user data is sent.</li>
+    <li><strong>Google.</strong> On an Android phone, the app reads a bill or a group's QR code with Google Play services, on the phone. Neither the picture nor what it says is sent to Google or to us. Google does receive information about the reading itself: your phone's make, model and Android version, the app's name and version, identifiers for your phone and this installation, the size of the picture, how long it took and any error. The first time, Google Play services downloads what it needs for this. If you never use the camera in the app, or choose or share a bill, none of this happens.</li>
     <li><strong>Apple.</strong> On an iPhone, the app asks the App Store whether a newer version of Sattle is out, at most once an hour while you use it. The request names the app and your phone's region, and Apple sees the IP address it comes from. When you pay by UPI, the app also fetches the App Store icons of the UPI apps it can open. That request names the same list of apps for everyone, so it doesn't say which of them are on your phone. Neither request sends any account or group data.</li>
   </ul>
   <p>We may also disclose data if the law requires it, or to protect the safety of our users or the service.</p>

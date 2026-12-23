@@ -17,7 +17,8 @@
  * questions that remain are worded for what they do use. Someone who uses
  * dollars gets how a dollar group is settled: by marking it, and only that. Nostr goes with
  * bitcoin (showsNostr): without it, the account answers leave out signing in
- * with a Nostr key and the group's backup on relays.
+ * with a Nostr key and the group's backup on relays. Scanning a bill is there
+ * for someone who uses rupees, on a phone that can (scansBills).
  *
  * Questions are closed until tapped, so the screen reads as a list of
  * questions rather than a wall of text.
@@ -29,7 +30,10 @@ import { Platform, Pressable, Text, View } from 'react-native';
 import type { PayWays } from '@sattle/core';
 import { analytics } from '../analytics/analytics';
 import { useScreenView } from '../analytics/useScreenView';
+import { billScanner } from '../bill/scanner';
+import { scansBills } from '../bill/useBillScan';
 import { useCurrencyPrefs, useShowsNostr } from '../prefs/useCurrencyPrefs';
+import { homeWidgets } from '../widgets/homeWidgets';
 import { Card, Divider, Screen, SectionLabel } from './primitives';
 import { makeStyles, space, type } from './theme';
 
@@ -163,6 +167,42 @@ const UPI_FAQS: Faq[] = [
   },
 ];
 
+/** What's told of a scan: the record in bill/useBillScan.tsx. */
+const SERVER_HEARS = 'Sattle’s server gets the expense you save. It’s also told how many lines were read, and whether they added up, but never what they said.';
+/** What reads the bill, and what's told of it, is the phone's half of modules/bill-scanner. What's saved is ui/ItemSplit's. */
+const BILL_FAQS: Faq[] = [
+  {
+    question: 'How do I scan a bill?',
+    answer: [
+      'In a group kept in rupees, tap the camera beside Add people and take a photo of the bill. Photos and Files, beside the button that takes it, are for a photo or a PDF you have already. A bill too long for one photo can be chosen as several. Each thing on the bill becomes a line. Tap who had it, then Everyone had them for the rest. GST, a service charge and a discount are shared by what each person had.',
+      `One can come from another app too: tap Share there and choose Sattle.${IPHONE ? ' Share them one at a time.' : ''}`,
+      'When the food and the drinks come on two bills, choose photos of both together, or scan the second from Split by item and choose Add to them. Each keeps its own taxes, so whoever only ate pays none of the bar’s.',
+      'What’s saved is the total and what each person owes, as for any other expense. The lines aren’t kept.',
+    ],
+  },
+  {
+    question: 'What if it reads the bill wrong?',
+    answer: [
+      'It’s new, and sometimes it will: it can miss a line, or take one digit for another. A flat bill in good light is read best.',
+      'The top of the page says whether the lines come to the bill’s own total, and by how much they don’t. Tap any name or price to change it. You can also add a line, take one off, or scan again with the camera there.',
+    ],
+  },
+  {
+    question: 'Does the photo of a bill leave my phone?',
+    answer: IPHONE
+      ? [
+          'No. Your iPhone reads it, with no need of the internet, and the photo Sattle took, or its copy of what you chose or shared, is deleted once it has been read.',
+          SERVER_HEARS,
+        ]
+      : [
+          'No. Google Play services, which is part of your phone, reads it there. The photo Sattle took, or its copy of what you chose or shared, is deleted once it has been read.',
+          SERVER_HEARS,
+          'Google isn’t sent the picture or what it says. It does hear that something was read: your phone’s make and model, how long it took, and whether it worked.',
+          'The first time needs the internet, to fetch the text reader. After that it works without.',
+        ],
+  },
+];
+
 const DOLLAR_FAQS: Faq[] = [
   {
     question: 'How do I settle up in a dollar group?',
@@ -190,11 +230,24 @@ function groupFaqs({ lightning, upi }: PayWays, nostr: boolean): Faq[] {
       question: 'How does joining a group work?',
       answer: [
         'From the group’s link, tap Join and pick your name, or give one if you’re not on the list. You’re in at once, as that name and with the balance on it.',
+        ...(billScanner
+          ? ['With someone from the group beside you, scan the link off their phone: they tap Add people, then Show QR code, and you tap Join with a link, or Use a link if you have no groups yet, then the camera there. The camera on a group’s screen takes it too.']
+          : []),
         'You can pick your name again on another phone or browser, even once you’ve joined. Each one is you in the group, with the same balance, and they all stay in.',
         'A group can ask to look first, under Manage. Then picking a name is a request, not a place in the group: someone already in it has to let you in, and you both see the same four-digit code to check it’s really you. Until then you can do no more than anyone else holding the link.',
         'Once in, you see and can add to everything, like everyone else.',
       ],
     },
+    ...(homeWidgets()
+      ? [
+          {
+            question: 'Can I add an expense from my home screen?',
+            answer: [
+              `Yes, with a widget. Add expense opens a new expense${billScanner ? ', and Scan bill opens the camera' : ''}. If you’re in more than one group it could be for, Sattle asks which. Account, Widgets has how to add one.`,
+            ],
+          },
+        ]
+      : []),
     {
       question: 'Who can mark a debt settled by hand?',
       answer: [
@@ -239,12 +292,13 @@ export function FaqScreen({ onBack, ways }: FaqScreenProps) {
   useScreenView('FAQ');
   const s = useStyles();
   const nostr = useShowsNostr();
-  const dollars = useCurrencyPrefs().uses.includes('USD');
+  const { uses } = useCurrencyPrefs();
   return (
     <Screen title="FAQ" onBack={onBack}>
       {ways.lightning && <Section title="Lightning" faqs={LIGHTNING_FAQS} />}
       {ways.upi && <Section title="UPI" faqs={UPI_FAQS} />}
-      {dollars && <Section title="Dollars" faqs={DOLLAR_FAQS} />}
+      {uses.includes('USD') && <Section title="Dollars" faqs={DOLLAR_FAQS} />}
+      {uses.includes('INR') && scansBills('INR') && <Section title="Scanning a bill" faqs={BILL_FAQS} />}
       <Section title="Groups and your account" faqs={groupFaqs(ways, nostr)} />
       <Text style={s.footer}>Every answer says what Sattle does today. If that changes, this changes with it.</Text>
     </Screen>

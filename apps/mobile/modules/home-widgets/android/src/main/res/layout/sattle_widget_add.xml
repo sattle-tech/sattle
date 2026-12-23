@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Two cells by one, as it's first put on the home screen, and any shape with no room for the large
+  one. It's also what the launcher shows in its list, and before the app has drawn anything.
+
+  Android 8 and later shrink the label until its longest word fits, so that a narrow cell or a
+  phone with large text never breaks one in two. The smallest is in dp, as it has to fit whatever
+  size the phone's text is.
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:tools="http://schemas.android.com/tools"
+  android:id="@android:id/background"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="@drawable/sattle_widget_add_card"
+  android:contentDescription="@string/sattle_widget_add"
+  android:gravity="center_vertical"
+  android:orientation="horizontal"
+  android:paddingStart="18dp"
+  android:paddingEnd="10dp">
+
+  <ImageView
+    android:layout_width="24dp"
+    android:layout_height="24dp"
+    android:importantForAccessibility="no"
+    android:src="@drawable/sattle_widget_plus" />
+
+  <TextView
+    android:layout_width="0dp"
+    android:layout_height="match_parent"
+    android:layout_marginStart="12dp"
+    android:layout_weight="1"
+    android:autoSizeMaxTextSize="16sp"
+    android:autoSizeMinTextSize="12dp"
+    android:autoSizeTextType="uniform"
+    android:ellipsize="end"
+    android:fontFamily="sans-serif-medium"
+    android:gravity="center_vertical"
+    android:importantForAccessibility="no"
+    android:maxLines="2"
+    android:text="@string/sattle_widget_add"
+    android:textColor="@color/sattle_widget_add_ink"
+    android:textSize="16sp"
+    tools:targetApi="26" />
+</LinearLayout>

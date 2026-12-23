@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Two cells by two and larger: the iPhone's card (ios-widgets/), with the icon at the top and the
+  label at the bottom. The icon stands a little in from the edge of its grid, and the margins move
+  it out by as much, to line up with the label.
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:tools="http://schemas.android.com/tools"
+  android:id="@android:id/background"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="@drawable/sattle_widget_scan_card"
+  android:contentDescription="@string/sattle_widget_scan"
+  android:orientation="vertical"
+  android:padding="18dp">
+
+  <ImageView
+    android:layout_width="44dp"
+    android:layout_height="44dp"
+    android:layout_marginStart="-3dp"
+    android:layout_marginTop="-8dp"
+    android:importantForAccessibility="no"
+    android:src="@drawable/sattle_widget_camera" />
+
+  <TextView
+    android:layout_width="match_parent"
+    android:layout_height="0dp"
+    android:layout_marginTop="8dp"
+    android:layout_weight="1"
+    android:autoSizeMaxTextSize="18sp"
+    android:autoSizeMinTextSize="12dp"
+    android:autoSizeTextType="uniform"
+    android:ellipsize="end"
+    android:fontFamily="sans-serif-medium"
+    android:gravity="bottom"
+    android:importantForAccessibility="no"
+    android:maxLines="2"
+    android:text="@string/sattle_widget_scan"
+    android:textColor="@color/sattle_widget_scan_ink"
+    android:textSize="18sp"
+    tools:targetApi="26" />
+</LinearLayout>

@@ -16,6 +16,10 @@
 #   PROVISIONING_PROFILE  name or UUID of an installed App Store profile. Signs by hand as Apple
 #                         Distribution with it. Unset, Xcode signs by itself through the account
 #                         signed in under Xcode > Settings > Accounts, making what it needs.
+#   WIDGETS_PROVISIONING_PROFILE
+#                         the same for the Home Screen widgets, which iOS wants signed with a
+#                         profile of their own. Given PROVISIONING_PROFILE and not this, the app is
+#                         built without them.
 #   ASC_KEY_ID / ASC_ISSUER_ID / ASC_KEY_PATH
 #                         an App Store Connect API key (.p8). Used for signing and uploading in
 #                         place of the Xcode account; a machine with none, like CI, needs one.
@@ -74,6 +78,16 @@ BUNDLE_ID="$(node -p "require('$MOBILE/app.json').expo.ios.bundleIdentifier")"
 # prebuild signs the project for this team too.
 TEAM_ID="$(node -p "require('$MOBILE/app.json').expo.ios.appleTeamId")"
 
+# Signed by hand, the widgets need their own profile. With only the app's they would stop the
+# archive, so they are left out of the project (plugins/withIosWidgets) and the app goes out as it is.
+WIDGETS=1
+if [ -n "${WIDGETS_PROVISIONING_PROFILE:-}" ]; then
+  [ -n "${PROVISIONING_PROFILE:-}" ] || die 'WIDGETS_PROVISIONING_PROFILE needs PROVISIONING_PROFILE too: the app and its widgets are signed the same way'
+elif [ -n "${PROVISIONING_PROFILE:-}" ]; then
+  WIDGETS=0
+fi
+export SATTLE_IOS_WIDGETS="$WIDGETS"
+
 export EXPO_PUBLIC_USE_MOCK=false
 # What the app says it is when it reports how it's used (apps/mobile/src/analytics).
 export EXPO_PUBLIC_APP_VERSION="$VERSION_NAME"
@@ -86,6 +100,7 @@ cp "$MOBILE/package.json" "$WORK/package.json"
 trap 'mv -f "$WORK/package.json" "$MOBILE/package.json"; rm -rf "$WORK"' EXIT
 
 echo "Building v$VERSION_NAME ($BUILD_NUMBER) against $EXPO_PUBLIC_API_URL$([ "$INTERNAL_ONLY" = 1 ] && echo ', for internal testers only')"
+[ "$WIDGETS" = 1 ] || echo "It won't have the Home Screen widgets: there is no WIDGETS_PROVISIONING_PROFILE to sign them with"
 
 # --clean regenerates ios/ from app.json and the plugins, so stale native files from an older
 # config can't end up in a release. It installs the pods too.
@@ -93,19 +108,28 @@ echo "Building v$VERSION_NAME ($BUILD_NUMBER) against $EXPO_PUBLIC_API_URL$([ "$
 
 WORKSPACE="$(ls -d "$MOBILE"/ios/*.xcworkspace | head -n1)"
 SCHEME="$(basename "$WORKSPACE" .xcworkspace)"
-# prebuild writes app.json's version into Info.plist as plain values, so they are set here.
-PLIST="$MOBILE/ios/$SCHEME/Info.plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION_NAME" -c "Set :CFBundleVersion $BUILD_NUMBER" "$PLIST"
+# prebuild writes app.json's version into Info.plist as plain values, so they are set here. The
+# widgets have an Info.plist of their own, and App Store Connect wants the same version in both.
+PLISTS=("$MOBILE/ios/$SCHEME/Info.plist")
+[ "$WIDGETS" = 0 ] || PLISTS+=("$MOBILE/ios/SattleWidgets/Info.plist")
+for plist in "${PLISTS[@]}"; do
+  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION_NAME" -c "Set :CFBundleVersion $BUILD_NUMBER" "$plist"
+done
 
 # --- archive ------------------------------------------------------------------------------
 
 if [ -n "${PROVISIONING_PROFILE:-}" ]; then
-  # Read by the app target alone (plugins/withIosReleaseSigning).
+  # Read by the app and widget targets alone (plugins/withIosReleaseSigning and withIosWidgets).
   SIGN_ARCHIVE=(SATTLE_CODE_SIGN_STYLE=Manual 'SATTLE_CODE_SIGN_IDENTITY=Apple Distribution' "SATTLE_PROVISIONING_PROFILE=$PROVISIONING_PROFILE")
+  PROFILES="<key>$BUNDLE_ID</key><string>$PROVISIONING_PROFILE</string>"
+  if [ "$WIDGETS" = 1 ]; then
+    SIGN_ARCHIVE+=("SATTLE_WIDGETS_PROVISIONING_PROFILE=$WIDGETS_PROVISIONING_PROFILE")
+    PROFILES+="<key>$BUNDLE_ID.widgets</key><string>$WIDGETS_PROVISIONING_PROFILE</string>"
+  fi
   SIGN_EXPORT=(${ASC_KEY[@]+"${ASC_KEY[@]}"})
   EXPORT_SIGNING="<key>signingStyle</key><string>manual</string>
   <key>signingCertificate</key><string>Apple Distribution</string>
-  <key>provisioningProfiles</key><dict><key>$BUNDLE_ID</key><string>$PROVISIONING_PROFILE</string></dict>"
+  <key>provisioningProfiles</key><dict>$PROFILES</dict>"
 else
   SIGN_ARCHIVE=(-allowProvisioningUpdates ${ASC_KEY[@]+"${ASC_KEY[@]}"})
   SIGN_EXPORT=(-allowProvisioningUpdates ${ASC_KEY[@]+"${ASC_KEY[@]}"})
@@ -124,6 +148,18 @@ xcodebuild archive -quiet \
   -workspace "$WORKSPACE" -scheme "$SCHEME" -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$ARCHIVE" -derivedDataPath "$WORK/DerivedData" \
   "${SIGN_ARCHIVE[@]}"
+
+# An app without its widgets, or with ones of another version, archives just as well.
+if [ "$WIDGETS" = 1 ]; then
+  APP="$(ls -d "$ARCHIVE"/Products/Applications/*.app | head -n1)"
+  APPEX="$APP/PlugIns/SattleWidgets.appex"
+  [ -d "$APPEX" ] || die "the archive has no widgets in it: $APPEX is missing"
+  for key in CFBundleShortVersionString CFBundleVersion; do
+    app="$(plutil -extract "$key" raw "$APP/Info.plist")"
+    widgets="$(plutil -extract "$key" raw "$APPEX/Info.plist")"
+    [ "$widgets" = "$app" ] || die "$key is $app in the app and $widgets in its widgets"
+  done
+fi
 
 # --- export -------------------------------------------------------------------------------
 

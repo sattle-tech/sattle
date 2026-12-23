@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  What Android knows about the widget: its size when it's put down, how far it can be made smaller,
+  and what stands for it in the launcher's list. It's never asked to draw itself again by the clock.
+
+  Two cells by one: Android 12 and later go by targetCell, and earlier ones by minWidth and
+  minHeight in dp. The app draws it to fit when it's made larger or smaller (HomeWidgets.kt).
+-->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:tools="http://schemas.android.com/tools"
+  android:description="@string/sattle_widget_add_about"
+  android:initialLayout="@layout/sattle_widget_add"
+  android:minWidth="110dp"
+  android:minHeight="40dp"
+  android:minResizeWidth="40dp"
+  android:minResizeHeight="40dp"
+  android:previewImage="@drawable/sattle_widget_add_preview"
+  android:previewLayout="@layout/sattle_widget_add"
+  android:resizeMode="horizontal|vertical"
+  android:targetCellWidth="2"
+  android:targetCellHeight="1"
+  android:updatePeriodMillis="0"
+  android:widgetCategory="home_screen"
+  tools:targetApi="31" />

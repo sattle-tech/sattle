@@ -11,10 +11,12 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import type { Debt, Expense, HistoryEntry, Member, PayWays } from '@sattle/core';
+import { canChangeExpense, type Debt, type Expense, type GroupSnapshot, type HistoryEntry, type Member, type PayWays } from '@sattle/core';
+import { billScanner } from '../bill/scanner';
+import { isScanning, type ScanAsk } from '../bill/useBillScan';
 import type { SattleClient } from '../client/SattleClient';
 import type { AppData } from '../data/AppData';
 import { GROUP_PAGE_HEAD_MS, JOIN_HEAD_MS, readNow, reads, warm } from '../data/reads';
@@ -24,7 +26,7 @@ import { SattleProvider, isMock, useClient, useWarmPaymentMode } from '../react/
 import { AccountPageScreen, type AccountPage } from './AccountPages';
 import { AccountScreen } from './AccountScreen';
 import { ActivityScreen } from './ActivityScreen';
-import { AddExpenseScreen } from './AddExpenseScreen';
+import { AddExpenseScreen, type ExpenseStart } from './AddExpenseScreen';
 import { useHistoryDepth } from './backNavigation';
 import { FaqScreen } from './FaqScreen';
 import { GetPaidSheet, useAskToGetPaid } from './GetPaidSheet';
@@ -39,28 +41,31 @@ import { NewGroupScreen } from './NewGroupScreen';
 import { AboveBottomBar, Loading, Screen, Sheet, Toast, useKeyboardUp, useToast } from './primitives';
 import { RestoreScreen } from './RestoreScreen';
 import { siriAvailable, useSiri, type SiriOpens } from '../siri/siri';
+import { homeWidgets } from '../widgets/homeWidgets';
+import { askedBy, groupsFor, type Ask } from '../widgets/links';
+import { watchOpened } from '../widgets/opened';
 import { SettleUpSheet } from './SettleUpSheet';
 import { OfflineBanner } from './OfflineBanner';
 import { UpdateBanner } from './UpdateBanner';
+import { hasUnsaved } from './unsaved';
+import { WidgetAsk } from './WidgetAsk';
 import { TabBar, useTabBarSpace, type TabItem } from './TabBar';
 import { makeStyles, radius, space, type } from './theme';
 
 type Route =
   | { name: 'groups' }
-  /** `example`: a name of the kind picked on Home, suggested in the name field. */
-  | { name: 'newGroup'; example?: string }
-  /** `from`: opened from Activity, which is where back goes. */
-  | { name: 'group'; groupId: string; from?: 'activity' }
-  | {
+  /** `example`: a name of the kind picked on Home, suggested in the name field. `then`: what it's being made for. */
+  | { name: 'newGroup'; example?: string; then?: Ask }
+  /** `from`: opened from Activity, which is where back goes. `scan`: to scan a bill in it at once, or read one that was shared. */
+  | { name: 'group'; groupId: string; from?: 'activity'; scan?: ScanAsk }
+  | ({
       name: 'addExpense';
       groupId: string;
       groupName: string;
       members: Member[];
       currency: string;
       userId: string;
-      /** An added expense that didn't save, to start the form from. */
-      draft?: { expense: Expense; changeId: string };
-    }
+    } & ExpenseStart)
   | {
       name: 'editExpense';
       groupId: string;
@@ -71,6 +76,8 @@ type Route =
       userId: string;
       /** Opened from the group's History, which is where saving and back go. Otherwise the group. */
       from?: 'history';
+      /** A bill to be scanned onto it, or one that was shared, to be read. */
+      scan?: ScanAsk;
     }
   | { name: 'groupSettings'; groupId: string }
   | { name: 'history'; groupId: string }
@@ -176,8 +183,13 @@ function Navigator({
   // Which payments the server makes decides who has a Pay button and what the sheet behind it
   // offers: asked now, so the first group opened is drawn on the answer.
   useWarmPaymentMode();
+  // What a home screen widget opened the app for, or a bill shared with it, until there's a group for it (WidgetAsk).
+  const [asked, setAsked] = useState<{ ask: Ask; tap: number } | null>(null);
+  const [asking, setAsking] = useState(false);
+  // From then until it's done, nothing else comes up: they opened the app for the one thing.
+  const [errand, setErrand] = useState(false);
   // Once, over the groups list at launch, for someone with nowhere yet to be paid. See GetPaidSheet.
-  const getPaid = useAskToGetPaid(route.name === 'groups');
+  const getPaid = useAskToGetPaid(route.name === 'groups' && !asked);
   const barSpace = useTabBarSpace();
   const insets = useSafeAreaInsets();
   // On a phone the link can arrive after the first screen is up, or while the app is in use.
@@ -200,10 +212,12 @@ function Navigator({
   // What Siri asks the app to open (siri.ts): a group, or what's owed to someone, on the sheet that pays it.
   const siriOpens: SiriOpens = {
     openGroup: (groupId) => {
+      leaveLink();
       setSettling(null);
       openGroup(groupId);
     },
     pay: ({ group, members }, debt) => {
+      leaveLink();
       setRoute({ name: 'group', groupId: group.id });
       setSettling({ debt, members, groupName: group.name, currency: group.currency });
     },
@@ -212,6 +226,61 @@ function Navigator({
       return appData.getView();
     },
   };
+
+  const taps = useRef(0);
+  const onAsk = useRef((_ask: Ask) => {});
+  onAsk.current = (ask) => {
+    // They're adding one already: what they've typed is what they've come back to. So with the camera, when it's up.
+    if (ask === 'addExpense' && route.name === 'addExpense') return;
+    if (ask === 'scanBill' && isScanning()) return;
+    setSettling(null);
+    setViewing(null);
+    taps.current += 1;
+    setAsked({ ask, tap: taps.current });
+    setErrand(true);
+  };
+  useEffect(
+    () =>
+      watchOpened((url) => {
+        const ask = askedBy(url);
+        if (ask) onAsk.current(ask);
+      }),
+    []
+  );
+  useEffect(() => {
+    if (!asked && (route.name === 'groups' || (route.name === 'group' && route.scan === undefined))) setErrand(false);
+  }, [asked, route]);
+  /** Finished with a group's link, when what they've come back for is something else. Tapped again, it's a new one. */
+  const leaveLink = () => {
+    if (route.name === 'join') onJoinDone?.();
+    if (route.name === 'shared') onSharedDone?.();
+  };
+  /** The group whose expense they're on, which a bill can go onto with whatever's typed there. */
+  const onExpenseIn =
+    route.name === 'addExpense' ||
+    (route.name === 'editExpense' &&
+      canChangeExpense(
+        route.members.find((m) => m.id === route.expense.paidByMemberId),
+        route.userId,
+        route.members.find((m) => m.id === route.expense.addedByMemberId)
+      ))
+      ? route
+      : null;
+  /** That one, when it's saved already and nothing on it is changed. They may only have been looking at it, so WidgetAsk asks. */
+  const lookingAt = asked && asked.ask !== 'addExpense' && onExpenseIn?.name === 'editExpense' && onExpenseIn.currency === 'INR' && !hasUnsaved() ? onExpenseIn : null;
+  const goFor = (ask: Ask, { group, members }: GroupSnapshot, userId: string, onto = onExpenseIn) => {
+    leaveLink();
+    if (ask === 'addExpense') {
+      setRoute({ name: 'addExpense', groupId: group.id, groupName: group.name, members, currency: group.currency, userId });
+      return;
+    }
+    const scan: ScanAsk = { from: ask === 'sharedBill' ? 'shared' : 'camera' };
+    setRoute(onto && onto.groupId === group.id ? { ...onto, scan } : { name: 'group', groupId: group.id, scan });
+  };
+  // A phone that can't scan isn't offered the widget for it.
+  useEffect(() => {
+    homeWidgets()?.offerScan(billScanner !== null);
+  }, []);
 
   // Where the open group was reached from. Its own screens (an expense, History, Manage) lead back
   // to it, and from there Back still goes where it came from: Activity, or the groups list.
@@ -286,10 +355,15 @@ function Navigator({
         return (
           <NewGroupScreen
             example={route.example}
+            forBill={route.then !== undefined && route.then !== 'addExpense'}
             onBack={() => setRoute({ name: 'groups' })}
             onCreated={(groupId) => {
               refresh();
               setRoute({ name: 'group', groupId });
+              // On with what it was made for, if it can be: a bill needs one in rupees.
+              const view = appData.getView();
+              const made = view?.groups.find((g) => g.group.id === groupId);
+              if (route.then && made && groupsFor(route.then, [made]).length > 0) goFor(route.then, made, view!.user.id);
             }}
           />
         );
@@ -299,9 +373,13 @@ function Navigator({
           <GroupDetailScreen
             key={route.groupId}
             groupId={route.groupId}
+            scan={route.scan}
+            asked={asked !== null}
+            // As if the link in it had been tapped.
+            onInvite={({ page, token }) => setRoute(page === 'join' ? { name: 'join', token } : { name: 'shared', token })}
             onBack={() => setRoute(route.from === 'activity' ? { name: 'activity' } : { name: 'groups' })}
-            onAddExpense={(members, currency, userId, groupName, draft) =>
-              setRoute({ name: 'addExpense', groupId: route.groupId, groupName, members, currency, userId, draft })
+            onAddExpense={(members, currency, userId, groupName, from) =>
+              setRoute({ name: 'addExpense', groupId: route.groupId, groupName, members, currency, userId, ...from })
             }
             onEditExpense={(expense, members, currency, userId, groupName) =>
               setRoute({ name: 'editExpense', groupId: route.groupId, groupName, members, currency, expense, userId })
@@ -329,6 +407,7 @@ function Navigator({
             members={route.members}
             currency={route.currency}
             expense={route.expense}
+            scan={route.scan}
             userId={route.userId}
             onBack={() => {
               guard();
@@ -383,6 +462,8 @@ function Navigator({
             currency={route.currency}
             userId={route.userId}
             draft={route.draft}
+            scanned={route.scanned}
+            scan={route.scan}
             onBack={() => {
               guard();
               backToGroup(route.groupId);
@@ -429,14 +510,18 @@ function Navigator({
   // The bar is on the tabs themselves, not on what's opened from them. It floats over the screen,
   // so the screen is told how much of its bottom the bar covers, and keeps its last row clear.
   const tab = tabOf(route);
+  // Android has no modal views: while something's asked over it, the page is out of a screen reader's reach.
+  const under = asking && Platform.OS === 'android' ? 'no-hide-descendants' : 'auto';
   return (
     // What the admin site has to say to everyone using the app, once they're in it: waiting while
     // the launch's own question about getting paid is up, or may yet come up, so the two never
-    // stack and nothing goes up only to be taken down for it.
-    <MessageHost held={getPaid.asking || getPaid.deciding}>
+    // stack and nothing goes up only to be taken down for it. And while they're on what a widget
+    // opened the app for.
+    <MessageHost held={getPaid.asking || getPaid.deciding || errand}>
       {siriAvailable && <SiriBridge opens={siriOpens} />}
+      <TakesShares />
       <View style={{ flex: 1 }}>
-        <View style={{ flex: 1 }} pointerEvents={guarded ? 'none' : 'auto'}>
+        <View style={{ flex: 1 }} pointerEvents={guarded ? 'none' : 'auto'} importantForAccessibility={under}>
           <AboveBottomBar bottom={tab ? barSpace : undefined}>{body}</AboveBottomBar>
         </View>
 
@@ -486,7 +571,41 @@ function Navigator({
           <BannersBelow inset={insets.bottom} />
         )}
         <Notices />
-        {tab && <TabBar tabs={TABS} current={tab} onSelect={(key) => setRoute(TAB_ROUTES[key])} />}
+        {tab && (
+          <View style={StyleSheet.absoluteFill} pointerEvents="box-none" importantForAccessibility={under}>
+            <TabBar tabs={TABS} current={tab} onSelect={(key) => setRoute(TAB_ROUTES[key])} />
+          </View>
+        )}
+        {asked && (
+          <WidgetAsk
+            // Another tap of a widget starts over.
+            key={asked.tap}
+            ask={asked.ask}
+            staysIn={asked.ask === 'addExpense' ? undefined : onExpenseIn?.groupId}
+            open={
+              lookingAt
+                ? {
+                    name: lookingAt.expense.description,
+                    onPick: () => {
+                      setAsked(null);
+                      setRoute({ ...lookingAt, scan: { from: asked.ask === 'sharedBill' ? 'shared' : 'camera' } });
+                    },
+                  }
+                : undefined
+            }
+            onGroup={(snapshot, userId) => {
+              setAsked(null);
+              goFor(asked.ask, snapshot, userId, lookingAt ? null : onExpenseIn);
+            }}
+            onNewGroup={() => {
+              setAsked(null);
+              leaveLink();
+              setRoute({ name: 'newGroup', then: asked.ask });
+            }}
+            onClose={() => setAsked(null)}
+            onUp={setAsking}
+          />
+        )}
       </View>
     </MessageHost>
   );
@@ -621,6 +740,18 @@ function SharedGroup({
     );
   }
   return <GroupGuestScreen token={token} onBack={onBack} onJoin={onJoin} />;
+}
+
+/**
+ * Has the phone list the app when a photo or a PDF is shared from another one, for as long as there's a group a bill
+ * can go in. On its own, so the rest isn't drawn again with every change to the groups.
+ */
+function TakesShares() {
+  const rupees = useView()?.groups.some((g) => g.group.currency === 'INR');
+  useEffect(() => {
+    if (rupees !== undefined) billScanner?.offerShare?.(rupees);
+  }, [rupees]);
+  return null;
 }
 
 /**

@@ -1,0 +1,10 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["BillScannerModule"],
+    "appDelegateSubscribers": ["SharedBill"]
+  },
+  "android": {
+    "modules": ["com.chanakya.sattle.bill.BillScannerModule"]
+  }
+}

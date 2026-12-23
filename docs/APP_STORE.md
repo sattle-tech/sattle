@@ -8,7 +8,7 @@ Like the FAQ, this says what the app does today. The privacy answers below, the 
 
 1. **The team.** `ios.appleTeamId` in `app.json` is `4G96L8W59F`, and that team needs a paid Apple Developer Program membership. As an individual, the App Store names you as the seller. An organization shows the organization instead, and App Review is less likely to stop and ask whether a developer may offer payments (guideline 5.1.1(ix)). Sattle holds no money, so it isn't a regulated financial service, but it is the question a reviewer may ask.
 2. **Sign in to Xcode** with that account (Xcode, Settings, Accounts). `just ios-release` signs through it.
-3. **Register the bundle ID**, which App Store Connect needs before it can make the app: Certificates, Identifiers & Profiles, Identifiers, +, App IDs, explicit `tech.sattle.app`, with **Associated Domains** ticked. `just ios-install` with an iPhone attached does the same as it signs.
+3. **Register the bundle ID**, which App Store Connect needs before it can make the app: Certificates, Identifiers & Profiles, Identifiers, +, App IDs, explicit `tech.sattle.app`, with **Associated Domains** ticked. The Home Screen widgets are signed as a program of their own, so register `tech.sattle.app.widgets` the same way, with nothing ticked. `UPLOAD=0 just ios-release` registers both as it signs. `just ios-install` can't: it signs with the profiles already on the Mac, and stops if the app or the widgets have none.
 4. **Make the app in App Store Connect** (Apps, +, New App): platform iOS, name **Sattle**, primary language English, bundle ID `tech.sattle.app`, SKU `sattle`.
 5. **Deploy the web app** from a commit that has `public/support.html`, the updated `privacy.html` and `.well-known/apple-app-site-association`. Then add the nginx line from the README's [group link](../README.md#the-group-link) section on the VM, and check:
 
@@ -31,7 +31,7 @@ Like the FAQ, this says what the app does today. The privacy answers below, the 
 | Copyright | 2026 Yash Gandhi and Om Swami |
 | Price | Free, no in-app purchases |
 | Devices | iPhone only (`supportsTablet: false`). iPads can still run it, in iPhone mode. Once a version ships for iPad, later versions can't drop it |
-| Minimum iOS | 16.4, set by Expo SDK 57. App Store Connect reads it from the build |
+| Minimum iOS | 16.4, set by Expo SDK 58. App Store Connect reads it from the build |
 
 **Age rating: 18+.** Answer the questionnaire as it is: every content question None, and of the capabilities only user-generated content Yes (group names, people's names and expense descriptions are seen by the group and by anyone holding its link). Then override the result to 18+. Why 18 and not lower:
 
@@ -56,6 +56,7 @@ The cost is that teenagers can't find it, and they aren't meant to use it.
 > Only you need the app. Share your group's link, and everyone else sees what they owe and pays from their phone's browser. No install, no sign-up.
 >
 > • Split an expense equally, by shares, or by exact amounts, and see each person's share before you save it.
+> • Scan a restaurant bill in rupees and tap who had what. Your iPhone reads it, and the photo stays on it.
 > • Keep a group in rupees or in bitcoin.
 > • Simplify debts, so fewer payments settle everyone.
 > • Get paid over Lightning, straight to your own wallet or Lightning address.
@@ -97,6 +98,8 @@ Not collected: email, phone number, physical address, contacts, location, photos
 
 The update check (`src/updates/appStore.ts`) asks Apple's public lookup for the newest version, naming the bundle ID and the phone's region. Paying by UPI asks the same lookup for the UPI apps' icons (`src/upi/launchUpi.ios.ts`), naming every app on the list whichever are installed, so it says nothing about the phone. Both go to Apple and nothing of them reaches Sattle, so they aren't collected data, but the privacy policy names them under section 4.
 
+Scanning a bill uses the camera, or a photo or PDF that's chosen or shared, and iOS's own text reader (`modules/bill-scanner`). All of it happens on the phone and the picture is deleted once it's read, so Photos stays under not collected. What reaches the server is the expense that's saved, as for any other, and in the usage record how the scan went, with nothing that was on the bill.
+
 Checking which UPI apps are installed (`canOpenURL`, for the schemes under `LSApplicationQueriesSchemes` in `app.json`) happens on the phone and isn't sent anywhere.
 
 A UPI ID is often a phone number. It is declared as Payment Info, since that is what it is used for; Sattle never asks for a phone number.
@@ -128,6 +131,8 @@ Category 5 Part 2 of the US Export Administration Regulations leaves out cryptog
 >
 > Payments: a Lightning payment is made in the payer's own Bitcoin wallet app, to an invoice that comes from the payee's own wallet; Sattle shows the invoice and opens the wallet. A UPI payment (India) is made in the payer's UPI app. Sattle has no wallet of its own: the Wallet screen is where someone says how they want to be paid, by connecting their own wallet with Nostr Wallet Connect or adding a Lightning address or UPI ID.
 >
+> Scanning a bill: open a group kept in INR, tap the camera beside Add people, allow it, and photograph a printed restaurant bill (one is attached), or tap Photos or Files there to choose a picture or a PDF of one. Tap Everyone had them, then Save. The text is read on the device with Apple's Vision. No picture leaves the phone.
+>
 > Share links (sattle.tech/g/…) open a page in the browser for people without the app, and open the app for people who have it.
 >
 > Account deletion: Account, Delete account.
@@ -137,4 +142,6 @@ Category 5 Part 2 of the US Export Administration Regulations leaves out cryptog
 - **Naming another platform.** The FAQ and the Wallet screen word the UPI answers for an iPhone on iOS (`IPHONE` in `FaqScreen.tsx`, `TrustModel` in `WalletScreen.tsx`), because the App Store refuses an app that mentions Android (guideline 2.3.10). New copy that differs by platform needs the same.
 - **A privacy policy behind the app.** New reporting, a new third party, or a new kind of data changes the policy, the table above, and App Store Connect's answers, in the same release.
 - **A wallet in the app.** Guideline 3.1.5 lets an app hold cryptocurrency only when its developer is enrolled as an organization. The planned `BreezWallet` would need that before it ships on iOS.
+- **A feature that calls itself a beta.** Guideline 2.2 turns down betas and tests. The notice before the first scan says that scanning is new and still unstable, and to check what it read. That's a fair warning about a finished feature, but it's the sentence a reviewer would point at, so nothing else should add to it.
+- **The camera's purpose string.** It names both things the camera is for, a bill and a group's QR code (`NSCameraUsageDescription` in `app.json`). A third use changes it.
 - **Purpose strings for what isn't used.** `expo-secure-store` is told not to add a Face ID string (`faceIDPermission: false`), since the app doesn't use Face ID. A new native module may add others; check the built Info.plist.

@@ -133,6 +133,9 @@ apps/mobile/                 @sattle/mobile: Expo
   modules/in-app-updates/    Local Expo module (Kotlin): Google Play in-app updates.
   modules/app-store-updates/ Local Expo module (Swift): what this iPhone install is, and its App Store page in a sheet.
   modules/upi-apps/          Local Expo module (Kotlin): the phone's UPI apps, and opening one on a link or plain.
+  modules/bill-scanner/      Local Expo module (Swift, Kotlin): the camera's picture, a photo or a file that's chosen or shared, and the phone's own text reader.
+  modules/home-widgets/      Local Expo module (Kotlin): Android's two home screen widgets.
+  ios-widgets/               The same two for an iPhone (SwiftUI), added to the project by plugins/withIosWidgets.js.
   src/
     account/
       tokenStore.ts          Where the device keeps its account token. SecureStore on native, localStorage on web.
@@ -140,6 +143,20 @@ apps/mobile/                 @sattle/mobile: Expo
     analytics/
       tracker.ts             What the app reports of how it is used, queued and sent in batches. No React Native, so it runs under vitest.
       analytics.ts           The app's tracker: where to post, who's signed in, which install, and the app going to the background and back.
+    bill/
+      scanning.ts            What scanning asks of a phone, and what the app says when it can't.
+      ScanCamera.tsx         The camera's screen: the picture, photos, files and the torch. CameraView is what it sees.
+      scanner.native.ts      Native seam, over modules/bill-scanner. The web gets null.
+      useBillScan.tsx        From the tap on the camera to the bill, and every popup in between. The camera on Join a group, too.
+      readBill.ts            A bill, from the words a phone read off a picture of it. Leans on it adding up.
+      rows.ts                The rows of that bill, from where the words are, on a page that leans, fans out or curls.
+      figures.ts, labels.ts  What a word is worth as a number, and what a row's label says it is: GST, a total, a discount.
+      signs.ts               The rupee sign, where it was read as a digit or a letter: which reading makes the bill add up.
+      itemised.ts            The bill as it stands on Split by item: lines, who had them, what's under them, what it comes to.
+      shareBill.ts           What each person comes to: a line equally, the charges by what each had.
+      words.ts               What Split by item says about it all.
+      invite.ts              A group's link in a QR code on the picture.
+      typedBill.ts           For the tests: a bill typed out, as the words a phone would find on it.
     messages/
       messages.ts            The admin site's messages on this device: asking at each open, the last list for offline, what each has done here. Runs under vitest.
       MessageHost.tsx        Puts them on screen: a popup in the middle, a banner along the top.
@@ -175,6 +192,10 @@ apps/mobile/                 @sattle/mobile: Expo
       currencyPrefs.ts       Which currencies someone uses, and what a new group starts in. The rules, under vitest.
       currencyStore.ts       Where the device keeps that. SecureStore on native, localStorage on web.
       useCurrencyPrefs.ts    The choice, live, and the ways to pay it leaves on show.
+    widgets/
+      links.ts               What a widget, or a bill that's shared, opens the app for, and the groups it could be for.
+      opened.native.ts       Native seam: the link the app was opened with, and any that come later. A browser has none.
+      homeWidgets.native.ts  Native seam: whether there are widgets, and putting one on the home screen.
     react/
       SattleProvider.tsx     Context, hooks, and the mock/real swap.
       useSettleFlow.ts       One settle attempt, from open to terminal.
@@ -193,6 +214,9 @@ apps/mobile/                 @sattle/mobile: Expo
       GroupDetailScreen.tsx  The group's cover, where you stand, who pays whom, the activity by day; Add people and Remind sheets.
       HistoryScreen.tsx      Everything added, changed, removed and settled, and the sheet one entry opens in.
       AddExpenseScreen.tsx   Amount first, a live split preview, and split equally, by amount, parts, percent or item.
+      ItemSplit.tsx          Split by item: the bill line by line, who had each, and what they each come to.
+      WidgetAsk.tsx          Which group a widget's expense, or a shared bill, is for, when it could be more than one.
+      WidgetsPage.tsx        Account, Widgets: adding one, or how it's done.
       Coachmarks.tsx         A tip over the screen: the dim with a spotlight cut out, an arrow drawn to it, and Skip, Back and Next.
       coachmarkLayout.ts     Where the spotlight, the card and the arrow go. The geometry, under vitest.
       SettleUpSheet.tsx      Rails, the blocked screen, address entry, and paying by UPI.
@@ -209,7 +233,8 @@ apps/mobile/                 @sattle/mobile: Expo
       AccountScreen.tsx      Who you're signed in as, and every setting as a row that opens its page: get paid, preferences, sign-in, about.
       OnboardingScreen.tsx   Once you're in: three screens on how it works, shown once.
       tourStore.ts           Whether this device has been shown them. SecureStore on native, localStorage on web.
-      tips.ts                The one-time tips (the split guide), and which this device has seen.
+      tips.ts                The one-time tips (the split guide, the notice before the first scan), and which this device has seen.
+      unsaved.ts             Whether the page that's showing has something typed on it that leaving would lose, which a widget asks about first.
       tipsStore.ts           Where the device keeps that. SecureStore on native, localStorage on web.
       GetPaidSheet.tsx       Asked once at launch, with nowhere yet to be paid: a Lightning address, a UPI ID, or Skip.
       getPaidStore.ts        Whether this device is done with that: asked, or found somewhere already. SecureStore on native, localStorage on web.
@@ -227,6 +252,8 @@ apps/mobile/                 @sattle/mobile: Expo
 The browser is a phone: Pixel 7's width, touch and user agent, in Chrome's own headless mode (not the headless shell), so what it renders is what Chrome renders. Headless always, in CI too; there is nothing in the app a window would change. To watch a test, `npx playwright test --ui` from the package; a failed run in CI uploads its report with a trace of each failure, which `npx playwright show-report` replays step by step.
 
 Tests sit under `tests/`, one file per area, built on three fixtures (`src/fixtures.ts`): `device()` is a browser in a given starting state, a brand-new phone or one that has seen the tour and the tips or holds a token; `person(name)` is an account made through the API and open in its own browser on the groups list, with the API bound to its token for seeding and checking; `api` is the API spoken to directly, which `tests/api.spec.ts` uses to abuse every route. The screens are driven through `src/actions.ts`, which finds buttons by their label and inputs by their placeholder, since react-native-web draws a Pressable as a plain div.
+
+A browser has no bill scanner and no home screen. The app exported for these tests (`EXPO_PUBLIC_E2E=true`, set by `scripts/web.mjs` and nothing else) takes stand-ins for both from the page: `src/scanner.ts` hands it the words on a bill typed out in the test, and `src/widgets.ts` the links that widgets open it on. All that follows from them is the app's own.
 
 A test that shows up a bug in the app keeps its correct expectation and is marked `test.fail` with the bug in its reason, so the run stays green and the bug stays on record until it's fixed.
 
@@ -561,6 +588,27 @@ On iOS 27 and later, Sattle's actions are in Siri, Shortcuts and Spotlight (`app
 - **Words.** English only, with amounts in rupees, dollars or sats.
 - **What Siri hears.** Up to iOS 27.2, Siri reaches an app only through its App Shortcut phrases (`SattleShortcuts.swift`), said nearly as written, and only those that name Sattle: "Ask Sattle", then anything; or "Add a spend in Sattle", "Create a group in Sattle", "My groups in Sattle", then the rest when it asks. A phrase can carry a group or a person Siri already knows from the app, never a new name: "Add someone to Goa trip in Sattle", then "Tanish" when it asks who. A request with everything in one sentence said to Siri itself, or "What can you do in Sattle", still gets "I can't … in Sattle", since no app schema fits splitting bills: once a phrase has started Sattle, the whole sentence is understood. Apple requires the app's name in every app phrase, so to say one without "Sattle", make a personal shortcut in the Shortcuts app from Sattle's action and name it ("Split a bill"). Whole requests come with iOS 27.3's Siri AI developer preview, for intents marked as tools (Xcode 27.3), in development and internal TestFlight builds only.
 
+### Scanning a bill
+
+In a group kept in rupees, the small camera on the group's cover, beside **Add people**, opens the camera (`bill/ScanCamera.tsx`), with the phone's photos and files on either side of the button. One tap, and a new expense opens with the bill on it, on **Split by item** (`ui/ItemSplit.tsx`): each thing on it as a line with its price, and GST, a service charge, a discount and the round off under them. What's left is to tap who had what, and **Everyone had them** takes the rest. The charges go by what each person had (`bill/shareBill.ts`), and it saves as an exact split of the total: the server keeps what each person owes, not the lines. Split by item has a small camera of its own, to scan again or to put a second bill after the first. Two bills stay two, each with its own taxes on its own lines (`bill/itemised.ts`). The first time on a device, a notice says that this is new and gets things wrong.
+
+- **On the phone.** The picture and what it says never leave it, and the picture is deleted once it has been read. The phone's own parts do the work: Vision on an iPhone, and on Android the text recognition in Google Play services, which fetches it the first time. So the app hardly grows. `modules/bill-scanner` is the layer over them, and says only which words are where. Where it can't be done there's no camera to tap (`supported`): on an Android phone with no Google Play services, or one too old, and in a browser. A phone with no camera of its own still has its photos and files to read.
+- **What the words come to.** `bill/readBill.ts` makes a bill of them, the same for both phones. Indian bills come in a hundred layouts, so it leans on none of them, only on what they share: a bill adds up. How many times what one costs is the amount, the items come to the subtotal, and the items and charges to the total. That says which figure on a row is the price, and whether GST is on top or in the prices already, and it lets a digit be put right that can only have been misread. Google's reader doesn't know the rupee sign, so on a screenshot of an app's order ₹553 can come back as 7553, and `bill/signs.ts` finds the readings that make both of the bill's sums come out. A bill that can't be made to add up is shown as it was read, and the page says by how much it's off. Several photos chosen together are one long bill, in any order and with rows on two of them, or a bill each, or some of both (`readBills`): what adds up goes together, and one that doesn't add up is still shown. Before any of that, `bill/rows.ts` puts the rows back together, from a page that leans, was photographed at an angle, or curls.
+- **Its tests** are bills typed out as text (`bill/typedBill.ts`), with made-up names. When one is read wrong, type it out there first, then change the rule. Real bills have people's names, numbers and tables on them, and don't belong in the repository.
+- **From another app.** A photo or a PDF of a bill can be shared with Sattle and is read the same way, once it's known which group it's for (`ui/WidgetAsk.tsx`). An iPhone offers the app for every image and PDF, by `CFBundleDocumentTypes` in `app.json`. Android has it on the share list only for someone with a group in rupees, on a phone that can scan (`offerShare`).
+- **Invites.** The same camera takes a group's QR code, the one under **Add people**, and opens the group's link as a tap on it would (`bill/invite.ts`). **Join a group** has a small camera for that alone. A bill can have a QR code of its own, so only a link on one of the app's own sites counts.
+- **Its own camera screen.** The phones have document scanners of their own, and the first version used them. Neither can have a button put on it, for a photo or a PDF that's there already, both make a page to review of every picture, and Google's stops answering on some phones with Android 16 (googlesamples/mlkit issue 1065). With its own, one tap takes the picture and it's read.
+- **What's reported.** How a scan went, how many lines it had, whether they added up and how long it took. Never a name or an amount. On Android, Google's libraries tell Google about the scan as well: the phone, how long it took and any error, but not the picture or its words. The privacy policy says so, and Play's Data safety form has to: **Device or other IDs**, and **Diagnostics** under App info and performance, collected, encrypted in transit, for analytics, and optional, since only scanning does it.
+
+### Home screen widgets
+
+There are two on both phones: **Add expense**, which opens a new expense, and **Scan bill**, which opens the camera. Each is one button and shows nothing of anyone's, so there's nothing to fetch and nothing that goes out of date. With more than one group it could be for, the app asks which, the one used last first. **Account**, **Widgets** says how to add them, and on Android puts one on the home screen.
+
+A widget opens the app on a link, `sattle://add-expense` or `sattle://scan-bill` (`widgets/links.ts`). Android's share list does the same with `sattle://shared-bill`. No phone is told that the app takes these, so a web page can't open it with one.
+
+- **Android** has them in `modules/home-widgets`. A phone knows the widgets on its home screen by the class names of the two receivers, so renaming one takes that widget away from everyone who has it.
+- **On an iPhone** they're a program of their own inside the app, `ios-widgets`, which `plugins/withIosWidgets` adds to the project. It's signed with a profile of its own: see [Releasing the iOS app](#releasing-the-ios-app).
+
 ### Usage statistics
 
 The server keeps a record of how the app is used, in one table, `analytics_events`, in a database of its own, `analytics.db` (`ANALYTICS_DATABASE_PATH`), which the admin site reads. Nothing in the app shows it. It used to be a table in `sattle.db`; migration 030 dropped that table and its rows, and the new file started empty. It's apart because it takes a row for nearly every request: its writes don't wait on the disk the way a payment's do (`PRAGMA synchronous = NORMAL`, so a power cut can lose its last few seconds, never a payment), the admin site's long reads of it can't hold back `sattle.db`'s checkpoints, and it can be emptied or lost without touching anything else. It isn't backed up. One row per thing that happened, with who was signed in when someone was, which install and session it was in, and when, by the device's clock and by the server's:
@@ -682,7 +730,7 @@ The run then does the whole release:
 
 `just android-release` builds the same signed APK and AAB on your own machine, into `dist-android/`, without bumping, tagging or uploading anything; `scripts/android-release.sh` lists its inputs.
 
-Release builds go through R8, which drops the Java and Kotlin code nothing reaches and renames the rest, and drops unused resources too (`expo-build-properties` in `app.json`). Play asks for this: below 25% obfuscated, an app can lose visibility on Play. The AAB carries R8's mapping file, so Play reads crash reports with the real names without any upload of ours. Native code that finds a class by its name needs a keep rule, under `extraProguardRules` in the same plugin; none does today. A debug build skips R8, so after adding a native module, run a release APK on a phone. That can't check `modules/in-app-updates`: Play answers only a copy it installed, and when the module fails the app carries on with no update prompts, so a break there would go unnoticed. Check it from Play instead, as [Android updates](#android-updates) says: install one release from `internal`, publish a second there, and see that the first offers it. Do this before promoting the first release built with R8 to `production`, and again after changing the module or its Play library. Play also flags deprecated edge-to-edge calls such as `Window.setStatusBarColor`. Those left after R8 are in React Native's own window setup and `expo-navigation-bar`, which Android 14 and older need to draw behind the system bars and Android 15 ignores, and in a Material date picker that no screen opens (`@expo/log-box` brings Material in, and Material's own layouts keep the class). There is nothing in the app to change.
+Release builds go through R8, which drops the Java and Kotlin code nothing reaches and renames the rest, and drops unused resources too (`expo-build-properties` in `app.json`). Play asks for this: below 25% obfuscated, an app can lose visibility on Play. The AAB carries R8's mapping file, so Play reads crash reports with the real names without any upload of ours. Native code that finds a class by its name needs a keep rule, under `extraProguardRules` in the same plugin, or in the module that needs it: `modules/bill-scanner/android/consumer-rules.pro` has the one for Google's readers, which without it fail in a release build only. A debug build skips R8, so after adding a native module, run a release APK on a phone. That can't check `modules/in-app-updates`: Play answers only a copy it installed, and when the module fails the app carries on with no update prompts, so a break there would go unnoticed. Check it from Play instead, as [Android updates](#android-updates) says: install one release from `internal`, publish a second there, and see that the first offers it. Do this before promoting the first release built with R8 to `production`, and again after changing the module or its Play library. Play also flags deprecated edge-to-edge calls such as `Window.setStatusBarColor`. Those left after R8 are in React Native's own window setup and `expo-navigation-bar`, which Android 14 and older need to draw behind the system bars and Android 15 ignores, and in a Material date picker that no screen opens (`@expo/log-box` brings Material in, and Material's own layouts keep the class). There is nothing in the app to change.
 
 Every pull request gets a release build too, from the `android-build` workflow, so a change that breaks the release shows up before anything is tagged. It needs no secrets, only the two `EXPO_PUBLIC_*` addresses: the APK is signed with the debug key and kept on the run for 7 days as `sattle-pr-<number>.apk`. That APK installs on a phone, but not over a copy from Play.
 
@@ -713,16 +761,19 @@ Nothing marks a build sent to `internal` as internal-only, so App Store Connect 
 
 Run on its own, `gh workflow run ios-release.yml -f target=internal` uploads `main` as the newest tag's version, as the Android release's `none` does. App Store Connect takes that only while the version hasn't been released; after that, publish a new one.
 
-`just ios-release` does the same from a Mac: it regenerates `ios/` with `expo prebuild --clean`, archives a Release build into `dist-ios/`, and uploads it, signed and sent through the Apple account Xcode is signed in to. The archive stays there, so Xcode's Organizer can upload it by hand if the upload fails. `UPLOAD=0` exports the `.ipa` there instead. `INTERNAL_ONLY=1` marks the build for internal testing (Xcode's `testFlightInternalTestingOnly`), so App Store Connect lets it reach internal TestFlight testers only, never an external group or the App Store: the way to try a branch on real phones. `scripts/ios-release.sh` lists its inputs. It deletes and regenerates `apps/mobile/ios` and builds with a DerivedData folder of its own, so build nothing else from that folder while it runs, in Xcode or with `just ios`: two builds there at once pull files out from under each other. Every iOS build needs Xcode 27 or later, and `just ios`, `just ios-install` and the script stop with an error on an older one: Siri's App Intents (`apps/mobile/app-intents`) use the iOS 27 SDK, and Expo 58's prebuilt modules are built with Xcode 27's Swift. Every pull request also builds the app for the simulator, from the `ios-build` workflow on the same image as the release, and checks that Siri's actions made it into the app. It needs no secrets and signs nothing.
+`just ios-release` does the same from a Mac: it regenerates `ios/` with `expo prebuild --clean`, archives a Release build into `dist-ios/`, and uploads it, signed and sent through the Apple account Xcode is signed in to. The archive stays there, so Xcode's Organizer can upload it by hand if the upload fails. `UPLOAD=0` exports the `.ipa` there instead. `INTERNAL_ONLY=1` marks the build for internal testing (Xcode's `testFlightInternalTestingOnly`), so App Store Connect lets it reach internal TestFlight testers only, never an external group or the App Store: the way to try a branch on real phones. `scripts/ios-release.sh` lists its inputs. It deletes and regenerates `apps/mobile/ios` and builds with a DerivedData folder of its own, so build nothing else from that folder while it runs, in Xcode or with `just ios`: two builds there at once pull files out from under each other. Every iOS build needs Xcode 27 or later, and `just ios`, `just ios-install` and the script stop with an error on an older one: Siri's App Intents (`apps/mobile/app-intents`) use the iOS 27 SDK, and Expo 58's prebuilt modules are built with Xcode 27's Swift. Every pull request also builds the app for the simulator, from the `ios-build` workflow on the same image as the release, and checks that Siri's actions and the Home Screen widgets made it into the app. It needs no secrets and signs nothing.
 
 The app's team is `ios.appleTeamId` in `app.json`, and its bundle ID is `tech.sattle.app`, under a domain we own. Android stays `com.chanakya.sattle`, since a published Play app can't change its package; App Store Connect fixes the bundle ID the same way once the app is made there. The runner has no Xcode account, so it signs by hand: the certificate and profile go into a keychain made for the run and deleted after it, and `plugins/withIosReleaseSigning` points the app target's Release signing at three build settings that the script sets only when it is given `PROVISIONING_PROFILE`. CocoaPods' targets never see them, since a library handed a provisioning profile fails the build. The runner is GitHub's `xcode-27` image and builds with Xcode 27.2 (`XCODE` in the workflow), the newest it has; the image's default is 27.1.
 
-What it needs from the repository. Until all six secrets are set, a publish leaves iOS out with a notice:
+The Home Screen widgets (`apps/mobile/ios-widgets`) are a program of their own inside the app, an app extension with the bundle ID `tech.sattle.app.widgets`, and `plugins/withIosWidgets` adds it to the project. Apple wants it signed with a provisioning profile of its own. Where Xcode signs by itself, as `just ios-release` does, it makes that one too. Signed by hand, the script takes it as `WIDGETS_PROVISIONING_PROFILE`, which the workflow has from `IOS_WIDGETS_PROFILE_BASE64`. Without it the app is still released, but with no widgets in it: the run says so in a warning, and the script leaves them out of the project (`SATTLE_IOS_WIDGETS=0` to `expo prebuild`). Such an update turns the widgets people already have on their Home Screens into blank cards, until a version has them again, so once one has shipped with the widgets, from a Mac too, the secret has to be set. App Store Connect wants the widgets' version and build number to be the app's, so the script sets both, and it stops before the upload if the archive doesn't have the widgets it should.
+
+What it needs from the repository. Until all of the secrets but the widgets' are set, a publish leaves iOS out with a notice:
 
 | | Name | For |
 | --- | --- | --- |
 | Secrets | `IOS_DIST_CERT_P12_BASE64`, `IOS_DIST_CERT_PASSWORD` | An Apple Distribution certificate with its private key, exported from Keychain Access as a `.p12`, then `base64 -i cert.p12 \| pbcopy`. |
 | Secret | `IOS_PROFILE_BASE64` | An App Store provisioning profile for `tech.sattle.app`, base64 the same way. Make it after the App ID has Associated Domains turned on, which Xcode does on the first signed build from a Mac, or the build fails on the entitlement. |
+| Secret, optional | `IOS_WIDGETS_PROFILE_BASE64` | The same for the widgets: an App Store provisioning profile for `tech.sattle.app.widgets`, made with the same certificate. The App ID needs no capabilities. Without this secret the app is released with no widgets. |
 | Secrets | `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` | An App Store Connect API key with the App Manager role (Users and Access, Integrations), for the upload and for sending the build on. `ASC_KEY_P8` is the text of the `.p8` file. |
 | Variables | `EXPO_PUBLIC_API_URL`, `EXPO_PUBLIC_APP_URL` | The same two as the Android release. |
 

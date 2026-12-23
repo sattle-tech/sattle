@@ -68,6 +68,7 @@ jobs:
           IOS_DIST_CERT_P12_BASE64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
           IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
           IOS_PROFILE_BASE64: ${{ secrets.IOS_PROFILE_BASE64 }}
+          IOS_WIDGETS_PROFILE_BASE64: ${{ secrets.IOS_WIDGETS_PROFILE_BASE64 }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
@@ -84,6 +85,8 @@ jobs:
           fi
           for name in "${missing[@]}"; do echo "::error::Missing GitHub secret $name"; done
           [ "${#missing[@]}" -eq 0 ]
+          # The Home Screen widgets are signed with a profile of their own. The app can go out without them.
+          [ -n "$IOS_WIDGETS_PROFILE_BASE64" ] || echo "::warning::IOS_WIDGETS_PROFILE_BASE64 isn't set, so this build has no Home Screen widgets. Anyone who has one from an earlier build is left with a blank card."
 
       - name: Check app config
         if: steps.secrets.outputs.skip != 'true'
@@ -157,13 +160,14 @@ jobs:
           IOS_DIST_CERT_P12_BASE64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
           IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
           IOS_PROFILE_BASE64: ${{ secrets.IOS_PROFILE_BASE64 }}
+          IOS_WIDGETS_PROFILE_BASE64: ${{ secrets.IOS_WIDGETS_PROFILE_BASE64 }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: |
           set -e
           # The runner has no Xcode account to sign with, so the Apple Distribution certificate
-          # goes into a keychain of its own and the App Store profile beside it, and the app
-          # target is signed by hand with them (plugins/withIosReleaseSigning).
+          # goes into a keychain of its own and the App Store profiles beside it, and the app and
+          # its widgets are signed by hand with them (plugins/withIosReleaseSigning, withIosWidgets).
           KEYCHAIN="$RUNNER_TEMP/sattle-signing.keychain-db"
           KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
           echo "$IOS_DIST_CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/dist.p12"
@@ -175,14 +179,22 @@ jobs:
           security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
           rm "$RUNNER_TEMP/dist.p12"
 
-          echo "$IOS_PROFILE_BASE64" | base64 --decode > "$RUNNER_TEMP/sattle.mobileprovision"
-          UUID=$(security cms -D -i "$RUNNER_TEMP/sattle.mobileprovision" | plutil -extract UUID raw -)
-          # Xcode 16 and later read profiles from UserData; older ones from MobileDevice.
-          for dir in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" "$HOME/Library/MobileDevice/Provisioning Profiles"; do
-            mkdir -p "$dir"
-            cp "$RUNNER_TEMP/sattle.mobileprovision" "$dir/$UUID.mobileprovision"
-          done
-          echo "PROVISIONING_PROFILE=$UUID" >> "$GITHUB_ENV"
+          # Installs a profile, and names it to scripts/ios-release.sh as the input $1.
+          install_profile() {
+            local file="$RUNNER_TEMP/$1.mobileprovision" uuid dir
+            echo "$2" | base64 --decode > "$file"
+            uuid=$(security cms -D -i "$file" | plutil -extract UUID raw -)
+            # Xcode 16 and later read profiles from UserData; older ones from MobileDevice.
+            for dir in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" "$HOME/Library/MobileDevice/Provisioning Profiles"; do
+              mkdir -p "$dir"
+              cp "$file" "$dir/$uuid.mobileprovision"
+            done
+            echo "$1=$uuid" >> "$GITHUB_ENV"
+          }
+          install_profile PROVISIONING_PROFILE "$IOS_PROFILE_BASE64"
+          if [ -n "$IOS_WIDGETS_PROFILE_BASE64" ]; then
+            install_profile WIDGETS_PROVISIONING_PROFILE "$IOS_WIDGETS_PROFILE_BASE64"
+          fi
 
           # The App Store Connect key uploads the build.
           printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
@@ -196,14 +208,15 @@ jobs:
           EXPO_PUBLIC_APP_URL: ${{ vars.EXPO_PUBLIC_APP_URL || secrets.EXPO_PUBLIC_APP_URL }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-        # VERSION_NAME, BUILD_NUMBER, PROVISIONING_PROFILE and ASC_KEY_PATH come from the steps above.
+        # VERSION_NAME, BUILD_NUMBER, PROVISIONING_PROFILE, WIDGETS_PROVISIONING_PROFILE if there is one,
+        # and ASC_KEY_PATH come from the steps above.
         run: scripts/ios-release.sh
 
       - name: Remove Signing Material
         if: always() && steps.secrets.outputs.skip != 'true'
         run: |
           security delete-keychain "$RUNNER_TEMP/sattle-signing.keychain-db" 2>/dev/null || true
-          rm -f "$RUNNER_TEMP"/AuthKey_*.p8 "$RUNNER_TEMP/sattle.mobileprovision"
+          rm -f "$RUNNER_TEMP"/AuthKey_*.p8 "$RUNNER_TEMP"/*.mobileprovision
 
   # Sends the uploaded build on, once Apple has processed it: to TestFlight's internal testers,
   # to its external testers through Beta App Review, or to App Review for the App Store
