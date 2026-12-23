@@ -39,7 +39,7 @@
  * at, and what Reduce Motion leaves out.
  */
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
   Animated,
@@ -315,8 +315,9 @@ export function Coachmarks({ steps, at, onAt, onEnd, scroller, delay = 0, onShow
     return () => loop.stop();
   }, [reduce, shown, pulse]);
 
-  // Escape ends it, rather than closing the sheet under it, which listens for the key too.
-  useEffect(() => {
+  // Escape ends it, rather than closing the sheet under it, which listens for the key too. Listening
+  // by the time it's on the screen, for a key pressed as soon as it's seen.
+  useLayoutEffect(() => {
     if (!shown || Platform.OS !== 'web' || typeof window === 'undefined') return;
     const key = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
