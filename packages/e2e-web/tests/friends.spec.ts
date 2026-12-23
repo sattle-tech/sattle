@@ -1067,21 +1067,22 @@ test.describe('putting friends in a group', () => {
     await page.getByPlaceholder('Name your group').fill('Trek');
     const chips = page.getByRole('button', { name: /^Add (Aman|Riya|Kabir|Zoya|Dev|Neha)$/ });
     await expect(chips).toHaveCount(6);
-    /** The middle of the lowest chip: adding a name pushes the row above it down to where this one is. */
-    const lowest = async () => {
-      const boxes = await Promise.all((await chips.all()).map((chip) => chip.boundingBox()));
-      const { x, y, width, height } = boxes.reduce((low, box) => (box!.y > low!.y ? box : low))!;
-      return [x + width / 2, y + height / 2] as const;
-    };
+    const middles = async () =>
+      (await Promise.all((await chips.all()).map((chip) => chip.boundingBox()))).map(
+        (box) => [box!.x + box!.width / 2, box!.y + box!.height / 2] as const
+      );
     const removes = page.getByRole('button', { name: /^Remove / });
-    const at = await lowest();
+    // The lowest chip: adding a name pushes the row above it down to where this one is.
+    const at = (await middles()).reduce((low, chip) => (chip[1] > low[1] ? chip : low));
     await page.mouse.click(...at);
     await page.waitForTimeout(80);
     await page.mouse.click(...at);
     await expect(removes).toHaveCount(1);
     await expect(chips).toHaveCount(5);
-    // One somewhere else is another friend, however soon after.
-    await page.mouse.click(...(await lowest()));
+    // One somewhere else is another friend, however soon after. The furthest: how the rest wrap is
+    // up to the font, and with some of them the lowest is in the same place again.
+    const away = (chip: readonly [number, number]) => Math.hypot(chip[0] - at[0], chip[1] - at[1]);
+    await page.mouse.click(...(await middles()).reduce((far, chip) => (away(chip) > away(far) ? chip : far)));
     await expect(removes).toHaveCount(2);
   });
 
