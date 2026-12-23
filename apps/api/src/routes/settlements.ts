@@ -5,11 +5,12 @@ import { SattleError, canUndo, settledByMarking } from '@sattle/core';
 
 import type { AppEnv, Ctx } from '../context';
 import { transaction } from '../db';
+import { undoesToo } from '../friends';
 import { minor, parse } from '../http';
 import { receivable } from '../payments';
 import { idempotency } from '../middleware';
 import { applyProof, ProofBody, readPreimage } from '../proof';
-import { checkNoPaymentUnderWay, checkPayer, checkSettlement, inProgressFor, newSettlement } from '../settlementRules';
+import { checkNoPaymentUnderWay, checkPayer, checkSettlement, inProgressFor, newSettlement, shownTo } from '../settlementRules';
 
 const SettlementBody = z.object({
   fromMemberId: z.string(),
@@ -28,14 +29,15 @@ export function settlementRoutes({ db, repo, payments }: Ctx) {
 
   r.get('/groups/:id/settlements', (c) => {
     const g = repo.groupForUser(c.req.param('id'), c.get('user').id);
-    return c.json(repo.settlements(g.id));
+    const me = repo.memberForUser(g.id, c.get('user').id)!;
+    return c.json(repo.settlements(g.id).map((s) => shownTo(me, s)));
   });
 
   r.get('/settlements/:id', (c) => {
     const s = repo.settlement(c.req.param('id'));
     if (!s) throw new SattleError('not_found', 'That payment doesn’t exist.');
-    repo.groupForUser(s.groupId, c.get('user').id);
-    return c.json(s);
+    const g = repo.groupForUser(s.groupId, c.get('user').id);
+    return c.json(shownTo(repo.memberForUser(g.id, c.get('user').id)!, s));
   });
 
   r.post('/groups/:id/settlements', once, async (c) => {
@@ -92,7 +94,11 @@ export function settlementRoutes({ db, repo, payments }: Ctx) {
    * payment the payer's side or a shared link said went through. It no longer
    * counts, so what it paid is owed again, and the history keeps both it and
    * its undoing. Only the payer, the person owed, or whoever recorded it may
-   * (canUndo). Returns the Settlement, `undone`.
+   * (canUndo). One settled together with others (Settlement.batchId) was one
+   * payment, so the others are undone with it, except any that aren't theirs
+   * to undo (undoesToo). One of those undone already is no reason to leave the
+   * rest: the other person may have undone only what they could. Returns the
+   * Settlement, `undone`.
    *   paid over Lightning                     → 409 conflict: the money moved
    *   a Lightning payment not settled         → 409 conflict: nothing to undo
    *   not one of those three                  → 400 invalid_input
@@ -104,14 +110,17 @@ export function settlementRoutes({ db, repo, payments }: Ctx) {
       const s = repo.settlement(c.req.param('id'));
       if (!s) throw new SattleError('not_found', 'That payment doesn’t exist.');
       repo.groupForUser(s.groupId, user.id);
-      if (s.status === 'undone') return s;
+      const members = repo.members(s.groupId);
+      const already = s.status === 'undone';
+      // With more settled along with it, the two in it still take back whatever of that stands.
+      if (already && !(s.batchId && canUndo({ ...s, status: 'manually_confirmed' }, members, user.id))) return s;
       if (s.status === 'confirmed') {
         throw new SattleError('conflict', 'A payment over Lightning can’t be undone. The money has already moved.');
       }
-      if (s.status !== 'manually_confirmed') {
+      if (!already && s.status !== 'manually_confirmed') {
         throw new SattleError('conflict', 'This payment hasn’t been settled, so there’s nothing to undo.');
       }
-      if (!canUndo(s, repo.members(s.groupId), user.id)) {
+      if (!already && !canUndo(s, members, user.id)) {
         // Someone who marked it may have been removed since; the two in it never are.
         const marker = s.recordedByMemberId && ![s.fromMemberId, s.toMemberId].includes(s.recordedByMemberId)
           ? repo.member(s.recordedByMemberId)
@@ -124,10 +133,13 @@ export function settlementRoutes({ db, repo, payments }: Ctx) {
           } can undo this.`
         );
       }
-      repo.undoSettlement(s.id, repo.memberForUser(s.groupId, user.id)!.id);
+      for (const each of s.batchId ? repo.settlementsInBatch(s.batchId) : [s]) {
+        const by = undoesToo(repo, s, each, user.id);
+        if (by) repo.undoSettlement(each.id, by);
+      }
       return repo.settlement(s.id)!;
     });
-    return c.json(settlement);
+    return c.json(shownTo(repo.memberForUser(settlement.groupId, user.id)!, settlement));
   });
 
   /**

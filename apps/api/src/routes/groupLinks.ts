@@ -141,6 +141,7 @@ export function groupLinkRoutes({ db, repo, payments, wallets }: Ctx) {
         ...(upiHere(g, d.toMemberId) ? { upi: true } : {}),
         ...(members.get(d.toMemberId)!.claimedByUserId ? { markable: true as const } : {}),
       })),
+      ...(g.pair ? { pair: true as const } : {}),
     };
   };
 

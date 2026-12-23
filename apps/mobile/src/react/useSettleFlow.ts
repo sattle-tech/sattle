@@ -57,6 +57,11 @@
  * Nothing is asked again behind that: a UPI ID changed in that minute can be
  * the one shown. Saying it was paid still goes to the server, which refuses a
  * debt that's gone or a payee with no UPI ID.
+ *
+ * From a friend's page it can be everything the two of them owe each other
+ * (`together`): then `debt` is the difference, paid to the friend as they are
+ * in one of those groups, and it settles every debt in it or none. There's no
+ * part of that, and no invoice for it, since an invoice is for one debt.
  */
 
 import * as Clipboard from 'expo-clipboard';
@@ -71,6 +76,7 @@ import {
   TERMINAL_STATUSES,
   upiPayUri,
   type Debt,
+  type DebtToSettle,
   type Member,
   type PayWays,
   type Rail,
@@ -78,6 +84,7 @@ import {
   type SettlementOptions,
   type UpiOutcome,
   type UpiPayee,
+  type UpiReceipt,
 } from '@sattle/core';
 import { analytics } from '../analytics/analytics';
 import type { SattleClient } from '../client/SattleClient';
@@ -91,6 +98,7 @@ import type { UpiApp } from '../upi/upiApps';
 import { warmUpiApps } from '../upi/warmUpiApps';
 import { useActionKeys, useClient, usePaymentModeAnswer, useWallet } from './SattleProvider';
 import { useBackFromUpi } from './useBackFromUpi';
+import { useSettleTogether } from './useSettleTogether';
 
 export type SettleStep = 'choosing' | 'entering_address' | 'paying' | 'done' | 'upi' | 'upi_copied' | 'upi_ask';
 
@@ -129,7 +137,7 @@ export interface SettleFlow {
   savePayoutAddress: (raw: string) => Promise<void>;
   clearError: () => void;
   /** The group's link, worded to invite the recipient. Throws if it can't; nothing else in the flow changes. */
-  createInvite: (groupName: string) => Promise<{ url: string; message: string; sentNote: string }>;
+  createInvite: () => Promise<{ url: string; message: string; sentNote: string }>;
   /** Set on the `upi` step. */
   upi: UpiSession | null;
   /**
@@ -200,13 +208,21 @@ export function groupLinkUrl(link: { token: string }): string {
   return `${APP_URL}${groupLinkPath(link.token)}`;
 }
 
-export function useSettleFlow(debt: Debt, members: Member[], groupName: string, currency: string): SettleFlow {
+/** `groupName` is absent for what's in no group: between two friends (Group.pair), or in several groups at once. */
+export function useSettleFlow(
+  debt: Debt,
+  members: Member[],
+  groupName: string | undefined,
+  currency: string,
+  together?: readonly DebtToSettle[]
+): SettleFlow {
   const client = useClient();
   const appData = useAppData();
   const wallet = useWallet();
   // A retry after a network error reuses the attempt's key, so a payment
   // whose response was lost isn't started twice.
   const keys = useActionKeys();
+  const settleTogether = useSettleTogether();
   const { mode, pending } = usePaymentModeAnswer();
   const ways = usePayWays(currency);
 
@@ -241,13 +257,14 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [upiApp.back]);
 
-  const options = useMemo(
-    () =>
-      recipient
-        ? resolveSettlementOptions({ recipient, walletAvailable: wallet.isAvailable, mode, currency, ways })
-        : null,
-    [recipient, wallet.isAvailable, mode, currency, ways]
-  );
+  const allAtOnce = together !== undefined;
+  const options = useMemo(() => {
+    if (!recipient) return null;
+    const ask = { recipient, walletAvailable: wallet.isAvailable, mode, currency };
+    if (!allAtOnce) return resolveSettlementOptions({ ...ask, ways });
+    // With no way to pay them here it can still be marked, which is all there would be to do about it.
+    return { rails: resolveSettlementOptions({ ...ask, ways: { ...ways, lightning: false } }).rails };
+  }, [recipient, wallet.isAvailable, mode, currency, ways, allAtOnce]);
 
   // The step Pay by UPI opens, read ahead while the options are being read: who to pay, and the
   // phone's apps. The group's screen asked too, but may have been up a while since.
@@ -261,7 +278,7 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
 
   const sessionFor = (payee: UpiPayee, apps: UpiApp[] | null, paid: number): UpiSession => ({
     payee,
-    uri: upiPayUri({ upiId: payee.upiId, name: payee.name, amount: paid, note: `Sattle ${groupName}` }),
+    uri: upiPayUri({ upiId: payee.upiId, name: payee.name, amount: paid, note: groupName ? `Sattle ${groupName}` : 'Sattle' }),
     apps,
     outcome: null,
   });
@@ -292,6 +309,19 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
         )
       );
     }
+  };
+
+  /** Tells the server it was paid by UPI, for all of it when it's several debts. Nothing else in the sheet differs. */
+  const reportPaid = async (receipt: UpiReceipt) => {
+    if (together) return onUpdate(await settleAll(receipt));
+    const input = { ...pick(paying), ...receipt };
+    onUpdate(await keys.run('upi-paid', input, (k) => client.reportUpiPayment(input, k)));
+  };
+
+  /** Settles every debt of `together`. Answers with one of them: the one with the receipt, when there is one. */
+  const settleAll = async (receipt?: UpiReceipt) => {
+    const settled = await settleTogether(together!, receipt);
+    return settled.find((s) => s.upi) ?? settled[0]!;
   };
 
   /**
@@ -337,16 +367,13 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
    * app handed back goes with it, so the payment can be found in a statement. Asking again with
    * the same answer, after the server couldn't be reached, is one request and not a second payment.
    */
-  const settleByUpi = async ({ txnId, approvalRef, txnRef, paidWith }: UpiOutcome) => {
-    const input = {
-      ...pick(paying),
+  const settleByUpi = ({ txnId, approvalRef, txnRef, paidWith }: UpiOutcome) =>
+    reportPaid({
       ...(txnId && { txnId }),
       ...(approvalRef && { approvalRef }),
       ...(txnRef && { txnRef }),
       ...(paidWith && { paidWith }),
-    };
-    onUpdate(await keys.run('upi-paid', input, (k) => client.reportUpiPayment(input, k)));
-  };
+    });
 
   const choose = (rail: Rail, paid = debt.amount) =>
     run(async () => {
@@ -377,6 +404,7 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
         return;
       }
       if (rail === 'manual') {
+        if (together) return onUpdate(await settleAll());
         const input = { ...pick(part), note: 'Settled outside the app' };
         onUpdate(await keys.run('settle-manual', input, (k) => client.markSettledManually(input, k)));
         return;
@@ -399,15 +427,12 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
     });
 
   // The app's name only when they were sent to one: "I've paid" out of nowhere names none.
-  const report = async (reference?: string) => {
-    const input = {
-      ...pick(paying),
-      byPayer: true as const,
+  const report = (reference?: string) =>
+    reportPaid({
+      byPayer: true,
       ...(reference && { reference }),
       ...(paidByHand && copiedFor && { paidWith: copiedFor.name }),
-    };
-    onUpdate(await keys.run('upi-paid', input, (k) => client.reportUpiPayment(input, k)));
-  };
+    });
 
   return {
     step,
@@ -500,13 +525,14 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
 
     clearError: () => setError(null),
 
-    createInvite: async (groupName) => {
+    createInvite: async () => {
       if (!recipient) throw new Error('There’s nobody to invite.');
       const { url, sentNote } = await groupLinkToShare(client, debt.groupId);
       return {
         url,
-        message: `${recipient.displayName}, join "${groupName}" on Sattle so I can pay you back. Open this and tap Join: ${url}`,
-        sentNote,
+        message: `${recipient.displayName}, join ${groupName ? `"${groupName}"` : 'me'} on Sattle so I can pay you back. Open this and tap Join: ${url}`,
+        // Between two friends, nobody else can.
+        sentNote: groupName ? sentNote : 'Sent. It works until one of you turns it off.',
       };
     },
   };

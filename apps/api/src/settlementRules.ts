@@ -9,6 +9,7 @@ import {
   isHeldBy,
   isInProgress,
   type Group,
+  type Member,
   type Settlement,
 } from '@sattle/core';
 
@@ -61,6 +62,10 @@ export function inProgressFor(repo: Repo, g: Group, body: Pair) {
     .find((s) => isInProgress(s) && s.fromMemberId === body.fromMemberId && s.toMemberId === body.toMemberId);
 }
 
+/** Whether a payment to or from them is under way in their group. */
+export const isPaying = (repo: Repo, m: Member) =>
+  repo.settlements(m.groupId).some((s) => isInProgress(s) && (s.fromMemberId === m.id || s.toMemberId === m.id));
+
 /**
  * For settling a debt outside Lightning (Mark as settled, a UPI payment, a
  * shared link saying it was paid): not while an invoice for it is out, which
@@ -77,6 +82,19 @@ export function checkNoPaymentUnderWay(repo: Repo, g: Group, body: Pair) {
 
 /** Non-terminal, and not an awaiting_payment whose quote has lapsed. Shared with the app, so it lives in @sattle/core. */
 export { isInProgress };
+
+/** A payment, without what says which others it was settled together with (Settlement.batchId). */
+export const onItsOwn = ({ batchId, batchOf, ...s }: Settlement): Settlement => s;
+
+/**
+ * A payment as this member is shown it: on its own, unless it's theirs. From
+ * the same batchId in two groups, anyone else in both could tell that one of
+ * the two takes a name in each for one person, and nobody is told that
+ * (FriendPrefs). They can still guess it, from two payments at one moment or
+ * with one UPI reference, which a group is shown so anyone can check it.
+ */
+export const shownTo = (m: Member, s: Settlement): Settlement =>
+  s.fromMemberId === m.id || s.toMemberId === m.id ? s : onItsOwn(s);
 
 export function newSettlement(
   g: Group,

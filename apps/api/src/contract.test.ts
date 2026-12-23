@@ -36,6 +36,11 @@ describe('auth boundary', () => {
     expect((await call('GET', '/sync')).status).toBe(401);
     expect((await call('GET', '/me/wallet')).status).toBe(401);
     expect((await call('GET', '/me/default-group')).status).toBe(401);
+    expect((await call('GET', '/me/friends')).status).toBe(401);
+    expect((await call('PUT', '/me/friends', { people: [['m-goa-om']] })).status).toBe(401);
+    expect((await call('POST', '/pairs', { currency: 'INR', memberId: 'm-goa-om' })).status).toBe(401);
+    expect((await call('POST', '/settlements/together', { debts: [] })).status).toBe(401);
+    expect((await call('PUT', '/groups/g-flat/me', { memberId: 'm-flat-om' })).status).toBe(401);
     expect((await call('GET', '/assistant/balance')).status).toBe(401);
     expect((await call('POST', '/assistant/spend', { text: 'dinner 600' })).status).toBe(401);
     expect((await call('POST', '/assistant/ask', { text: 'how much do I owe' })).status).toBe(401);
@@ -56,7 +61,7 @@ describe('migrations', () => {
   it('records each applied file once', () => {
     const { db } = setup();
     const rows = db.prepare('SELECT name FROM schema_migrations ORDER BY name').all() as { name: string }[];
-    expect(rows.map((r) => r.name)).toEqual(['001_init.sql', '002_pay_links.sql', '003_wallet_connections.sql', '004_payment_hash.sql', '005_invites.sql', '006_nostr_ledger.sql', '007_expense_changes.sql', '008_group_links.sql', '009_group_invites.sql', '010_address_owner.sql', '011_unique_payment_hash.sql', '012_address_invoices.sql', '013_receive_address.sql', '014_upi.sql', '015_join_requests.sql', '016_one_group_link.sql', '017_take_over.sql', '018_nostr_sign_in.sql', '019_history.sql', '020_upi_from_pay_links.sql', '021_upi_reported.sql', '022_simplify_debts.sql', '023_join_without_yes.sql', '024_analytics.sql', '025_join_from_more_devices.sql', '026_mark_paid_from_group_links.sql', '027_group_log.sql', '028_group_creator.sql', '029_expense_changes_by_group.sql', '030_analytics_moved.sql', '031_settle_at_once.sql', '032_no_upi_claims.sql', '033_default_group.sql']);
+    expect(rows.map((r) => r.name)).toEqual(['001_init.sql', '002_pay_links.sql', '003_wallet_connections.sql', '004_payment_hash.sql', '005_invites.sql', '006_nostr_ledger.sql', '007_expense_changes.sql', '008_group_links.sql', '009_group_invites.sql', '010_address_owner.sql', '011_unique_payment_hash.sql', '012_address_invoices.sql', '013_receive_address.sql', '014_upi.sql', '015_join_requests.sql', '016_one_group_link.sql', '017_take_over.sql', '018_nostr_sign_in.sql', '019_history.sql', '020_upi_from_pay_links.sql', '021_upi_reported.sql', '022_simplify_debts.sql', '023_join_without_yes.sql', '024_analytics.sql', '025_join_from_more_devices.sql', '026_mark_paid_from_group_links.sql', '027_group_log.sql', '028_group_creator.sql', '029_expense_changes_by_group.sql', '030_analytics_moved.sql', '031_settle_at_once.sql', '032_no_upi_claims.sql', '033_default_group.sql', '034_friends.sql']);
     // The other two databases keep their own.
     const names = (kind: 'analytics' | 'messages') =>
       (openDb(':memory:', kind).prepare('SELECT name FROM schema_migrations ORDER BY name').all() as { name: string }[]).map((r) => r.name);

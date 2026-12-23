@@ -1,7 +1,8 @@
 /**
  * GET /sync: everything the app's main screens show, in one answer (SyncView):
  * who the user is, each of their groups whole, the groups they've asked to
- * join, their UPI ID, and their default group.
+ * join, their UPI ID, their default group, and what they've said about their
+ * friends.
  *
  * The app keeps a copy and opens on it (apps/mobile/src/data/AppData.ts), and
  * asks here again behind it: at launch, every few seconds while a screen with
@@ -10,8 +11,8 @@
  *
  * Every part is built by the same function as the route that answers it on
  * its own (GET /groups/:id, /members, /expenses, /settlements,
- * /join-requests, /log, /me, /me/upi, /me/join-requests, /me/default-group), so the app shows the same
- * thing either way. sync.test.ts holds them to it, byte for byte. A group's
+ * /join-requests, /log, /me, /me/upi, /me/join-requests, /me/default-group,
+ * /me/friends), so the app shows the same thing either way. sync.test.ts holds them to it, byte for byte. A group's
  * expense changes have no route of their own: GET /groups/:id/history is
  * built from the same rows.
  *
@@ -32,12 +33,31 @@ import { createHash } from 'node:crypto';
 
 import { Hono } from 'hono';
 
-import { SattleError, type Group, type GroupSnapshot, type SyncView } from '@sattle/core';
+import { SattleError, isHeldBy, type Group, type GroupSnapshot, type SyncView } from '@sattle/core';
 
 import type { AppEnv, Ctx } from '../context';
+import { shownTo } from '../settlementRules';
 import { membersOf } from './groups';
 import { joinRequestsOfUser, pendingJoinsOf } from './joining';
 import { upiProfileOf } from './upi';
+
+/** One of `userId`'s groups, whole, as GET /sync answers it. */
+export function snapshotFor(ctx: Ctx, group: Group, userId: string): GroupSnapshot {
+  const { repo } = ctx;
+  const members = membersOf(ctx, group.id);
+  const me = members.find((m) => isHeldBy(m, userId))!;
+  return {
+    group,
+    members,
+    expenses: repo.expenses(group.id),
+    settlements: repo.settlements(group.id).map((s) => shownTo(me, s)),
+    // App builds up to v0.2.9 read this on every debt row and crash without it. Nothing makes claims any more.
+    upiClaims: [],
+    pendingJoins: pendingJoinsOf(repo, group.id, userId),
+    log: repo.groupLog(group.id),
+    changes: repo.expenseChanges(group.id),
+  };
+}
 
 export function syncRoutes(ctx: Ctx) {
   const { repo, wallets } = ctx;
@@ -61,22 +81,11 @@ export function syncRoutes(ctx: Ctx) {
     const user = c.get('user');
     const view: SyncView = {
       user,
-      groups: groupsFor(user.id, c.req.queries('group')).map((group): GroupSnapshot => {
-        return {
-          group,
-          members: membersOf(ctx, group.id),
-          expenses: repo.expenses(group.id),
-          settlements: repo.settlements(group.id),
-          // App builds up to v0.2.9 read this on every debt row and crash without it. Nothing makes claims any more.
-          upiClaims: [],
-          pendingJoins: pendingJoinsOf(repo, group.id, user.id),
-          log: repo.groupLog(group.id),
-          changes: repo.expenseChanges(group.id),
-        };
-      }),
+      groups: groupsFor(user.id, c.req.queries('group')).map((group) => snapshotFor(ctx, group, user.id)),
       joinRequests: joinRequestsOfUser(repo, user.id),
       upiProfile: upiProfileOf(wallets, user.id),
       defaultGroupId: repo.defaultGroupOf(user.id) ?? null,
+      friends: repo.friendPrefs(user.id),
     };
 
     const json = JSON.stringify(view);

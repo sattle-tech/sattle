@@ -28,7 +28,8 @@ import Svg, { Path } from 'react-native-svg';
 import { describeRateSource, formatAmount, formatRate, formatSats, isBitcoin, SattleError, type Quote } from '@sattle/core';
 import { analytics } from '../analytics/analytics';
 import { useBack, useTapped } from './backNavigation';
-import { brandBlue, faceFor, layout, makeStyles, radius, shadow, space, type, useColorMode, useColors } from './theme';
+import { tapIsForShareSheet } from './share';
+import { brandBlue, faceFor, initialsOf, layout, makeStyles, radius, shadow, space, type, useColorMode, useColors } from './theme';
 
 /** The app icon's S, on no background; Logo puts it on its blue tile. */
 const LOGO_MARK = require('../../assets/logo-mark.png');
@@ -411,6 +412,7 @@ export function Sheet({
       <Pressable
         style={s.dialogBackdrop}
         onPress={() => {
+          if (tapIsForShareSheet()) return;
           analytics.tap('Dismiss', { control: 'backdrop' });
           onClose();
         }}
@@ -418,7 +420,7 @@ export function Sheet({
         accessibilityLabel="Close"
       />
       {/* A Modal covers the whole window, past the app's column; the sheet stays as wide as the column, centred under it. */}
-      <View style={s.sheetFrame} pointerEvents="box-none">
+      <View style={s.sheetFrame} pointerEvents="box-none" onStartShouldSetResponderCapture={tapIsForShareSheet}>
         {/* The sheet runs to the bottom edge; what's in it stops above the home indicator, or the keyboard. */}
         <View style={[s.sheet, { paddingBottom: keyboard ? 0 : insets.bottom }]}>
           {children}
@@ -469,12 +471,14 @@ export function SheetBody({
   );
 }
 
-/** Stroked paths on a 24 by 24 grid, for Glyph. */
+const ANDROID = Platform.OS === 'android';
+
+/** Stroked paths on a 24 by 24 grid, for Glyph. Back and more are drawn as each system draws its own. */
 const GLYPHS = {
-  back: 'M15 5l-7 7 7 7',
+  back: ANDROID ? 'M20 12H4M11 5l-7 7 7 7' : 'M15 5l-7 7 7 7',
   close: 'M6 6l12 12M18 6L6 18',
   addPerson: 'M9 4.5a3.5 3.5 0 1 1 0 7a3.5 3.5 0 1 1 0-7M3 20c1-3.5 3.3-5 6-5s5 1.5 6 5M18 8v6M15 11h6',
-  more: 'M5.5 12h.01M12 12h.01M18.5 12h.01',
+  more: ANDROID ? 'M12 5.5v.01M12 12v.01M12 18.5v.01' : 'M5.5 12h.01M12 12h.01M18.5 12h.01',
   plus: 'M12 5v14M5 12h14',
   check: 'M5 12.5l4.5 4.5L19 7',
   link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
@@ -500,20 +504,25 @@ export type GlyphName = keyof typeof GLYPHS;
 export function Glyph({
   name,
   label,
+  track,
   onPress,
   ink,
   on,
   size = 22,
   weight = 2,
+  disabled,
   children,
 }: {
   name: GlyphName;
   label?: string;
+  /** As on Button: what a tap is recorded as when the label holds a name. */
+  track?: string;
   onPress?: () => void;
   ink?: string;
   on?: string;
   size?: number;
   weight?: number;
+  disabled?: boolean;
   /** Drawn over the button's corner: a count. */
   children?: React.ReactNode;
 }) {
@@ -535,12 +544,20 @@ export function Glyph({
   return (
     <Pressable
       onPress={() => {
-        analytics.tap(label ?? name, { control: 'icon' });
+        analytics.tap(track ?? label ?? name, { control: 'icon' });
         onPress();
       }}
+      // Android asks for 48 to tap; the circle, where there is one, stays 44.
+      hitSlop={ANDROID ? 2 : undefined}
+      disabled={disabled}
       accessibilityRole="button"
       accessibilityLabel={label}
-      style={({ pressed }) => [s.glyphBtn, on ? { backgroundColor: on } : null, pressed && { opacity: 0.75 }]}
+      style={({ pressed }) => [
+        s.glyphBtn,
+        on ? { backgroundColor: on } : null,
+        pressed && { opacity: 0.75 },
+        disabled && { opacity: 0.4 },
+      ]}
     >
       {icon}
       {children}
@@ -561,6 +578,7 @@ export function Pill({
   grow,
   track,
   accessibilityLabel,
+  maxFontSizeMultiplier,
 }: {
   label: string;
   onPress?: () => void;
@@ -571,6 +589,8 @@ export function Pill({
   /** As on Button: what a tap is recorded as when the label holds a name. */
   track?: string;
   accessibilityLabel?: string;
+  /** As on Text: how far it follows the phone's text size, for a row of them with nowhere to go. */
+  maxFontSizeMultiplier?: number;
 }) {
   const color = useColors();
   const s = useStyles();
@@ -596,34 +616,42 @@ export function Pill({
       {busy ? (
         <ActivityIndicator color={primary ? color.onAccent : color.ink} />
       ) : (
-        <Text style={[s.pillLabel, primary && { color: color.onAccent }]}>{label}</Text>
+        <Text style={[s.pillLabel, primary && { color: color.onAccent }]} maxFontSizeMultiplier={maxFontSizeMultiplier}>
+          {label}
+        </Text>
       )}
     </Pressable>
   );
 }
 
+/** What a toast says. `failed`: something didn't work, so there's no tick beside it. */
+interface ToastText {
+  line: string;
+  failed: boolean;
+}
+
 /** A line about what just happened, over the bottom of the screen for a few seconds. */
-export function Toast({ text, bottom = 96 }: { text: string | null; bottom?: number }) {
+export function Toast({ text, bottom = 96 }: { text: ToastText | null; bottom?: number }) {
   const s = useStyles();
   if (!text) return null;
   return (
     <View style={[s.toast, { bottom }]} accessibilityRole="alert" accessibilityLiveRegion="polite" pointerEvents="none">
-      <Glyph name="check" ink="#7FD3A8" size={18} weight={2.6} />
-      <Text style={s.toastText}>{text}</Text>
+      {!text.failed && <Glyph name="check" ink="#7FD3A8" size={18} weight={2.6} />}
+      <Text style={s.toastText}>{text.line}</Text>
     </View>
   );
 }
 
-/** `[text, show]`: show(line) puts it up, and it goes again after three seconds. */
-export function useToast(): [string | null, (line: string) => void] {
-  const [text, setText] = useState<string | null>(null);
+/** `[text, show]`: show(line) puts it up, and it goes again after three seconds. show(line, true) for what didn't work. */
+export function useToast(): [ToastText | null, (line: string, failed?: boolean) => void] {
+  const [text, setText] = useState<ToastText | null>(null);
   const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
     if (timer.current) clearTimeout(timer.current);
   }, []);
-  const show = React.useCallback((line: string) => {
+  const show = React.useCallback((line: string, failed = false) => {
     if (timer.current) clearTimeout(timer.current);
-    setText(line);
+    setText({ line, failed });
     timer.current = setTimeout(() => setText(null), 3000);
   }, []);
   return [text, show];
@@ -759,11 +787,7 @@ export function Avatar({ name, dim, me, size = 36 }: { name: string; dim?: boole
   const color = useColors();
   const mode = useColorMode();
   const s = useStyles();
-  const initials = name
-    .split(' ')
-    .slice(0, 2)
-    .map((w) => [...w][0]?.toUpperCase() ?? '')
-    .join('');
+  const initials = initialsOf(name);
   const face = me ? { bg: color.accentWash, ink: color.accent } : faceFor(name, mode);
   return (
     // Initials beside the name they're from: a screen reader would only say the name twice.
@@ -777,7 +801,11 @@ export function Avatar({ name, dim, me, size = 36 }: { name: string; dim?: boole
         dim && { backgroundColor: color.surface, borderWidth: 1, borderStyle: 'dashed', borderColor: color.lineStrong },
       ]}
     >
-      <Text style={[s.avatarText, { color: face.ink, fontSize: Math.round(size * 0.36) }, dim && { color: color.inkFaint }]}>
+      <Text
+        // The circle doesn't grow with the phone's text size, so what's in it doesn't either.
+        allowFontScaling={false}
+        style={[s.avatarText, { color: face.ink, fontSize: Math.round(size * 0.36) }, dim && { color: color.inkFaint }]}
+      >
         {initials}
       </Text>
     </View>
@@ -925,7 +953,7 @@ export function EmptyState({
   action,
 }: {
   title: string;
-  body: string;
+  body?: string;
   action?: React.ReactNode;
 }) {
   const color = useColors();
@@ -933,7 +961,7 @@ export function EmptyState({
   return (
     <View style={s.empty}>
       <Text style={[type.heading, { color: color.ink }]}>{title}</Text>
-      <Text style={[type.body, { color: color.inkMuted, textAlign: 'center' }]}>{body}</Text>
+      {body && <Text style={[type.body, { color: color.inkMuted, textAlign: 'center' }]}>{body}</Text>}
       {action}
     </View>
   );
@@ -1062,7 +1090,9 @@ const useStyles = makeStyles((color) => ({
   },
   toastText: { flex: 1, fontSize: 14, lineHeight: 20, color: '#FFFFFF' },
   btn: {
-    height: 48,
+    // Taller only when a large text size needs it.
+    minHeight: 48,
+    paddingVertical: space.sm,
     borderRadius: radius.md,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: color.lineStrong,
@@ -1073,7 +1103,8 @@ const useStyles = makeStyles((color) => ({
   },
   btnPrimary: { backgroundColor: color.accent, borderColor: 'transparent' },
   btnQuiet: { backgroundColor: 'transparent', borderColor: 'transparent' },
-  btnLabel: { ...type.label, fontSize: 15, color: color.ink },
+  // Centred for a name long enough to take a second line.
+  btnLabel: { ...type.label, fontSize: 15, color: color.ink, textAlign: 'center' },
   btnLabelPrimary: { color: color.onAccent },
   btnHint: {
     ...type.caption,
@@ -1118,13 +1149,14 @@ const useStyles = makeStyles((color) => ({
     borderRadius: radius.md,
     backgroundColor: color.surfaceSunken,
   },
-  segment: { flex: 1, height: 36, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
+  // Taller only when a large text size needs it, as Button is.
+  segment: { flex: 1, minHeight: 36, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
   segmentSelected: {
     backgroundColor: color.surface,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: color.lineStrong,
   },
-  segmentLabel: { ...type.label, color: color.inkMuted },
+  segmentLabel: { ...type.label, color: color.inkMuted, textAlign: 'center' },
   segmentLabelSelected: { color: color.ink },
 
   satLine: { ...type.amountSm, color: color.inkMuted },

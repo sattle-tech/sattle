@@ -146,7 +146,7 @@ const UPI_FAQS: Faq[] = [
   {
     question: 'Who sees my UPI ID?',
     answer: [
-      'People in your groups who owe you right now. They are shown it when they choose to pay you. Their app reads it a little earlier, when they open the group or tap Pay, so that paying by UPI opens without a wait, and holds it only while the app is open: it is never saved on their device. Also anyone holding one of your groups’ shared links, when they choose to pay you from it, unless you turn that off: under Account for all your groups, or under a group’s Manage for that one. It isn’t in the member list.',
+      'People who owe you right now. They are shown it when they choose to pay you. Their app reads it a little earlier, when they open the group or tap Pay, so that paying by UPI opens without a wait, and holds it only while the app is open: it is never saved on their device. Also anyone holding a shared link to one of your groups, or to what you split with a friend, when they choose to pay you from it, unless you turn that off: under Account for all of them, or under a group’s Manage for that one. It isn’t in the member list.',
       'Many UPI IDs are a mobile number, and whoever sees the ID sees the number. Most UPI apps let you add an ID without one, like name@okhdfcbank, and Account warns when the one you type has a number in it.',
     ],
   },
@@ -196,6 +196,20 @@ function groupFaqs({ lightning, upi }: PayWays, nostr: boolean): Faq[] {
       ],
     },
     {
+      question: 'What if I joined as the wrong person?',
+      answer: [
+        'In the group, open Manage, tap Not you? and pick who you are. What was spent and owed stays with each name, so there’s nothing to settle first. Whoever made the group doesn’t have this, since they never picked a name.',
+        'From a link to what just two people share, it’s in the menu on your friend’s page instead, once whoever’s name it is has joined too.',
+        'If someone else took your name, pick it on the list all the same, and ask them to do this. Until they do you’re both that person, and a payment to you can go to them.',
+      ],
+    },
+    {
+      question: 'How does Sattle know who’s the same friend?',
+      answer: [
+        'Friends lists each person once, however many groups you share. Someone who joined two groups from the same phone or browser is one person in both. When Sattle can’t tell, because two friends have the same name, it asks you. You can change that from the menu on a friend’s page, and nobody else sees what you say.',
+      ],
+    },
+    {
       question: 'Who can mark a debt settled by hand?',
       answer: [
         'Anyone in the group, in the app: the person owed, the person paying, or someone else. Mark as settled records it with no proof asked, and it counts at once. On a debt you owe, it’s in the sheet that Pay, Options or Settle opens. On any other debt it’s under the debt in Who pays whom. It asks how much was paid: all of it, unless you say part.',
@@ -212,10 +226,10 @@ function groupFaqs({ lightning, upi }: PayWays, nostr: boolean): Faq[] {
     {
       question: 'Can a payment be undone?',
       answer: [
-        `Yes, one settled on someone’s word: marked as settled${upi ? ', paid by UPI' : ''}, or said on a shared link. Open it in the group’s History and tap Undo payment. What it paid is owed again.`,
+        `Yes, one settled on someone’s word: marked as settled${upi ? ', paid by UPI' : ''}, or said on a shared link. Open it in the group’s History, or on your friend’s page, and tap Undo payment. What it paid is owed again. One that settled several groups at once is undone in all of them.`,
         'The person who paid can undo it, to take back a mistake, and so can the person owed, if the money never arrived, and whoever marked it, if that was someone else. Nobody else can.',
         ...(lightning ? ['A Lightning payment can’t be undone: the money has already moved, so the books would be wrong.'] : []),
-        'The history keeps both: the payment, struck through, and its undoing, with who did it and when.',
+        'A group’s history keeps both: the payment, struck through, and its undoing, with who did it and when.',
       ],
     },
     {

@@ -128,7 +128,8 @@ export class LightningPayments implements PaymentBackend {
       `UPDATE settlements SET payment_hash = ?, receive_via = 'address', verify_url = ?, invoice_expires_at = ? WHERE id = ?`
     );
     this.hashTaken = deps.db.prepare('SELECT 1 FROM settlements WHERE payment_hash = ?');
-    this.groupName = deps.db.prepare('SELECT name FROM expense_groups WHERE id = ?');
+    // What's between two people is named after them only for an app that takes it for a group (Group.pair).
+    this.groupName = deps.db.prepare('SELECT name FROM expense_groups WHERE id = ? AND pair = 0');
     this.openInvoices = deps.db.prepare(
       `SELECT id, to_member_id, payment_hash, receive_via, verify_url, invoice_expires_at, created_at
          FROM settlements WHERE status IN ${OPEN}`

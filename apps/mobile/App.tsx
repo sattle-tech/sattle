@@ -100,11 +100,14 @@ function Root() {
   const currenciesRead = useCurrenciesRead();
   // Whether this device has been shown the tour. Undefined until it has said.
   const [toured, setToured] = useState<boolean>();
+  // Whether it was shown just now, so nothing else about how things work follows on from it.
+  const [newHere, setNewHere] = useState(false);
   useEffect(() => {
     // If the device can't say, show it: seeing the tour twice costs less than never seeing it.
     readToured().then(setToured, () => setToured(false));
   }, []);
   const endTour = () => {
+    setNewHere(true);
     setToured(true);
     // If that can't be kept, the tour comes round once more.
     void writeToured().catch(() => {});
@@ -167,12 +170,13 @@ function Root() {
     // The demo has no account to make, so its first launch opens on the tour. A /join/ link
     // that brought them here is kept, and is where they go once it's over.
     if (!toured) return <OnboardingScreen onDone={endTour} />;
-    return <DemoApp joining={joining} onJoinDone={joinDone} shared={shared} onSharedDone={sharedDone} />;
+    return <DemoApp joining={joining} onJoinDone={joinDone} shared={shared} onSharedDone={sharedDone} newHere={newHere} />;
   }
   return (
     <AccountGate
       toured={toured}
       onToured={endTour}
+      newHere={newHere}
       joining={joining}
       onJoinDone={joinDone}
       shared={shared}
@@ -225,6 +229,7 @@ type Account =
 function AccountGate({
   toured,
   onToured,
+  newHere,
   joining,
   onJoinDone,
   shared,
@@ -234,6 +239,8 @@ function AccountGate({
   /** Whether this device has been shown the tour. */
   toured: boolean;
   onToured: () => void;
+  /** Whether this launch is the one that showed it. */
+  newHere: boolean;
   joining: string | null;
   onJoinDone: () => void;
   /** The group's shared link, opened in the app. */
@@ -356,6 +363,7 @@ function AccountGate({
           onJoinDone={onJoinDone}
           shared={shared}
           onSharedDone={onSharedDone}
+          newHere={newHere}
           // The server no longer knows the token, so the device shouldn't keep it, or anything of the account.
           onAccountDeleted={async () => {
             // Emptied before it stops, so nothing of the account is written back as it goes.

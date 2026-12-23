@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { isHeldBy, type Expense, type Group, type Member } from '@sattle/core';
+import { isHeldBy, type Debt, type Expense, type Group, type Member, type OpenedPair, type User } from '@sattle/core';
 
 import { createApp } from './app';
 import { groupsOf } from './assistant';
@@ -966,6 +966,228 @@ describe('POST /assistant/ask: what needs the app', () => {
       expect((await say(text, { hint: 'spend' })).say).toBe('That’s done in the app: open Sattle for it.');
     }
     expect((await everySpend()).length).toBe(before);
+  });
+});
+
+describe('what’s between the speaker and one person (Group.pair)', () => {
+  /** Yash has shared a cab with Aman, outside Goa trip: ₹300, half each. */
+  async function setupPair(currency = 'INR') {
+    const t = setup();
+    const { pair } = (await t.call<OpenedPair>('POST', '/pairs', { memberId: 'm-goa-aman', currency })).body;
+    const [me, aman] = pair.group.memberIds;
+    const add = (amount: number, description = 'Cab') =>
+      t.call('POST', `/groups/${pair.group.id}/expenses`, {
+        description, amount, paidByMemberId: me, splitMode: 'equal', parts: [{ memberId: me }, { memberId: aman }],
+      });
+    await add(30_000);
+    return { ...t, pair: pair.group, me, aman, add };
+  }
+  const choices = (asked: Asked) => (asked.kind === 'choose_group' ? asked.options : []);
+
+  it('is never a group to them', async () => {
+    const { say, turn } = await setupPair();
+    expect((await say('what groups am I in')).say).toBe('You’re in 2 groups: Goa trip and Flat 4B.');
+    expect((await say('what currency are we using')).say).toBe('Your groups are all kept in rupees.');
+    expect((await turn({ topic: 'default_group' })).say).toBe('You don’t have a default group. Say “make Goa trip my default group” to pick one.');
+    const which = await say('petrol 500');
+    expect(which).toMatchObject({ kind: 'choose_group', options: [{ name: 'Goa trip' }, { name: 'Flat 4B' }] });
+    expect(await say('Tanish', { hint: 'member' })).toMatchObject({ kind: 'choose_group', options: [{ name: 'Goa trip' }, { name: 'Flat 4B' }] });
+    expect(await turn({ topic: 'set_default_group' })).toMatchObject({ kind: 'choose_group', options: [{ name: 'Goa trip' }, { name: 'Flat 4B' }] });
+  });
+
+  it('nobody else gets into it, however it’s asked', async () => {
+    const { say, reply, turn, call, members, pair } = await setupPair();
+    // Two people, one of whom is in it: it isn't offered.
+    const which = await say('dinner 600 with Aman and Kabir');
+    expect(which).toMatchObject({ kind: 'choose_group', reason: 'none', options: [{ name: 'Goa trip', adds: ['Kabir'] }, { name: 'Flat 4B' }] });
+    // A client that sends it all the same, as an app from before pairs could, having taken it for a group.
+    expect((await reply(which, { groupId: pair.id })).say).toMatch(/^That’s just between you and Aman, so Kabir can’t be in it\. Name a group for it\./);
+    expect((await call('POST', '/assistant/spend', { text: 'Kabir paid 600 for dinner', groupId: pair.id })).body).toMatchObject({ kind: 'unclear' });
+    expect((await turn({ hint: 'member', text: 'Kabir', groupId: pair.id })).say).toBe('This is just between the two of you. Make a group to add someone.');
+    expect((await say('add Kabir to Yash Aman')).kind).not.toBe('done');
+    expect((await members(pair.id)).map((m) => m.displayName)).toEqual(['Yash', 'Aman']);
+  });
+
+  it('is one of the places for a spend with that person, which is asked, and said', async () => {
+    const { say, reply, newest, pair } = await setupPair();
+    const which = await say('dinner 600 with Aman');
+    expect(which).toMatchObject({
+      kind: 'choose_group',
+      reason: 'several',
+      say: 'Is that in Goa trip or just between you and Aman?',
+      options: [{ id: 'g-goa', name: 'Goa trip' }, { id: pair.id, name: 'Just you and Aman', pair: true }],
+    });
+    expect((await reply(which, { groupId: pair.id })).say).toBe('Added ₹600 for Dinner, just between you and Aman, ₹300 each.');
+    expect((await newest(pair.id)).description).toBe('Dinner');
+    // Said, where there's no list to tap.
+    for (const text of ['just us', 'between me and Aman', 'with Aman']) {
+      expect((await reply(await say('snacks 200 with Aman'), { text })).say).toBe('Added ₹200 for Snacks, just between you and Aman, ₹100 each.');
+    }
+    expect((await reply(await say('snacks 200 with Aman'), { text: 'in Goa trip' })).say).toMatch(/ to Goa trip, /);
+    expect((await reply(await say('snacks 200 with Aman'), { text: 'leave it' })).say).toBe('Okay, nothing changed.');
+  });
+
+  it('is said by both their names in an app from before pairs, which shows it as a group called that', async () => {
+    const { say, newest, call, pair } = await setupPair();
+    expect(pair.name).toBe('Yash & Aman');
+    for (const text of ['coffee 100 in Yash & Aman', 'coffee 100 in Yash and Aman']) {
+      expect((await say(text)).say).toBe('Added ₹100 for Coffee, just between you and Aman, ₹50 each.');
+    }
+    expect((await newest(pair.id)).description).toBe('Coffee');
+    // Not when a group really is called that, whichever of them is newer.
+    await call('POST', '/groups', { name: 'Yash & Aman', currency: 'INR', memberNames: ['Kabir'] });
+    await new Promise((done) => setTimeout(done, 3));
+    expect((await call<OpenedPair>('POST', '/pairs', { memberId: 'm-goa-aman', currency: 'USD' })).body.pair.group.name).toBe('Yash & Aman');
+    const toTheGroup = 'Added ₹100 for Coffee to Yash & Aman, split between you and Kabir, ₹50 each.';
+    expect((await say('coffee 100 in Yash & Aman')).say).toBe(toTheGroup);
+    expect((await call('POST', '/assistant/spend', { text: 'coffee 100 in Yash & Aman' })).body).toMatchObject({ say: toTheGroup });
+  });
+
+  it('takes who paid, and who it’s all on', async () => {
+    const { say, reply, pair } = await setupPair();
+    const add = async (text: string) => (await reply(await say(text), { groupId: pair.id })).say;
+    expect(await add('Aman paid 400 for lunch')).toBe('Added ₹400 for Lunch, just between you and Aman, paid by Aman, ₹200 each.');
+    expect(await add('I lent Aman 500')).toMatch(/, just between you and Aman, all on Aman\.$/);
+  });
+
+  it('goes to the default group when that person is in it, as it did', async () => {
+    const { say, call } = await setupPair();
+    await call('PUT', '/me/default-group', { groupId: 'g-goa' });
+    expect((await say('dinner 600 with Aman')).say).toMatch(/^Added ₹600 for Dinner to Goa trip, /);
+  });
+
+  it('is picked by the currency that’s said, when there’s one in each', async () => {
+    const t = await setupPair('USD');
+    const inr = (await t.call<OpenedPair>('POST', '/pairs', { memberId: 'm-goa-aman', currency: 'INR' })).body.pair.group;
+    const which = await t.say('dinner 20 dollars with Aman');
+    expect(which).toMatchObject({ options: [{ id: 'g-goa' }, { name: 'Just you and Aman', id: t.pair.id }] });
+    expect((await t.reply(which, { groupId: inr.id })).say).toMatch(/^What’s between you and Aman is kept in rupees\. Say the amount in rupees\./);
+    expect((await t.say('dinner 20 with Aman')).say).toMatch(/just between you and Aman, in rupees/);
+  });
+
+  it('counts in what’s owed, and isn’t called by a group’s name', async () => {
+    const { say, turn, reply, pair, call } = await setupPair();
+    // ₹1,400 to Aman in Goa trip, and ₹150 from him here.
+    expect((await say('how much do I owe Aman')).say).toBe('Aman owes you ₹150 outside any group. You owe Aman ₹1,400 in Goa trip.');
+    expect((await call('GET', `/assistant/balance?group=${pair.id}`)).body).toMatchObject({
+      say: 'Between you and Aman: Aman owes you ₹150.',
+      head: 'Between you and Aman, you’re owed ₹150.',
+    });
+    expect((await say('last expense')).say).toMatch(/^The last spend was ₹300 for Cab with Aman, paid by you, today\.$/);
+    expect((await say('how much was the cab')).say).toMatch(/^Cab with Aman was ₹300, paid by you today, split between you and Aman\./);
+
+    const which = await say('settle up with Aman');
+    expect(which).toMatchObject({
+      kind: 'choose_group',
+      say: 'Aman owes you ₹150 outside any group. You owe Aman ₹1,400 in Goa trip. Which one?',
+      options: [{ id: pair.id, name: 'Just you and Aman' }, { name: 'Goa trip' }],
+    });
+    expect((await reply(which, { text: 'just us' })).say).toBe('Marked: Aman paid you ₹150. You’re settled up with Aman outside any group. You can undo it in Sattle.');
+    expect((await turn({ topic: 'payments' })).say).toMatch(/^The last payment: Aman paid you ₹150 outside any group, today\.$/);
+    expect((await call('GET', `/assistant/balance?group=${pair.id}`)).body).toMatchObject({ say: 'You and Aman are settled up outside any group.' });
+  });
+
+  it('says what was settled together as the one payment it was', async () => {
+    /** Settles all there is between Yash and Aman, in Goa trip and here, once Aman owes him this much here. */
+    const settled = async (here: number) => {
+      const t = await setupPair();
+      await t.add(here * 2 - 30_000, 'Rent');
+      const debts = (await Promise.all(['g-goa', t.pair.id].map((id) => t.call<Debt[]>('GET', `/groups/${id}/debts`)))).flatMap((d) => d.body);
+      const withAman = debts.filter((d) => ['m-goa-aman', t.aman].includes(d.toMemberId) || ['m-goa-aman', t.aman].includes(d.fromMemberId))
+        .filter((d) => ['m-goa-yash', t.me].includes(d.toMemberId) || ['m-goa-yash', t.me].includes(d.fromMemberId));
+      const body = { debts: withAman.map(({ groupId, fromMemberId, toMemberId, amount }) => ({ groupId, fromMemberId, toMemberId, amount })) };
+      expect(body.debts).toHaveLength(2);
+      expect((await t.call('POST', '/settlements/together', body)).status).toBe(201);
+      return t;
+    };
+    // He owed Aman ₹1,400 in Goa trip.
+    const paid = await settled(20_000);
+    expect((await paid.say('did Aman pay me')).say).toBe('You paid Aman ₹1,200, today. You and Aman are settled up.');
+    expect((await paid.say('recent payments')).say).toBe('The last payment: You paid Aman ₹1,200, today.');
+    expect((await (await settled(200_000)).say('did Aman pay me')).say).toBe('Aman paid you ₹600, today. You and Aman are settled up.');
+    expect((await (await settled(140_000)).say('did Aman pay me')).say).toBe('You and Aman settled up with nothing to pay, today. You and Aman are settled up.');
+
+    // With what's between the two of them out of sight, what it came to can't be told.
+    await paid.call('PUT', `/groups/${paid.pair.id}/hidden`, { hidden: true });
+    expect((await paid.say('recent payments')).say).toBe('The last payment: You paid Aman ₹1,400 in Goa trip, today.');
+  });
+
+  it('can be taken back', async () => {
+    const { turn, reply, expenses, pair } = await setupPair();
+    const q = await turn({ topic: 'undo_last_spend' });
+    expect(q).toMatchObject({ kind: 'confirm', say: 'Remove ₹300 for Cab with Aman?' });
+    expect((await reply(q, { confirmed: true })).say).toBe('Removed ₹300 for Cab with Aman.');
+    expect(await expenses(pair.id)).toEqual([]);
+  });
+
+  it('isn’t said once it’s hidden', async () => {
+    const { say, turn, call, pair } = await setupPair();
+    await call('PUT', `/groups/${pair.id}/hidden`, { hidden: true });
+    expect((await say('how much do I owe Aman')).say).toBe('You owe Aman ₹1,400 in Goa trip.');
+    expect((await say('dinner 600 with Aman')).say).toMatch(/^Added ₹600 for Dinner to Goa trip, /);
+    expect((await turn({ topic: 'undo_last_spend' })).say).toBe('Remove ₹600 for Dinner from Goa trip?');
+  });
+
+  it('with two friends of one name, says which is which, and no two choices are called the same', async () => {
+    const t = await setupPair();
+    const trek = (await t.call<Group>('POST', '/groups', { name: 'Trek', currency: 'INR', memberNames: ['Aman'] })).body;
+    const other = (await t.members(trek.id)).find((m) => m.displayName === 'Aman')!;
+    const theirs = (await t.call<OpenedPair>('POST', '/pairs', { memberId: other.id, currency: 'INR' })).body.pair.group;
+
+    const which = await t.say('dinner 600 with Aman');
+    // An iPhone finds the one that was tapped by its name.
+    expect(choices(which).map((o) => [o.name, o.id]).sort()).toEqual([
+      ['Goa trip', 'g-goa'],
+      ['Just you and Aman from Goa trip', t.pair.id],
+      ['Just you and Aman from Trek', theirs.id],
+      ['Trek', trek.id],
+    ]);
+    expect((await t.reply(which, { groupId: theirs.id })).say).toBe('Added ₹600 for Dinner, just between you and Aman from Trek, ₹300 each.');
+    expect((await t.newest(theirs.id)).description).toBe('Dinner');
+    expect((await t.expenses(t.pair.id)).map((e) => e.description)).toEqual(['Cab']);
+  });
+
+  it('with one friend it was started with twice, is one place to add to, and two to settle', async () => {
+    const t = await setupPair();
+    const again = (await t.call<OpenedPair>('POST', '/pairs', { name: 'Aman', someoneElse: true, currency: 'INR' })).body.pair.group;
+    // One person after all, so there are two of these for him.
+    await t.call('PUT', '/me/friends', { people: [['m-goa-aman', t.aman, again.memberIds[1]]] });
+    const [me, aman] = again.memberIds;
+    await t.call('POST', `/groups/${again.id}/expenses`, {
+      description: 'Tea', amount: 8_000, paidByMemberId: me, splitMode: 'equal', parts: [{ memberId: me }, { memberId: aman }],
+    });
+
+    const add = await t.say('dinner 600 with Aman');
+    expect(choices(add).map((o) => o.name)).toEqual(['Goa trip', 'Just you and Aman']);
+    const settle = await t.say('settle up with Aman');
+    expect(choices(settle).map((o) => o.name).sort()).toEqual(['Goa trip', 'Just you and Aman: owes you ₹150', 'Just you and Aman: owes you ₹40']);
+    expect((await t.reply(settle, { groupId: again.id })).say).toMatch(/^Marked: Aman paid you ₹40\./);
+  });
+
+  it('lets a friend who has joined since into it as something is added, as the app does', async () => {
+    const t = await setupPair();
+    const { user } = (await t.call<{ user: User }>('POST', '/accounts', { displayName: 'Aman' })).body;
+    t.ctx.repo.claimMember('m-goa-aman', user.id, 'joined');
+    const his = async () => (await t.members(t.pair.id)).find((m) => m.id === t.aman);
+    // Asking changes nothing.
+    const which = await t.say('dinner 600 with Aman');
+    expect(await his()).toMatchObject({ status: 'ghost' });
+    await t.reply(which, { groupId: t.pair.id });
+    expect(await his()).toMatchObject({ status: 'joined', claimedByUserId: user.id });
+  });
+
+  it('knows someone who is in no group, and says what to do when there is none', async () => {
+    const t = setup();
+    const { pair } = (await t.call<OpenedPair>('POST', '/pairs', { name: 'Ravi', currency: 'INR' })).body;
+    expect((await t.say('dinner 600 with Ravi')).say).toBe('Added ₹600 for Dinner, just between you and Ravi, ₹300 each.');
+    expect((await t.say('how much does Ravi owe me')).say).toBe('Ravi owes you ₹300 outside any group.');
+    // With no groups left, only that: it isn't offered as one.
+    t.db.prepare(`DELETE FROM member_accounts WHERE group_id != ?`).run(pair.group.id);
+    t.db.prepare(`UPDATE members SET claimed_by_user_id = NULL, status = 'ghost' WHERE claimed_by_user_id = 'u-yash' AND group_id != ?`).run(pair.group.id);
+    expect((await t.say('what groups am I in')).say).toBe('You’re not in any group yet. Say “make a group” to start one.');
+    expect((await t.say('dinner 600')).say).toMatch(/^You’re not in a group yet\. Say who it’s split with, and I’ll make one\./);
+    expect((await t.say('Kabir paid 600 for dinner')).say).toMatch(/^I couldn’t find Kabir in any of your groups\. Add the spend in Sattle\./);
+    expect((await t.say('dinner 300 with Ravi')).say).toBe('Added ₹300 for Dinner, just between you and Ravi, ₹150 each.');
   });
 });
 

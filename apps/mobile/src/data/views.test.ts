@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Expense, ExpenseChange, GroupLogEntry, GroupSnapshot, Member, Settlement, SyncView } from '@sattle/core';
 
-import { activityOf } from './views';
+import { activityOf, groupRowsOf, withSnapshot } from './views';
 
 const USER = 'u-riya';
 
@@ -249,5 +249,127 @@ describe('activityOf', () => {
     );
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ id: 'g-flat:settled-s3', title: 'Yash paid you', detail: 'Lightning' });
+  });
+});
+
+describe('what the user and a friend share outside any group', () => {
+  /** Riya and Om, in Goa as one account each and in a pair of their own. */
+  const goa = [member('m-riya', 'g-goa', 'Riya', USER), member('m-om', 'g-goa', 'Om', 'u-om'), member('m-kabir', 'g-goa', 'Kabir')];
+  const two = [member('p-riya', 'g-two', 'Riya', USER), member('p-om', 'g-two', 'Om S', 'u-om')];
+  const pairOf = (expenses: Expense[] = [], settlements: Settlement[] = [], log: GroupLogEntry[] = []) => {
+    const s = snapshot('g-two', 'Riya & Om S', two, expenses, settlements, log);
+    return { ...s, group: { ...s.group, pair: true as const } };
+  };
+  const chai = expense('Chai', 'g-two', 100, 'p-riya', ['p-riya', 'p-om'], '2026-11-05T10:00:00.000Z');
+
+  it('isn’t on the groups list', () => {
+    expect(groupRowsOf(view([pairOf([chai]), snapshot('g-goa', 'Goa', goa, [])])).map((r) => r.group.id)).toEqual(['g-goa']);
+  });
+
+  it('is in Activity under the friend’s name, opens them, and isn’t called a group', () => {
+    const log: GroupLogEntry[] = [
+      { id: 'l1', groupId: 'g-two', at: '2026-11-06T10:00:00.000Z', byMemberId: 'p-riya', change: { kind: 'link_made' } },
+    ];
+    const items = activityOf(view([pairOf([chai], [], log), snapshot('g-goa', 'Goa', goa, [])]));
+    expect(items.map((i) => [i.title, i.groupName, i.friendId, i.groupId])).toEqual([
+      ['You made the link', 'Om S', 'p-om', 'g-two'],
+      ['Chai', 'Om S', 'p-om', 'g-two'],
+    ]);
+  });
+
+  it('is out of Activity once it’s hidden', () => {
+    const v = { ...view([pairOf([chai])]), friends: { people: [], kept: [], hidden: ['g-two'] } };
+    expect(activityOf(v)).toEqual([]);
+  });
+
+  describe('with several places settled at once', () => {
+    const part = (id: string, groupId: string, from: string, to: string, amount: number, extra: Partial<Settlement> = {}) =>
+      settlement(id, groupId, from, to, amount, '2026-11-07T10:00:00.000Z', {
+        rail: 'manual',
+        status: 'manually_confirmed',
+        batchId: 'b1',
+        batchOf: 2,
+        recordedByMemberId: from.startsWith('p') ? 'p-riya' : 'm-riya',
+        ...extra,
+      });
+    const undone = (byMemberId: string, at: string): Partial<Settlement> => ({ status: 'undone', undone: { at, byMemberId } });
+    const settled = (goaExtra: Partial<Settlement> = {}, twoExtra: Partial<Settlement> = {}) =>
+      activityOf(
+        view([
+          pairOf([], [part('s2', 'g-two', 'p-om', 'p-riya', 50, twoExtra)]),
+          snapshot('g-goa', 'Goa', goa, [], [part('s1', 'g-goa', 'm-riya', 'm-om', 300, goaExtra)]),
+        ])
+      );
+
+    it('is one line, for what changed hands, and opens the friend', () => {
+      expect(settled()).toEqual([
+        {
+          id: 'b1:settled',
+          kind: 'payment',
+          groupId: 'g-two',
+          groupName: 'Om S',
+          friendId: 'p-om',
+          currency: 'INR',
+          at: '2026-11-07T10:00:00.000Z',
+          title: 'You settled with Om S',
+          detail: 'Marked as settled by you',
+          amount: 250,
+          mine: -250,
+        },
+      ]);
+    });
+
+    it('says UPI when what was owed went that way', () => {
+      expect(settled({ rail: 'upi' })[0]).toMatchObject({ title: 'You paid Om S', detail: 'UPI', mine: -250 });
+    });
+
+    it('is undone as one, and stays where it was, marked so', () => {
+      const items = settled(undone('m-om', '2026-11-08T10:00:00.000Z'), undone('p-om', '2026-11-08T10:00:01.000Z'));
+      expect(items).toHaveLength(2);
+      expect(items[0]).toMatchObject({ id: 'b1:undone', kind: 'undone', at: '2026-11-08T10:00:01.000Z', detail: 'Undone by Om S', amount: 250 });
+      expect(items[1]).toMatchObject({ id: 'b1:settled', undone: true, mine: null });
+    });
+
+    it('is only marked undone when all of it is', () => {
+      const items = settled(undone('m-om', '2026-11-08T10:00:00.000Z'));
+      expect(items[0]).toMatchObject({ kind: 'undone', amount: 300 });
+      expect(items[1]!.undone).toBeUndefined();
+      expect(items[1]!.mine).toBe(-250);
+    });
+
+    it('is a line for each when some of it is where they can’t see, since what changed hands can’t be told', () => {
+      const items = settled({ batchOf: 3 }, { batchOf: 3 });
+      expect(items.map((i) => [i.groupName, i.mine]).sort()).toEqual([['Goa', -300], ['Om S', 50]]);
+    });
+
+    it('is the one payment it looks like to someone who only sees it in a group they share', () => {
+      const items = activityOf(view([snapshot('g-goa', 'Goa', goa, [], [part('s1', 'g-goa', 'm-riya', 'm-om', 300)])]));
+      expect(items.map((i) => [i.title, i.groupName, i.friendId])).toEqual([['You settled with Om', 'Goa', undefined]]);
+      // Between two others, in two groups of the user's, it's two: neither is with a friend of theirs alone.
+      const theirs = (id: string) =>
+        snapshot(`g-${id}`, id, [member(`${id}-riya`, `g-${id}`, 'Riya', USER), member(`${id}-a`, `g-${id}`, 'A'), member(`${id}-b`, `g-${id}`, 'B')], [], [
+          part(`s-${id}`, `g-${id}`, `${id}-a`, `${id}-b`, 10, { recordedByMemberId: `${id}-a` }),
+        ]);
+      expect(activityOf(view([theirs('x'), theirs('y')])).map((i) => i.title)).toEqual(['A settled with B', 'A settled with B']);
+    });
+  });
+});
+
+describe('withSnapshot', () => {
+  const made = (id: string, createdAt: string) => {
+    const s = snapshot(id, id, [], []);
+    return { ...s, group: { ...s.group, createdAt } };
+  };
+  const v = view([made('new', '2026-11-05T00:00:00.000Z'), made('old', '2026-11-01T00:00:00.000Z')]);
+  const order = (x: SyncView) => x.groups.map((g) => g.group.id);
+
+  it('puts a group in where the server lists it, newest made first', () => {
+    expect(order(withSnapshot(v, made('newest', '2026-11-09T00:00:00.000Z')))).toEqual(['newest', 'new', 'old']);
+    expect(order(withSnapshot(v, made('middle', '2026-11-03T00:00:00.000Z')))).toEqual(['new', 'middle', 'old']);
+    expect(order(withSnapshot(v, made('oldest', '2026-10-01T00:00:00.000Z')))).toEqual(['new', 'old', 'oldest']);
+  });
+
+  it('leaves one that’s there as it is', () => {
+    expect(withSnapshot(v, made('old', '2026-11-20T00:00:00.000Z'))).toBe(v);
   });
 });

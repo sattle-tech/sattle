@@ -19,6 +19,14 @@
  * screen says so when such a name is picked. Someone the group hasn't listed
  * taps + and gives their name, and joins as a new member.
  *
+ * What two friends share outside every group (Group.pair) is joined here too,
+ * and isn't called a group. It's between the two of them, so there's no + for
+ * anyone else. The page doesn't start on the one who has still to join: the
+ * link is also how the other gets it on a second device, and one tap would
+ * make them their friend. What joining lets them see goes unsaid: it's only
+ * what's between them already. It never approves joins: the server won't have
+ * it turned on.
+ *
  * Someone already in the group is one of these people on this device already.
  * For them the link just opens the group.
  *
@@ -36,7 +44,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { SattleError, parseGroupLinkToken, type JoinAs } from '@sattle/core';
+import { SattleError, parseGroupLinkToken, type JoinAs, type JoinView } from '@sattle/core';
 import { clearToken, writeToken } from '../account/tokenStore';
 import { analytics } from '../analytics/analytics';
 import { useScreenView } from '../analytics/useScreenView';
@@ -114,7 +122,9 @@ export function JoinScreen({ token, onBack, onAsked, onJoined, onAlreadyIn }: Jo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client, appData, active]);
 
-  const frame = { title: 'Join a group', onBack };
+  // What two friends share isn't called a group. Whether it's that is known once the link has been
+  // read, which the page that led here has usually done.
+  const frame = (view?: JoinView) => ({ title: view?.pair ? 'Join' : 'Join a group', onBack });
   return active && outside === active ? (
     <WhoAreYou
       frame={frame}
@@ -139,7 +149,9 @@ export function JoinScreen({ token, onBack, onAsked, onJoined, onAlreadyIn }: Jo
       otherwise={{ label: 'Use a different link', onPress: () => setActive(null) }}
     />
   ) : (
-    <Screen {...frame}>{active ? <Loading lines={3} /> : <PasteLink onToken={setActive} />}</Screen>
+    <Screen {...frame(active ? recent(appData, reads.joinView(active), JOIN_HEAD_MS)?.value : undefined)}>
+      {active ? <Loading lines={3} /> : <PasteLink onToken={setActive} />}
+    </Screen>
   );
 }
 
@@ -185,7 +197,7 @@ export function JoinAsNewScreen({
     <WhoAreYou
       // Another link starts its answers over. This screen stays, and with it the account in `made`.
       key={token}
-      frame={{ title: 'Sattle', subtitle: 'Split bills with friends. Only one of you needs the app.' }}
+      frame={() => ({ title: 'Sattle', subtitle: 'Split bills with friends. Only one of you needs the app.' })}
       token={token}
       aboutAccount="No email, phone or password: your account lives on this device. Save your sign-in key from Account to use it anywhere else."
       join={async (as, name, atOnce, currency) => {
@@ -265,11 +277,12 @@ const NEW = '+';
 /**
  * Which group it is, the people in it, and Join. Anyone on the list can be
  * picked, whether or not someone has joined as them. Someone who isn't any of
- * them taps + and gives their own name. `join` does the joining and leaves
- * the screen; if it throws, the message is shown and the list is read again,
- * since the group may have started approving joins, or the person may have
- * been removed. A group that stopped approving since is found on the tap:
- * they join instead of asking.
+ * them taps + and gives their own name, except in what two friends share,
+ * which nobody else is in. `join` does the joining and leaves the screen; if
+ * it throws, the message is shown and the list is read again, since the group
+ * may have started approving joins, or the person may have been removed. A
+ * group that stopped approving since is found on the tap: they join instead
+ * of asking.
  *
  * It draws the screen around it, so Join can sit in the screen's footer.
  */
@@ -281,10 +294,10 @@ function WhoAreYou({
   join,
   otherwise,
 }: {
-  /** The header of the screen this is on. */
-  frame: Pick<React.ComponentProps<typeof Screen>, 'title' | 'subtitle' | 'onBack'>;
+  /** The header of the screen this is on, by what the link is for: not known until it has been read. */
+  frame: (view?: JoinView) => Pick<React.ComponentProps<typeof Screen>, 'title' | 'subtitle' | 'onBack'>;
   token: string;
-  /** Said after what joining means: for someone whose account this tap makes. */
+  /** Said under the list: for someone whose account this tap makes. */
   aboutAccount?: string;
   /** What someone adding themselves is already called, if they have an account. */
   suggestedName?: string;
@@ -309,10 +322,11 @@ function WhoAreYou({
   const [typed, setTyped] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  const head = frame(data);
 
   if (loading) {
     return (
-      <Screen {...frame}>
+      <Screen {...head}>
         <Loading lines={3} />
       </Screen>
     );
@@ -322,16 +336,17 @@ function WhoAreYou({
     // Only a network failure is worth retrying; a dead link stays dead.
     const retry = error instanceof SattleError && error.code === 'network' ? reload : undefined;
     return (
-      <Screen {...frame}>
-        <ErrorState message={error?.message ?? 'Couldn’t load this group.'} error={error} onRetry={retry} />
+      <Screen {...head}>
+        <ErrorState message={error?.message ?? 'Couldn’t open this link.'} error={error} onRetry={retry} />
         <Button label={otherwise.label} onPress={otherwise.onPress} />
       </Screen>
     );
   }
 
+  const { pair } = data;
   const listed = data.members.length;
   // With nobody on the list at all, adding yourself is the only thing to do.
-  const adding = picked === NEW || listed === 0;
+  const adding = !pair && (picked === NEW || listed === 0);
   const member = adding ? null : (data.members.find((m) => m.ref === picked) ?? null);
   const atOnce = !data.approveJoins;
   const draft = typed ?? suggestedName ?? '';
@@ -378,7 +393,7 @@ function WhoAreYou({
     ) : undefined;
 
   return (
-    <Screen {...frame} footer={footer}>
+    <Screen {...head} footer={footer}>
       <Card style={{ gap: space.xs }}>
         <Text style={s.label}>{atOnce ? 'You’re joining' : 'You’re asking to join'}</Text>
         <Text style={s.group}>{data.groupName}</Text>
@@ -400,7 +415,15 @@ function WhoAreYou({
                   disabled={busy}
                   accessibilityRole="radio"
                   accessibilityState={{ selected: on }}
-                  style={({ pressed }) => [s.row, i === 0 && s.rowFirst, (on || pressed) && s.rowOn]}
+                  // A browser is told separately: react-native-web doesn't read accessibilityState.
+                  aria-checked={on}
+                  style={({ pressed }) => [
+                    s.row,
+                    i === 0 && s.rowFirst,
+                    // With no + after it, the last name is the end of the card.
+                    pair && i === listed - 1 && s.rowLast,
+                    (on || pressed) && s.rowOn,
+                  ]}
                 >
                   <Avatar name={m.name} dim={!on} />
                   <Text style={s.name}>{m.name}</Text>
@@ -409,28 +432,33 @@ function WhoAreYou({
               </View>
             );
           })}
-          {listed > 0 && <Divider />}
-          <Pressable
-            onPress={() => {
-              analytics.tap('Add myself', { control: 'radio' });
-              setPicked(NEW);
-            }}
-            disabled={busy}
-            accessibilityRole="radio"
-            accessibilityState={{ selected: adding }}
-            style={({ pressed }) => [
-              s.row,
-              listed === 0 && s.rowFirst,
-              !adding && s.rowLast,
-              (adding || pressed) && s.rowOn,
-            ]}
-          >
-            <View style={[s.plus, adding && { backgroundColor: color.surface }]}>
-              <Text style={s.plusText}>+</Text>
-            </View>
-            <Text style={s.name}>{listed === 0 ? 'Add yourself' : 'I’m not on this list'}</Text>
-            <View style={[s.radio, adding && s.radioOn]}>{adding && <View style={s.radioDot} />}</View>
-          </Pressable>
+          {!pair && (
+            <>
+              {listed > 0 && <Divider />}
+              <Pressable
+                onPress={() => {
+                  analytics.tap('Add myself', { control: 'radio' });
+                  setPicked(NEW);
+                }}
+                disabled={busy}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: adding }}
+                aria-checked={adding}
+                style={({ pressed }) => [
+                  s.row,
+                  listed === 0 && s.rowFirst,
+                  !adding && s.rowLast,
+                  (adding || pressed) && s.rowOn,
+                ]}
+              >
+                <View style={[s.plus, adding && { backgroundColor: color.surface }]}>
+                  <Text style={s.plusText}>+</Text>
+                </View>
+                <Text style={s.name}>{listed === 0 ? 'Add yourself' : 'I’m not on this list'}</Text>
+                <View style={[s.radio, adding && s.radioOn]}>{adding && <View style={s.radioDot} />}</View>
+              </Pressable>
+            </>
+          )}
           {adding && (
             <View style={[s.adding, s.rowLast]}>
               <TextInput
@@ -442,29 +470,40 @@ function WhoAreYou({
                 placeholder="Your name"
                 placeholderTextColor={color.inkFaint}
                 maxLength={40}
+                // Done joins at once, so what goes is what they typed and saw.
+                autoCapitalize="words"
+                autoCorrect={false}
                 editable={!busy}
                 autoFocus
               />
             </View>
           )}
         </Card>
-        <Text style={s.hint}>
-          {adding
-            ? 'You’ll be added to the group as a new member, with nothing owed either way.'
-            : member?.joined
-              ? `${member.name} has already joined on another device. You’ll be ${member.name} here too, with the same balance, and both devices stay in.`
-              : member
-                ? 'You’ll take over that name as it is, with the balance already on it.'
-                : 'Pick who you are in this group.'}
-        </Text>
+        {/* Between two friends, all that needs saying is that someone is that name already. */}
+        {(!pair || member?.joined) && (
+          <Text style={s.hint}>
+            {adding
+              ? 'You’ll be added to the group as a new member, with nothing owed either way.'
+              : member?.joined
+                ? `${member.name} has already joined on another device. You’ll be ${member.name} here too, with the same balance, and both devices stay in.`
+                : member
+                  ? 'You’ll take over that name as it is, with the balance already on it.'
+                  : 'Pick who you are in this group.'}
+          </Text>
+        )}
       </View>
 
-      <Text style={s.note}>
-        {atOnce
-          ? 'You’re in as soon as you tap Join, and can see everything in the group and add to it.'
-          : 'Someone in the group lets you in. Then you can see everything in it and add to it.'}
-        {aboutAccount ? ` ${aboutAccount}` : ''}
-      </Text>
+      {/* What joining lets them see needs no saying between two friends. */}
+      {pair ? (
+        aboutAccount && <Text style={s.note}>{aboutAccount}</Text>
+      ) : (
+        <Text style={s.note}>
+          {atOnce
+            ? 'You’re in as soon as you tap Join, and can see everything in the group and add to it.'
+            : 'Someone in the group lets you in. Then you can see everything in it and add to it.'}
+          {aboutAccount ? ` ${aboutAccount}` : ''}
+        </Text>
+      )}
     </Screen>
   );
 }

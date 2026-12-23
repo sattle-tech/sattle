@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import {
   SattleError,
+  accountsOf,
   isHeldBy,
   parseLightningAddress,
   resolveParts,
@@ -14,11 +15,12 @@ import {
 
 import type { AppEnv, Ctx } from '../context';
 import { transaction } from '../db';
+import { keepAsOneFriendWithout } from '../friends';
 import { minor, parse } from '../http';
 import { idempotency } from '../middleware';
 import { receivable } from '../payments';
 import { newId, nowIso } from '../repo';
-import { checkDebtsCanChange, checkExpenseOwner, checkGroupCanGo, checkMemberCanGo, leaveGroup } from '../groupRules';
+import { checkDebtsCanChange, checkExpenseOwner, checkGroupCanGo, checkMemberCanGo, checkNotPair, leaveGroup } from '../groupRules';
 import { debtsOf } from '../settlementRules';
 import { takesUpi } from './upi';
 
@@ -127,6 +129,7 @@ export function groupRoutes({ db, repo, wallets, payments }: Ctx) {
    * and choose whether people join by its link at once or have to be let in
    * (Group.approveJoins; see joining.ts). Simplifying changes who owes whom,
    * so not while a payment is under way (409 conflict, checkDebtsCanChange).
+   * What's between two friends has nobody else to approve (400 invalid_input).
    * Returns the Group.
    */
   r.put('/groups/:id', once, async (c) => {
@@ -142,6 +145,7 @@ export function groupRoutes({ db, repo, wallets, payments }: Ctx) {
         repo.noteGroupChange(g.id, by, { kind: 'simplify_debts', on: simplifyDebts });
       }
       if (approveJoins !== undefined && approveJoins !== g.approveJoins) {
+        checkNotPair(g);
         repo.setApproveJoins(g.id, approveJoins);
         repo.noteGroupChange(g.id, by, { kind: 'approve_joins', on: approveJoins });
       }
@@ -165,6 +169,7 @@ export function groupRoutes({ db, repo, wallets, payments }: Ctx) {
     const g = repo.groupForUser(c.req.param('id'), user.id);
     transaction(db, () => {
       checkGroupCanGo(repo, g, user.id);
+      for (const account of repo.members(g.id).flatMap(accountsOf)) keepAsOneFriendWithout(repo, account, g.id);
       repo.deleteGroup(g.id);
     });
     return c.json({ ok: true });
@@ -193,10 +198,11 @@ export function groupRoutes({ db, repo, wallets, payments }: Ctx) {
     return c.json(membersOf({ repo, wallets, payments }, g.id));
   });
 
-  /** Appends a ghost after the existing members. */
+  /** Appends a ghost after the existing members. 400 invalid_input for a pair, which is two people's and stays so. */
   r.post('/groups/:id/members', once, async (c) => {
     const user = c.get('user');
     const g = repo.groupForUser(c.req.param('id'), user.id);
+    checkNotPair(g);
     const { displayName } = parse(AddMemberBody, await c.req.json());
     const member = transaction(db, () => {
       const added = repo.appendMember({ id: newId('m'), groupId: g.id, displayName, status: 'ghost' });

@@ -24,6 +24,9 @@
  *   one rather than leaving a dead QR on screen.
  * - Nothing on this page reveals the rest of the group. The token grants
  *   one debt, not the ledger — and GuestView carries no ids to leak.
+ * - What it's for is the group's name. Between two friends (Group.pair)
+ *   there's no group and nothing to say (GuestView.reason is empty), so there
+ *   is no line for it.
  * - A group kept in bitcoin owes in sats, so there is no rate on the page:
  *   the amount is the sats to pay.
  * - Some payees receive at a Lightning address whose provider can't tell us
@@ -190,14 +193,14 @@ function GuestPay({ token, part }: { token: string; part: boolean }) {
       <Page>
         {header}
         {owed}
-        <Text style={s.reason}>{view.reason}</Text>
+        <Reason>{view.reason}</Reason>
         <Button label="Pay by UPI" variant="primary" onPress={() => setByUpi(true)} />
         <Button
           label="Pay with Lightning"
           hint="Any Lightning wallet"
           onPress={payWithLightning}
         />
-        <Footer />
+        <Footer reason={view.reason} />
       </Page>
     );
   }
@@ -206,12 +209,12 @@ function GuestPay({ token, part }: { token: string; part: boolean }) {
     return (
       <Page>
         {header}
-        <Text style={s.reason}>{view.reason}</Text>
+        <Reason>{view.reason}</Reason>
         <View style={s.waiting}>
           <ActivityIndicator color={color.accent} />
           <Text style={s.waitingText}>Getting a fresh invoice…</Text>
         </View>
-        <Footer />
+        <Footer reason={view.reason} />
       </Page>
     );
   }
@@ -228,7 +231,7 @@ function GuestPay({ token, part }: { token: string; part: boolean }) {
           />
           <Button label="Try again" variant="primary" onPress={retry} />
           {upiInstead}
-          <Footer />
+          <Footer reason={view.reason} />
         </Page>
       );
 
@@ -250,12 +253,12 @@ function GuestPay({ token, part }: { token: string; part: boolean }) {
         <Page>
           {header}
           <AmountBlock settlement={settlement} />
-          <Text style={s.reason}>{view.reason}</Text>
+          <Reason>{view.reason}</Reason>
           <View style={s.waiting}>
             <ActivityIndicator color={color.accent} />
             <Text style={s.waitingText}>Waiting for the payment to confirm…</Text>
           </View>
-          <Footer />
+          <Footer reason={view.reason} />
         </Page>
       );
 
@@ -310,7 +313,7 @@ function Invoice({
       {header}
       <AmountBlock settlement={settlement} />
       {quote && <QuoteBreakdown quote={quote} />}
-      <Text style={s.reason}>{reason}</Text>
+      <Reason>{reason}</Reason>
 
       {destination && (
         <>
@@ -339,7 +342,7 @@ function Invoice({
       )}
 
       {destination && proof}
-      <Footer />
+      <Footer reason={reason} />
     </Page>
   );
 }
@@ -368,7 +371,7 @@ function Expired({
   return (
     <Page>
       {header}
-      <Text style={s.reason}>{reason}</Text>
+      <Reason>{reason}</Reason>
       {why ? (
         <Notice title="We can’t tell if this was paid" body={why} />
       ) : (
@@ -385,7 +388,7 @@ function Expired({
       {proof}
       <Button label="Get a new invoice" variant={why ? 'secondary' : 'primary'} onPress={onRenew} />
       {other}
-      <Footer />
+      <Footer reason={reason} />
     </Page>
   );
 }
@@ -437,7 +440,7 @@ function UpiPay({
       <View style={s.amountBlock}>
         <Text style={s.amount}>{amount}</Text>
       </View>
-      <Text style={s.reason}>{view.reason}</Text>
+      <Reason>{view.reason}</Reason>
       {loading ? (
         <ActivityIndicator color={color.accent} />
       ) : error || !payee ? (
@@ -456,7 +459,7 @@ function UpiPay({
       )}
       {failed && <Text style={s.proofError}>{failed}</Text>}
       {onLightning && <Button label="Pay with Lightning instead" variant="quiet" onPress={onLightning} />}
-      <Footer />
+      <Footer reason={view.reason} />
     </Page>
   );
 }
@@ -687,6 +690,12 @@ function AmountBlock({ settlement }: { settlement: GuestSettlement }) {
   );
 }
 
+/** What the payment is for (GuestView.reason). With nothing to say, no line. */
+function Reason({ children }: { children: string }) {
+  const s = useStyles();
+  return children ? <Text style={s.reason}>{children}</Text> : null;
+}
+
 function Notice({ title, body }: { title: string; body: string }) {
   const s = useStyles();
   return (
@@ -697,13 +706,15 @@ function Notice({ title, body }: { title: string; body: string }) {
   );
 }
 
-function Footer() {
+/** `reason` is GuestView.reason: empty between two friends. */
+function Footer({ reason }: { reason: string }) {
   const s = useStyles();
-  // From the group page that last part would be wrong: they came here from the group.
+  // From the group page that last part would be wrong: they came here from the group. Between two
+  // friends there is no group to say it of.
   const fromGroup = useContext(FromGroup);
   return (
     <Text style={s.footer}>
-      {fromGroup
+      {fromGroup || !reason
         ? 'No account needed.'
         : 'No account needed. Only this payment is shown, not the group.'}
     </Text>

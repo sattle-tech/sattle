@@ -21,22 +21,29 @@ import { API_URL, WEB_URL } from './env';
 
 export type Currency = 'INR' | 'USD' | 'BTC';
 
+/** The app's one-time tips, by the names it keeps them under (apps/mobile/src/ui/tips.ts). */
+export type Tip = 'friendsTour' | 'splitTour';
+
+/** What the app keeps once it has shown these: each one, in name order. */
+export const tipsSeen = (...tips: Tip[]) => JSON.stringify(Object.fromEntries([...tips].sort().map((tip) => [tip, true])));
+
 /**
- * Every one-time tip seen, as the app keeps it once Skip or Got it ends the
- * split guide (apps/mobile/src/ui/tips.ts). A tip added to the app goes in
- * here too, or it shows up in every test.
+ * Every one-time tip seen, as the app keeps it once Skip or Got it has ended
+ * each of them. A tip added to the app goes in here too, or it shows up in
+ * every test.
  */
-export const TIPS_SEEN = JSON.stringify({ splitTour: true });
+export const TIPS_SEEN = tipsSeen('friendsTour', 'splitTour');
 
 export interface DeviceOptions {
   /** Whether this device has seen the first-launch tour. Default true: most tests start past it. */
   toured?: boolean;
   /**
-   * Whether this device has seen the app's one-time tips: the tour of the split on Add expense.
-   * Default true, so they're in no test's way. Apart from `toured` and
+   * Whether this device has seen the app's one-time tips: the tour of friends, as the app opens
+   * with one to show, and of the split on Add expense. Default true, so they're in no test's way;
+   * a list is a device that has seen only those. Apart from `toured` and
    * `getPaidDone`: all three false is a phone opening the app for the very first time.
    */
-  tips?: boolean;
+  tips?: boolean | Tip[];
   /** Whether this device is done with asking, at launch, where its owner is paid (GetPaidSheet). Default true, like `toured`. */
   getPaidDone?: boolean;
   /** An account's token, as a device signed in with it holds it. */
@@ -95,7 +102,8 @@ export const test = base.extend<Fixtures>({
     await use(async (opts = {}) => {
       const stored: Array<{ name: string; value: string }> = [];
       if (opts.toured ?? true) stored.push({ name: 'sattle.toured', value: '1' });
-      if (opts.tips ?? true) stored.push({ name: 'sattle.tips', value: TIPS_SEEN });
+      const tips = opts.tips ?? true;
+      if (tips) stored.push({ name: 'sattle.tips', value: tips === true ? TIPS_SEEN : tipsSeen(...tips) });
       if (opts.getPaidDone ?? true) stored.push({ name: 'sattle.getPaidDone', value: '1' });
       if (opts.token) stored.push({ name: 'sattle.token', value: opts.token });
       if (opts.currencies) {

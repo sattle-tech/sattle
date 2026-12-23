@@ -32,7 +32,12 @@
  * as the last aria-modal on the page. Its buttons are named for what they do
  * to the tip ("Next tip", "Skip the guide"), so none is taken for a screen's
  * own Next or Skip. The back button and Escape end it, as Skip does, before
- * they close anything under it.
+ * they close anything under it. One that went up by itself, with no tap, takes
+ * a browser's back button only once there's been one (useTapped).
+ *
+ * The card can't scroll, and it's the only way out on an iPhone, so its words
+ * follow the phone's text size only as far as leaves its buttons on a small
+ * screen.
  *
  * In a browser the spotlight, its halo, the arrow and the card carry
  * data-coach, so a test can check where each is drawn against what it points
@@ -55,7 +60,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 
-import { useBack } from './backNavigation';
+import { useBack, useTapped } from './backNavigation';
 import {
   GAP,
   MARGIN,
@@ -135,6 +140,8 @@ interface Frame {
 const INK = '#FFFFFF';
 /** How far past the ring its halo grows as it fades. */
 const HALO = 9;
+/** The largest the card's words get, against their usual size. */
+const GROWS = 1.5;
 /** On the web Animated has no native side; there it runs in JavaScript without being told. */
 const native = Platform.OS !== 'web';
 const AnimatedPath = Animated.createAnimatedComponent(Path);
@@ -176,7 +183,8 @@ export function Coachmarks({ steps, at, onAt, onEnd, scroller, delay = 0, onShow
 
   // Not before it's showing: a sheet opening registers its own close in the same moment, and the
   // newest one is what the back button reaches, so this waits to be the newer.
-  useBack(shown ? () => latest.current.onEnd('skipped') : undefined, true);
+  const tapped = useTapped();
+  useBack(shown && tapped ? () => latest.current.onEnd('skipped') : undefined, true);
 
   useEffect(() => {
     if (width === null) return;
@@ -414,18 +422,22 @@ export function Coachmarks({ steps, at, onAt, onEnd, scroller, delay = 0, onShow
           accessibilityLiveRegion="polite"
         >
           {steps.length > 1 && (
-            <Text style={s.count}>
+            <Text style={s.count} maxFontSizeMultiplier={GROWS}>
               {index + 1} of {steps.length}
             </Text>
           )}
-          <Text style={s.title} accessibilityRole="header">
+          <Text style={s.title} accessibilityRole="header" maxFontSizeMultiplier={GROWS}>
             {step.title}
           </Text>
-          {!!step.body && <Text style={s.body}>{step.body}</Text>}
+          {!!step.body && (
+            <Text style={s.body} maxFontSizeMultiplier={GROWS}>
+              {step.body}
+            </Text>
+          )}
           {!!step.lines?.length && (
             <View style={s.lines}>
               {step.lines!.map((l) => (
-                <Text key={l.lead} style={s.line}>
+                <Text key={l.lead} style={s.line} maxFontSizeMultiplier={GROWS}>
                   <Text style={s.lead}>{l.lead}</Text> {l.text}
                 </Text>
               ))}
@@ -434,17 +446,36 @@ export function Coachmarks({ steps, at, onAt, onEnd, scroller, delay = 0, onShow
           {!!step.ack && (
             <View style={s.ack}>
               <Glyph name="check" ink={color.accent} size={16} weight={2.6} />
-              <Text style={s.ackText}>{step.ack}</Text>
+              <Text style={s.ackText} maxFontSizeMultiplier={GROWS}>
+                {step.ack}
+              </Text>
             </View>
           )}
           <View style={s.footer}>
-            <Pill label="Skip" variant="soft" accessibilityLabel="Skip the guide" onPress={() => onEnd('skipped')} />
+            {/* A tip on its own is over with Got it: there's nothing to skip. */}
+            {steps.length > 1 && (
+              <Pill
+                label="Skip"
+                variant="soft"
+                accessibilityLabel="Skip the guide"
+                maxFontSizeMultiplier={GROWS}
+                onPress={() => onEnd('skipped')}
+              />
+            )}
             <View style={{ flex: 1 }} />
-            {index > 0 && <Pill label="Back" accessibilityLabel="Previous tip" onPress={() => onAt?.(index - 1)} />}
+            {index > 0 && (
+              <Pill label="Back" accessibilityLabel="Previous tip" maxFontSizeMultiplier={GROWS} onPress={() => onAt?.(index - 1)} />
+            )}
             {last ? (
-              <Pill label="Got it" variant="primary" onPress={() => onEnd('done')} />
+              <Pill label="Got it" variant="primary" maxFontSizeMultiplier={GROWS} onPress={() => onEnd('done')} />
             ) : (
-              <Pill label="Next" variant="primary" accessibilityLabel="Next tip" onPress={() => onAt?.(index + 1)} />
+              <Pill
+                label="Next"
+                variant="primary"
+                accessibilityLabel="Next tip"
+                maxFontSizeMultiplier={GROWS}
+                onPress={() => onAt?.(index + 1)}
+              />
             )}
           </View>
         </Animated.View>

@@ -66,6 +66,23 @@ test.describe('who pays whom, on the group screen', () => {
     await expect(owed.getByRole('button', { name: 'Remind Yash', exact: true })).toBeVisible();
     await expect(b.page.getByText(/^You’re owed ₹300/)).toBeVisible();
   });
+
+  test('a reminder not sent after all stays up for another way, and nobody counts as reminded until one is', async ({ api, device }) => {
+    const { b, groupName } = await duo(api, device, {
+      b: { shareSheet: 'dismissed' },
+      spends: [{ description: 'Villa', amount: 60_000, paidBy: 'Priya' }],
+    });
+    await intoGroup(b, groupName, 'Settle up');
+    const owed = debtCard(b.page, 'Yash pays you');
+    const remind = owed.getByRole('button', { name: 'Remind Yash', exact: true });
+    await remind.click();
+    await button(sheet(b.page), 'More').click();
+    await expect(sheet(b.page).getByText('Not sent.', { exact: true })).toBeVisible();
+    await expect(remind).toHaveCount(1);
+    await button(sheet(b.page), 'Copy').click();
+    await expect(b.page.getByText('Copied. Paste it into any chat.', { exact: true })).toBeVisible();
+    await expect(owed.getByRole('button', { name: /^Remind Yash again/ })).toBeVisible();
+  });
 });
 
 test.describe('paying someone who has joined, over Lightning', () => {

@@ -12,7 +12,7 @@
  * that go with the currencies they use (payWays). Both are under Account
  * afterwards, to change or remove.
  *
- * Each device looks once, at the first launch that opens on the groups list,
+ * Each device looks once, at the first launch that opens on the list the app opens on,
  * right after making an account included, whether on the welcome screen or by
  * joining from a link. Someone who ticked rupees on the welcome screen was
  * already asked, by the UPI step (UpiStepScreen), which answers this too, so
@@ -42,8 +42,8 @@ import { makeStyles, radius, space, type, useColors } from './theme';
 
 /**
  * Whether to ask now, whether a UPI ID saved there would show on shared links,
- * and `done` for once it's answered. `home`: the groups list is what's
- * showing. Only a launch that opens on it looks, and the answers that takes
+ * and `done` for once it's answered. `home`: the list the app
+ * opens on is what's showing. Only a launch that opens on it looks, and the answers that takes
  * come a moment later: if the app has gone elsewhere by then, it's left for
  * the next launch. `deciding` is that moment, while it isn't yet known
  * whether there's anything to ask: whatever else would go up at launch (a
@@ -234,7 +234,7 @@ export function GetPaidSheet({
           placeholder="name@okhdfcbank"
           about={
             upiOnLinks
-              ? 'People who owe you see it, and so does anyone holding one of your groups’ shared links. You can turn that off under Account once it’s saved.'
+              ? 'People who owe you see it, and so does anyone holding a shared link. You can turn that off under Account once it’s saved.'
               : 'People who owe you see it. A group’s shared link shows it only if you turned that on for the group.'
           }
         >

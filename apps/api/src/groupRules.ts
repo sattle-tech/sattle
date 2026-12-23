@@ -26,8 +26,9 @@ import {
   type User,
 } from '@sattle/core';
 
+import { keepAsOneFriend, keepAsOneFriendWithout, notTheirPairs } from './friends';
 import type { Repo } from './repo';
-import { debtsOf, isInProgress } from './settlementRules';
+import { debtsOf, isInProgress, isPaying } from './settlementRules';
 import type { WalletStore } from './walletStore';
 
 const conflict = (message: string) => new SattleError('conflict', message);
@@ -55,8 +56,14 @@ export function checkNothingIncoming(
   if (open) throw conflict(message);
 }
 
+/** What's between two friends (Group.pair) is theirs: nobody is added to it, and neither of them is taken out. */
+export function checkNotPair(g: Group) {
+  if (g.pair) throw new SattleError('invalid_input', 'This is just between the two of you. Make a group to add someone.');
+}
+
 /** Only a ghost nobody has built anything on: no expense, payment or pay link names them. */
 export function checkMemberCanGo(repo: Repo, g: Group, member: Member) {
+  checkNotPair(g);
   if (member.claimedByUserId) {
     throw new SattleError('invalid_input', `${member.displayName} has joined. Only they can leave.`);
   }
@@ -73,13 +80,22 @@ export function checkMemberCanGo(repo: Repo, g: Group, member: Member) {
  * Nobody leaves with a debt: not one they owe, which would be left with
  * nobody to pay it, and not one owed to them, with nobody to say it was paid.
  * One device of several going isn't the person leaving, so it isn't held to that.
+ * What's between two friends (Group.pair) isn't left by either of them: it
+ * would be one of them with a second friend of the same name. It's put out of
+ * sight instead (PUT /groups/:id/hidden), and only an app from before that
+ * offers leaving and is told so. One device of several can go from
+ * it, and so can somebody else who opened its link and took one of the two
+ * names, which is the only way anyone gets them out.
  */
 export function leaveGroup(repo: Repo, g: Group, userId: string) {
+  const me = repo.memberForUser(g.id, userId)!;
+  if (g.pair && accountsOf(me).length === 1) {
+    throw new SattleError('invalid_input', 'This is just between the two of you, so it can’t be left. The latest Sattle can hide it.');
+  }
   if (repo.accountCount(g.id) === 1) {
     throw conflict('You’re the only one here with an account. Delete the group instead.');
   }
   checkNothingIncoming(repo, userId, g.id);
-  const me = repo.memberForUser(g.id, userId)!;
   const debts = debtsOf(repo, g);
   if (accountsOf(me).length === 1 && !isSettledUp(debts, me.id)) {
     throw conflict(
@@ -88,7 +104,29 @@ export function leaveGroup(repo: Repo, g: Group, userId: string) {
         : 'You’re still owed money in this group. Settle up before you leave.'
     );
   }
+  keepAsOneFriend(repo, [me]);
+  keepAsOneFriendWithout(repo, userId, g.id);
   repo.removeAccount(me.id, userId);
+}
+
+/**
+ * Someone joined under the wrong name, and is taking themselves off it
+ * (PUT /groups/:id/me). Unlike leaving, it doesn't wait for debts to be
+ * settled: what the name owes and is owed was never theirs, and stays with
+ * the name. Only a payment under way holds it back, here or in a pair they'd
+ * come off with it (notTheirPairs), since it would land on whoever they are
+ * when it finishes. Nor is it for whoever made the group, who put themselves
+ * in it and picked nothing: they'd only lose the right to delete it, for good.
+ */
+export function checkCanBeSomeoneElse(repo: Repo, g: Group, was: Member, userId: string) {
+  if (g.createdByMemberId === was.id && was.claimedByUserId === userId) {
+    throw new SattleError('invalid_input', `You made this, as ${was.displayName}, so that’s who you are in it.`);
+  }
+  for (const m of [was, ...notTheirPairs(repo, userId, was)]) {
+    if (isPaying(repo, m)) {
+      throw conflict(`A payment ${m.displayName} is part of is still in progress. Wait for it to finish.`);
+    }
+  }
 }
 
 /**
@@ -139,6 +177,7 @@ export function deleteAccount(repo: Repo, wallets: WalletStore, user: User) {
     }
     repo.deleteGroup(g.id);
   }
+  keepAsOneFriend(repo, repo.groupsForUser(user.id).map((g) => repo.memberForUser(g.id, user.id)!));
   repo.unclaimAllOf(user.id);
   wallets.remove(user.id);
   repo.deleteUser(user.id);

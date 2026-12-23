@@ -46,7 +46,7 @@
 <body>
 <main>
   <h1>Privacy Policy</h1>
-  <p class="meta">Sattle · Effective 9 November 2026</p>
+  <p class="meta">Sattle · Effective 22 December 2026</p>
 
   <p>Sattle is an app for splitting shared expenses with friends and settling up over the Bitcoin Lightning Network or UPI. It is run by the Sattle team ("we", "us"). This policy covers the Sattle app for Android, iOS and the web, the web app at <a href="https://sattle.tech">sattle.tech</a> (and at its earlier address, sattle.axiosiiitl.dev), pay links, and the Sattle server that they talk to.</p>
 
@@ -70,6 +70,7 @@
     <tr><td>Group names and currency</td><td>To organise expenses.</td></tr>
     <tr><td>Names of the people in your groups</td><td>To split expenses with them. You may add people who don't use Sattle; we store only the name you type for them.</td></tr>
     <tr><td>Expenses: description, amount, who paid and how it was split</td><td>To work out who owes whom.</td></tr>
+    <tr><td>Which people in your groups you say are the same person, and what you hide</td><td>To show each friend once, and leave out what you don't want to see. Nobody else in your groups is shown this.</td></tr>
     <tr><td>Lightning addresses you add for a member</td><td>So that member can be paid.</td></tr>
     <tr><td>Your wallet connection (a Nostr Wallet Connect string), plus the wallet's name and the permissions it grants</td><td>So the server can ask your wallet to create invoices for money you are owed and check whether they were paid. See section 4.</td></tr>
   </table>
@@ -111,7 +112,7 @@
 
   <h2>3. Who can see it</h2>
   <ul>
-    <li><strong>Members of your groups</strong> see the group's name, its members, expenses, balances and payments.</li>
+    <li><strong>Members of your groups</strong> see the group's name, its members, expenses, balances and payments. What you split with one friend outside any group is seen by the two of you, and by anyone who has its link, which works as a group's link does.</li>
     <li><strong>Anyone you send a pay link to</strong> (or anyone they pass it on to) sees the payer's name, the payee's name, the group's name, the amount and the payment's status. A pay link does not show other members, other expenses or any other group data.</li>
     <li><strong>Anyone who has a group's link</strong>, if someone in the group has made one (or anyone they pass it on to), sees the group's name, every expense with its amount, who paid and each person's share, the members' names, and who owes whom. They can pay a debt but cannot change anything. In a group kept in rupees, when they choose to pay a debt by UPI they are shown the UPI ID of the person it is owed to, unless that person has turned this off. They can also ask to join the group, as one of its members who has not joined yet or under a new name; someone already in the group has to let them in, and from then on they see what its members see. A group has no such link until one of its members makes it, it keeps working until a member replaces it or turns it off, and any member can do either.</li>
     <li><strong>The person paying you</strong> sees the Lightning invoice, which includes the amount and a description containing your name and the group's name.</li>
@@ -123,7 +124,7 @@
     <li><strong>Your Lightning wallet provider.</strong> If you connect a wallet, our server sends requests to it over Nostr Wallet Connect to create invoices and check their status. Each request contains the amount and a description with your name and the group's name. Requests travel through the Nostr relay named in your connection string; the contents are encrypted, but the relay can see when messages are sent. Your wallet provider handles this data under its own privacy policy.</li>
     <li><strong>UPI apps and banks.</strong> If you pay or are paid over UPI, that payment is handled by the UPI apps and banks involved, under their own terms. The app opens the payer's UPI app with the payee's UPI ID, name, the amount and a note naming the group.</li>
     <li><strong>The Lightning Network.</strong> When a payment is made, it is routed by Lightning nodes that are not run by us. Like any Bitcoin payment, it is handled by the payer's and payee's wallets and the nodes along the route.</li>
-    <li><strong>Nostr relays.</strong> A group's expenses, changes to them and confirmed payments are also published to public Nostr relays as a backup, encrypted with a key that only the group's members are given, so the group can be rebuilt without our server. Relays can't read the entries, but they can see our server's public key, a tag for each group, and when each entry was made. Relays are not run by us, and entries published to them can't be withdrawn. If you sign in with a remote Nostr signer, the sign-in request travels through the relay it names, encrypted.</li>
+    <li><strong>Nostr relays.</strong> A group's expenses, changes to them and confirmed payments are also published to public Nostr relays as a backup, encrypted with a key that only the group's members are given, so the group can be rebuilt without our server. What you split with one friend outside any group isn't published. Relays can't read the entries, but they can see our server's public key, a tag for each group, and when each entry was made. Relays are not run by us, and entries published to them can't be withdrawn. If you sign in with a remote Nostr signer, the sign-in request travels through the relay it names, encrypted.</li>
     <li><strong>Oracle Cloud</strong> hosts our server and database in India.</li>
     <li><strong>Cloudflare</strong> delivers and protects our website and server traffic.</li>
     <li><strong>CoinGecko</strong> provides the Bitcoin exchange rate. Our server requests the rate on its own; no user data is sent.</li>
@@ -139,7 +140,7 @@
 
   <h2>7. How long we keep data</h2>
   <p>We keep groups, expenses and payment records for as long as the group exists, because they make up the group's shared history. Server logs are kept for 14 days. Wallet connections are kept until you disconnect them or ask us to remove them. The record of how the app is used is kept for a year for an account, and for 30 days for an installation that never made one; the server's request record, when on, for 30 days.</p>
-  <p>When you delete your account in the app, your sign-in key stops working, and your wallet connection, the pay links you made, your requests to join groups and your record of how the app was used are deleted. A group that only you could open is deleted with everything in it. In groups you share, your name and balance stay, because the other members' records need them. Encrypted backup entries already published to Nostr relays can't be withdrawn. When you ask us to delete your data, we delete it within 30 days, except where we must keep it by law.</p>
+  <p>When you delete your account in the app, your sign-in key stops working, and your wallet connection, the pay links you made, your requests to join groups, what you said about your friends and your record of how the app was used are deleted. A group that only you could open is deleted with everything in it. In groups you share, your name and balance stay, because the other members' records need them. Encrypted backup entries already published to Nostr relays can't be withdrawn. When you ask us to delete your data, we delete it within 30 days, except where we must keep it by law.</p>
 
   <h2>8. Your choices and rights</h2>
   <p>You can delete your account yourself in the app, under Account, and disconnect your wallet on the Wallet screen. You can also ask us to access, correct, export or delete your personal data, or to remove your wallet connection, by emailing <a href="mailto:reach.oms2004@gmail.com">reach.oms2004@gmail.com</a>. Depending on where you live, you may have further rights under laws such as India's Digital Personal Data Protection Act, 2023 or the EU's GDPR, including the right to complain to a data protection authority. If someone added you to a group without your knowledge, you can ask us to remove your name.</p>

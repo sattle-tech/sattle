@@ -10,9 +10,9 @@
  * "today" is today where their phone is (`tz`), not on the server.
  */
 
-import { formatAmount, isHeldBy, type Expense, type Group, type Member, type Settlement } from '@sattle/core';
+import { formatAmount, friendName, isHeldBy, type Expense, type Group, type Member } from '@sattle/core';
 
-import { andList, balance, CURRENCY_NAMES, digitsFor, fold, groupsOf, membersNamed, type AssistantAnswer } from './assistant';
+import { andList, balance, CURRENCY_NAMES, digitsFor, fold, groupsOf, inSaid, membersNamed, withoutPairs, type AssistantAnswer } from './assistant';
 import type { Repo } from './repo';
 import { debtsOf } from './settlementRules';
 
@@ -165,6 +165,9 @@ function spendsIn(repo: Repo, userId: string, groups: Group[]): Spend[] {
     .sort((a, b) => b.e.createdAt.localeCompare(a.e.createdAt));
 }
 
+/** Where a spend is, after what it was for: "dinner in Goa trip", or "dinner with Aman" for one only between two people (Group.pair). */
+const spendIn = (s: Spend) => (s.g.pair ? ` with ${s.members.find((m) => m.id !== s.me.id)!.displayName}` : ` in ${s.g.name}`);
+
 const payerSaid = (s: Spend) => (s.e.paidByMemberId === s.me.id ? 'you' : (s.members.find((m) => m.id === s.e.paidByMemberId)?.displayName ?? 'someone'));
 
 /** The speaker's spends, in a group or in all of theirs, in a period or ever. */
@@ -192,7 +195,7 @@ function splitSaid(s: Spend): string {
 // ─── Groups, and who's in them ────────────────────────────────────────────
 
 export function groupsSaid({ repo, userId }: Asking): AssistantAnswer {
-  const groups = groupsOf(repo, userId);
+  const groups = withoutPairs(groupsOf(repo, userId));
   if (groups.length === 0) return { kind: 'done', say: 'You’re not in any group yet. Say “make a group” to start one.' };
   const d = repo.defaultGroupOf(userId);
   const isDefault = groups.find((g) => g.id === d);
@@ -224,7 +227,7 @@ export function membersSaid({ repo, userId }: Asking, g: Group, person?: string)
 export function currencySaid({ repo, userId }: Asking, g?: Group): AssistantAnswer {
   const name = (c: string) => CURRENCY_NAMES[c] ?? c;
   if (g) return { kind: 'done', say: `${g.name} is kept in ${name(g.currency)}. A group’s currency is set when it’s made.`, groupId: g.id };
-  const groups = groupsOf(repo, userId);
+  const groups = withoutPairs(groupsOf(repo, userId));
   if (groups.length === 0) return { kind: 'done', say: 'You’re not in any group yet. A group’s currency is set when it’s made.' };
   const kinds = [...new Set(groups.map((x) => x.currency))];
   if (kinds.length === 1) return { kind: 'done', say: `${groups.length === 1 ? groups[0].name + ' is' : 'Your groups are all'} kept in ${name(kinds[0])}.` };
@@ -232,7 +235,7 @@ export function currencySaid({ repo, userId }: Asking, g?: Group): AssistantAnsw
 }
 
 export function defaultSaid({ repo, userId }: Asking): AssistantAnswer {
-  const groups = groupsOf(repo, userId);
+  const groups = withoutPairs(groupsOf(repo, userId));
   const d = groups.find((g) => g.id === repo.defaultGroupOf(userId));
   if (d) return { kind: 'done', say: `${d.name} is your default group: a spend that doesn’t name a group goes there.`, groupId: d.id };
   const example = groups[0] ? ` Say “make ${groups[0].name} my default group” to pick one.` : '';
@@ -249,7 +252,7 @@ export function recentSaid(a: Asking, ask: { group?: Group; count: number }): As
   if (all.length === 0) return { kind: 'done', say: g ? `${g.name} has no spends yet.` : 'There are no spends yet.' };
   const some = all.slice(0, Math.max(1, Math.min(ask.count, 5)));
   const there = g ? ` in ${g.name}` : '';
-  const item = (s: Spend) => `${formatAmount(s.e.amount, s.g.currency)} for ${s.e.description}${g ? '' : ` in ${s.g.name}`}`;
+  const item = (s: Spend) => `${formatAmount(s.e.amount, s.g.currency)} for ${s.e.description}${g ? '' : spendIn(s)}`;
   if (some.length === 1) {
     const s = some[0];
     const only = all.length === 1 && ask.count > 1 ? 'only' : 'last';
@@ -322,7 +325,7 @@ export function findSpendSaid(a: Asking, ask: { words: string[]; group?: Group }
   const more = found.length > 1 ? ` There ${found.length === 2 ? 'is one more' : `are ${found.length - 1} more`} like it in Sattle.` : '';
   return {
     kind: 'done',
-    say: `${s.e.description} in ${s.g.name} was ${formatAmount(s.e.amount, s.g.currency)}, paid by ${payerSaid(s)} ${whenSaid(s.e.createdAt, tz, now)}${split}.${more}`,
+    say: `${s.e.description}${spendIn(s)} was ${formatAmount(s.e.amount, s.g.currency)}, paid by ${payerSaid(s)} ${whenSaid(s.e.createdAt, tz, now)}${split}.${more}`,
     groupId: s.g.id,
   };
 }
@@ -335,7 +338,7 @@ export function biggestSaid(a: Asking, ask: { group?: Group; period?: Period }):
   for (const s of some) if (!top.has(s.g.currency) || s.e.amount > top.get(s.g.currency)!.e.amount) top.set(s.g.currency, s);
   const said = [...top.values()].map(
     (s, i) =>
-      `${i === 0 ? `The biggest spend${scope} was` : 'And'} ${formatAmount(s.e.amount, s.g.currency)} for ${s.e.description}${ask.group ? '' : ` in ${s.g.name}`}, paid by ${payerSaid(s)} ${whenSaid(s.e.createdAt, a.tz, a.now)}.`
+      `${i === 0 ? `The biggest spend${scope} was` : 'And'} ${formatAmount(s.e.amount, s.g.currency)} for ${s.e.description}${ask.group ? '' : spendIn(s)}, paid by ${payerSaid(s)} ${whenSaid(s.e.createdAt, a.tz, a.now)}.`
   );
   return { kind: 'done', say: said.join(' '), ...(ask.group ? { groupId: ask.group.id } : {}) };
 }
@@ -410,37 +413,59 @@ export function debtsSaid({ repo, userId }: Asking, g: Group): AssistantAnswer {
 // ─── Payments ─────────────────────────────────────────────────────────────
 
 interface Paid {
-  s: Settlement;
-  g: Group;
-  /** Who the other side is. */
-  other: Member;
+  /** What changed hands. 0 when what each owed the other came to the same. */
+  amount: number;
+  currency: string;
+  /** Where. Undefined when several debts were settled as one payment (Settlement.batchId). */
+  g?: Group;
+  /** Who the other side is, in each place it settled something. */
+  others: Member[];
   /** True when they paid the speaker. */
   toMe: boolean;
+  at: string;
 }
 
-/** Payments that went through, between the speaker and anyone, newest first. One undone doesn't count. */
+/**
+ * Payments that went through, between the speaker and anyone, newest first.
+ * One undone doesn't count. Several debts settled as one payment were one, for
+ * the difference. Where the speaker can't see all of them, what that came to
+ * can't be told, and each is on its own.
+ */
 function paymentsOf(repo: Repo, userId: string): Paid[] {
-  return groupsOf(repo, userId)
-    .flatMap((g) => {
-      const me = repo.memberForUser(g.id, userId);
-      if (!me) return [];
-      return repo.settlements(g.id).flatMap((s): Paid[] => {
-        if (s.status !== 'confirmed' && s.status !== 'manually_confirmed') return [];
-        const otherId = s.toMemberId === me.id ? s.fromMemberId : s.fromMemberId === me.id ? s.toMemberId : undefined;
-        const other = otherId ? repo.member(otherId) : undefined;
-        return other ? [{ s, g, other, toMe: s.toMemberId === me.id }] : [];
-      });
-    })
-    .sort((a, b) => b.s.updatedAt.localeCompare(a.s.updatedAt));
+  const each = groupsOf(repo, userId).flatMap((g) => {
+    const me = repo.memberForUser(g.id, userId);
+    if (!me) return [];
+    return repo.settlements(g.id).flatMap((s) => {
+      if (s.status !== 'confirmed' && s.status !== 'manually_confirmed') return [];
+      const otherId = s.toMemberId === me.id ? s.fromMemberId : s.fromMemberId === me.id ? s.toMemberId : undefined;
+      const other = otherId ? repo.member(otherId) : undefined;
+      return other ? [{ s, g, other, toMe: s.toMemberId === me.id }] : [];
+    });
+  });
+  const payments: Paid[] = [];
+  const said = new Set<string>();
+  for (const { s, g, other, toMe } of each) {
+    const parts = each.filter((x) => s.batchId && x.s.batchId === s.batchId);
+    if (!s.batchId || parts.length !== s.batchOf) {
+      payments.push({ amount: s.amount, currency: g.currency, g, others: [other], toMe, at: s.updatedAt });
+    } else if (!said.has(s.batchId)) {
+      said.add(s.batchId);
+      const net = parts.reduce((sum, x) => sum + (x.toMe ? x.s.amount : -x.s.amount), 0);
+      payments.push({ amount: Math.abs(net), currency: g.currency, others: parts.map((x) => x.other), toMe: net > 0, at: s.updatedAt });
+    }
+  }
+  return payments.sort((a, b) => b.at.localeCompare(a.at));
 }
 
 /** The last payments, or the last one with someone and where the two stand now: "did Priya pay me". */
 export function paymentsSaid(a: Asking, ask: { person?: string }): AssistantAnswer {
   const { repo, userId, tz, now } = a;
   const said = (p: Paid) => {
-    const money = formatAmount(p.s.amount, p.g.currency);
-    const when = whenSaid(p.s.updatedAt, tz, now);
-    return p.toMe ? `${p.other.displayName} paid you ${money} in ${p.g.name}, ${when}` : `You paid ${p.other.displayName} ${money} in ${p.g.name}, ${when}`;
+    const money = formatAmount(p.amount, p.currency);
+    const when = `${p.g ? inSaid(p.g) : ''}, ${whenSaid(p.at, tz, now)}`;
+    const name = friendName(p.others);
+    if (p.amount === 0) return `You and ${name} settled up with nothing to pay${when}`;
+    return p.toMe ? `${name} paid you ${money}${when}` : `You paid ${name} ${money}${when}`;
   };
   const all = paymentsOf(repo, userId);
   if (!ask.person) {
@@ -450,7 +475,7 @@ export function paymentsSaid(a: Asking, ask: { person?: string }): AssistantAnsw
   }
   const now_ = balance(repo, userId, { with: ask.person });
   if (now_.kind !== 'done') return now_;
-  const theirs = all.filter((p) => membersNamed(ask.person!, [p.other]).length > 0);
+  const theirs = all.filter((p) => membersNamed(ask.person!, p.others).length > 0);
   const last = theirs[0] ? `${said(theirs[0])}.` : `There’s no payment between you and ${ask.person} yet.`;
   return { kind: 'done', say: `${last} ${now_.say}` };
 }

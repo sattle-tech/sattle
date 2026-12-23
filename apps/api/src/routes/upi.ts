@@ -44,6 +44,7 @@ import {
   type UpiOnGroupLink,
   type UpiPayee,
   type UpiProfile,
+  type UpiReceipt,
 } from '@sattle/core';
 
 import type { AppEnv, Ctx } from '../context';
@@ -63,10 +64,8 @@ const OnOneLinkBody = z.object({ on: z.boolean().nullable() });
 /** An id a UPI app handed back. Left out, not sent empty, when the app gave none. */
 const ReceiptId = z.string().trim().min(1).max(64).optional();
 
-const PaymentBody = z.object({
-  fromMemberId: z.string(),
-  toMemberId: z.string(),
-  amount: minor,
+/** What a payer's side says of a UPI payment that went through: what their app handed back, or what they typed. */
+export const ReceiptBody = z.object({
   txnId: ReceiptId,
   approvalRef: ReceiptId,
   txnRef: ReceiptId,
@@ -86,6 +85,28 @@ const PaymentBody = z.object({
     .optional()
     .transform((s) => s?.trim().slice(0, 64) || undefined),
 });
+
+const PaymentBody = ReceiptBody.extend({ fromMemberId: z.string(), toMemberId: z.string(), amount: minor });
+
+/** That, as it's kept with the payment. 400 invalid_input for a reference that couldn't be one. */
+export function readReceipt({ txnId, approvalRef, txnRef, byPayer, reference: typed, paidWith }: z.infer<typeof ReceiptBody>): UpiReceipt {
+  let reference: string | undefined;
+  // An empty box is no reference. Something in it has to be able to be one.
+  if (typed?.trim()) {
+    const parsed = parseUpiReference(typed);
+    if (!parsed.ok) throw new SattleError('invalid_input', parsed.reason);
+    reference = parsed.reference;
+  }
+  // Only what was given: an id the app left out isn't stored as an empty one.
+  return {
+    ...(txnId && { txnId }),
+    ...(approvalRef && { approvalRef }),
+    ...(txnRef && { txnRef }),
+    ...((byPayer || reference) && { byPayer: true as const }),
+    ...(reference && { reference }),
+    ...(paidWith && { paidWith }),
+  };
+}
 
 /**
  * The account a member is paid through by UPI: the first of theirs, if they
@@ -245,14 +266,9 @@ export function upiRoutes({ db, repo, wallets }: Ctx) {
   r.post('/groups/:id/upi-payments', once, async (c) => {
     const user = c.get('user');
     const g = repo.groupForUser(c.req.param('id'), user.id);
-    const { txnId, approvalRef, txnRef, byPayer, reference: typed, paidWith, ...body } = parse(PaymentBody, await c.req.json());
-    let reference: string | undefined;
-    // An empty box is no reference. Something in it has to be able to be one.
-    if (typed?.trim()) {
-      const parsed = parseUpiReference(typed);
-      if (!parsed.ok) throw new SattleError('invalid_input', parsed.reason);
-      reference = parsed.reference;
-    }
+    const { fromMemberId, toMemberId, amount, ...said } = parse(PaymentBody, await c.req.json());
+    const body = { fromMemberId, toMemberId, amount };
+    const upi = readReceipt(said);
 
     const settlement = transaction(db, () => {
       const payee = checkSettlement(repo, g, body);
@@ -266,15 +282,7 @@ export function upiRoutes({ db, repo, wallets }: Ctx) {
         ...newSettlement(g, body, 'upi', 'manually_confirmed'),
         note: 'Paid by UPI',
         recordedByMemberId: body.fromMemberId,
-        // Only what was given: an id the app left out isn't stored as an empty one.
-        upi: {
-          ...(txnId && { txnId }),
-          ...(approvalRef && { approvalRef }),
-          ...(txnRef && { txnRef }),
-          ...((byPayer || reference) && { byPayer: true as const }),
-          ...(reference && { reference }),
-          ...(paidWith && { paidWith }),
-        },
+        upi,
       });
     });
     return c.json(settlement, 201);

@@ -10,6 +10,7 @@ export * from './groupLinks';
 export * from './expenseRules';
 export * from './groupRules';
 export * from './members';
+export * from './friends';
 export * from './settlementState';
 export { parseLightningAddress, type ParsedAddress } from './lightningAddress';
 export * from './upi';

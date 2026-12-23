@@ -84,10 +84,10 @@ Answers for App Store Connect's App Privacy section, from what the app and serve
 
 | Data type | What it is in Sattle | Purposes |
 | --- | --- | --- |
-| Contact Info: Name | Your display name, and the names you type for others in a group | App Functionality |
+| Contact Info: Name | Your display name, and the names you type for others, in a group or as a friend | App Functionality |
 | Financial Info: Payment Info | Your UPI ID, Lightning address and wallet connection | App Functionality |
 | Financial Info: Other Financial Info | Expenses, balances, payments and their invoices and proofs | App Functionality |
-| User Content: Other User Content | Group names and expense descriptions | App Functionality |
+| User Content: Other User Content | Group names, expense descriptions, and which people you say are the same friend | App Functionality |
 | Identifiers: User ID | The account and its sign-in key, and a linked Nostr public key | App Functionality |
 | Identifiers: Device ID | The random installation ID the app makes (`analytics/deviceStore`) | Analytics |
 | Usage Data: Product Interaction | Screens shown, buttons pressed, the app opening and going to the background | Analytics |

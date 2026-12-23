@@ -32,6 +32,9 @@
  * approves joins (JoinScreen). For someone who has joined, that opens the
  * group.
  *
+ * What two friends share outside every group (Group.pair) has this page too,
+ * under both their names. It's the same page, and nothing on it says group.
+ *
  * Mostly this is a page in a browser. On an Android phone with the app, the
  * link opens the app instead, and someone who isn't in the group gets this
  * same page inside it (`onBack`, `onJoin`): having the app installed doesn't
@@ -283,7 +286,7 @@ export function GroupGuestScreen({ token, onBack, onJoin }: GroupGuestScreenProp
         <GuestPayScreen token={paying.token} part={paying.part} fromGroup />
         <View style={s.backBar}>
           <Button
-            label={`Back to ${data?.groupName ?? 'the group'}`}
+            label={data ? `Back to ${data.groupName}` : 'Back'}
             track="Back to the group"
             onPress={closePay}
           />
@@ -305,12 +308,13 @@ export function GroupGuestScreen({ token, onBack, onJoin }: GroupGuestScreenProp
     const retry = error instanceof SattleError && error.code === 'network' ? reload : undefined;
     return (
       <Screen title="Sattle" onBack={onBack}>
-        <ErrorState message={error?.message ?? 'Couldn’t load this group.'} error={error} onRetry={retry} />
+        <ErrorState message={error?.message ?? 'Couldn’t open this link.'} error={error} onRetry={retry} />
       </Screen>
     );
   }
 
   const spends = [...data.expenses].reverse();
+  const join = data.pair ? 'Join' : 'Join group';
 
   return (
     <Screen
@@ -322,9 +326,9 @@ export function GroupGuestScreen({ token, onBack, onJoin }: GroupGuestScreenProp
         // browser, a real link and not a change of screen: Back returns here, and a phone with the
         // app installed can hand /join/ links to it.
         onJoin ? (
-          <Button label="Join group" track="Join the group" variant="primary" onPress={onJoin} />
+          <Button label={join} track="Join the group" variant="primary" onPress={onJoin} />
         ) : (
-          <Button label="Join group" track="Join the group" variant="primary" href={joinPath(token)} />
+          <Button label={join} track="Join the group" variant="primary" href={joinPath(token)} />
         )
       }
     >
@@ -352,6 +356,7 @@ export function GroupGuestScreen({ token, onBack, onJoin }: GroupGuestScreenProp
                 debt={debt}
                 currency={data.currency}
                 groupName={data.groupName}
+                pair={data.pair}
                 busy={starting === debt.ref}
                 disabled={starting !== null && starting !== debt.ref}
                 error={failed?.ref === debt.ref ? failed.message : null}
@@ -399,6 +404,7 @@ function DebtCard({
   debt,
   currency,
   groupName,
+  pair,
   busy,
   disabled,
   error,
@@ -417,6 +423,8 @@ function DebtCard({
   debt: GroupGuestDebt;
   currency: string;
   groupName: string;
+  /** It's between two friends (Group.pair): the two in the debt, and nobody else. */
+  pair?: boolean;
   busy: boolean;
   /** Another debt's payment is starting. */
   disabled: boolean;
@@ -484,7 +492,10 @@ function DebtCard({
           {byMarking
             ? debt.markable
               ? `Pay ${debt.to} however you like, then mark it as paid.`
-              : `Pay ${debt.to} however you like. Someone in the group marks it settled in the app.`
+              : pair
+                ? // The one owed hasn't joined, so of the two it's whoever pays that has the app.
+                  `Pay ${debt.to} however you like, then mark it settled in the app.`
+                : `Pay ${debt.to} however you like. Someone in the group marks it settled in the app.`
             : debt.markable
               ? `${debt.to} can’t be paid here yet. If you’ve paid them another way, mark it as paid.`
               : `${debt.to} can’t be paid here yet. Settle with them directly.`}
@@ -552,7 +563,13 @@ function DebtCard({
                 <>
                   <UpiPanel
                     payee={upi.payee}
-                    uri={upiPayUri({ upiId: upi.payee.upiId, name: upi.payee.name, amount: choice.amount, note: groupName })}
+                    uri={upiPayUri({
+                      upiId: upi.payee.upiId,
+                      name: upi.payee.name,
+                      amount: choice.amount,
+                      // Between two friends the name is only the two of them, whom the payment names anyway.
+                      note: pair ? undefined : groupName,
+                    })}
                     onOpened={() => onLeftForUpi(part)}
                   />
                   <Text style={s.caption}>

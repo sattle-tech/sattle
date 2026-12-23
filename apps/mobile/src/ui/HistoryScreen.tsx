@@ -27,9 +27,20 @@
  * is owed again, and the history keeps it, struck through, with its undoing
  * as an entry of its own. A Lightning payment can't be undone: the money
  * moved. Changes to the group can't be edited.
+ *
+ * Two people can settle what they owe each other in several groups as one
+ * payment (Settlement.batchId). Each group's history has its own part of it,
+ * whose sheet also says what changed hands in all. Undoing any part undoes
+ * them all, so Undo first says where. Only the two of them are told: to
+ * anyone else in the group it's a payment like any other.
+ *
+ * A friend's page opens a payment in the same sheet, wherever it was, so
+ * nothing the sheet says about money calls what's between just two people
+ * (Group.pair) a group. There one that settled several groups is one payment,
+ * so the sheet says what it came to and where it went (`whole`).
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 
 import {
@@ -42,21 +53,25 @@ import {
   formatRate,
   formatSats,
   isBitcoin,
+  isHeldBy,
   partChanges,
   sameExpense,
   type Expense,
+  type GroupSnapshot,
   type HistoryEntry,
   type Member,
   type Settlement,
+  type SyncView,
 } from '@sattle/core';
 import { analytics } from '../analytics/analytics';
 import { useScreenView } from '../analytics/useScreenView';
 import { isLocalId, marksFor } from '../data/changes';
+import { byPlace, placeOf } from '../data/friends';
 import { reads } from '../data/reads';
 import { useAppData, useGroupChanges, useView } from '../data/useAppData';
 import { snapshotOf, upsert, withGroup } from '../data/views';
 import { useActionKeys, useClient, useRead } from '../react/SattleProvider';
-import { splitSummary } from './GroupDetailScreen';
+import { listNames, splitSummary } from './GroupDetailScreen';
 import { Amount, BreakdownRow, Button, Card, Divider, ErrorState, Loading, Screen } from './primitives';
 import { copyText } from './share';
 import { makeStyles, radius, space, type, useColors } from './theme';
@@ -320,10 +335,70 @@ function RowAmount({ entry, currency }: { entry: HistoryEntry; currency: string 
   return <Amount minor={expense.amount} currency={currency} size="md" />;
 }
 
+/** One of several debts settled as one payment (Settlement.batchId), in its own group, and who the user is there. */
+interface PaymentPart {
+  settlement: Settlement;
+  snapshot: GroupSnapshot;
+  me: Member;
+}
+
+/**
+ * Everything that was settled as one payment with `st`, itself included, in
+ * the order of the user's groups, with what's between just the two of them
+ * last, as on a friend's page. Empty when it was a payment on its own, when
+ * the user can see no other part of it, and for anyone who isn't one of the
+ * two people it was between: where else those two settled is their business.
+ */
+function partsOfPayment(view: SyncView | null, st: Settlement | undefined): PaymentPart[] {
+  if (!view || st?.batchId === undefined) return [];
+  const parts = view.groups.flatMap((snapshot): PaymentPart[] => {
+    const me = snapshot.members.find((m) => isHeldBy(m, view.user.id));
+    if (!me) return [];
+    return snapshot.settlements
+      .filter((s) => s.batchId === st.batchId && (s.fromMemberId === me.id || s.toMemberId === me.id))
+      .map((settlement) => ({ settlement, snapshot, me }));
+  });
+  if (parts.length < 2 || !parts.some((p) => p.settlement.id === st.id)) return [];
+  const last = (p: PaymentPart) => Number(Boolean(p.snapshot.group.pair));
+  return parts.sort((a, b) => last(a) - last(b));
+}
+
+/**
+ * What a part comes to beside `st`: more than 0 when it was settled the way
+ * `st` went, less when it went the other way and was taken off.
+ */
+function beside({ settlement, me }: PaymentPart, parts: readonly PaymentPart[], st: Settlement): number {
+  // They're different members in each group, so which way a part went is told by whether the user paid it.
+  const paidThis = parts.some((p) => p.settlement.id === st.id && p.settlement.fromMemberId === p.me.id);
+  return (settlement.fromMemberId === me.id) === paidThis ? settlement.amount : -settlement.amount;
+}
+
+/**
+ * What changed hands in all: the debts settled the way `st` went, less the
+ * ones settled the other way. Less than 0, the payment itself went the other
+ * way; 0, they cancelled out. It needs all of the parts (Settlement.batchOf).
+ */
+const changedHands = (parts: readonly PaymentPart[], st: Settlement): number =>
+  parts.reduce((sum, p) => sum + beside(p, parts, st), 0);
+
+/**
+ * The same as the sheet says it: "₹750 in all". When that went the other way
+ * from this part, the sheet's title would read as who paid it, so it says who
+ * did: "₹750 in all, from Om".
+ */
+function inAll(parts: readonly PaymentPart[], st: Settlement, nameOf: NameOf): string {
+  const total = changedHands(parts, st);
+  if (total === 0) return 'Even, nothing paid';
+  const amount = `${formatAmount(Math.abs(total), st.currency)} in all`;
+  return total > 0 ? amount : `${amount}, from ${nameOf(st.toMemberId)}`;
+}
+
 export interface HistoryEntrySheetProps {
   entry: HistoryEntry;
   members: Member[];
   currency: string;
+  /** A payment that settled several groups is shown as one, and not as this group's part of it. */
+  whole?: boolean;
   /** What it can do with the expense the entry is about (HistoryScreen's EditOffer). */
   edit?: EditOffer;
   /** Opens the expense, as it reads now, in the form. */
@@ -332,15 +407,28 @@ export interface HistoryEntrySheetProps {
 }
 
 /** One entry in full. Drawn inside the navigator's sheet, like settling up. */
-export function HistoryEntrySheet({ entry, members, currency, edit, onEdit, onClose }: HistoryEntrySheetProps) {
+export function HistoryEntrySheet({ entry, members, currency, whole, edit, onEdit, onClose }: HistoryEntrySheetProps) {
   useScreenView('History entry', { kind: entry.kind });
   const s = useStyles();
   const { height } = useWindowDimensions();
   const nameOf = namer(members);
   const by = doer(entry, members);
-  const userId = useView()?.user.id;
-  // The payment as it is now: undone here, it shows undone without waiting for the history to be read again.
-  const [settlement, setSettlement] = useState(isPayment(entry) ? entry.settlement : undefined);
+  const appData = useAppData();
+  const view = useView();
+  const userId = view?.user.id;
+  // The payment as it is now. All that can still happen to one in the history is that it's undone, here or on someone
+  // else's device: it shows so as soon as the app knows, without waiting for the history to be read again.
+  const opened = isPayment(entry) ? entry.settlement : undefined;
+  const known = opened && snapshotOf(view, opened.groupId)?.settlements.find((x) => x.id === opened.id);
+  const settlement = known?.undone ? known : opened;
+  // All of the payment, when it settled more than this.
+  const parts = useMemo(() => partsOfPayment(view, settlement), [view, settlement]);
+  // One settled a moment ago can be in the history before the app has it. Its other parts are in other groups, so
+  // everything is asked for.
+  const missing = opened?.batchId !== undefined && !known;
+  useEffect(() => {
+    if (missing) void appData.sync();
+  }, [appData, missing]);
 
   return (
     // A split between many people is taller than the screen, so past most of its height the sheet scrolls.
@@ -348,9 +436,16 @@ export function HistoryEntrySheet({ entry, members, currency, edit, onEdit, onCl
       <Text style={s.title}>{titleOf(entry, nameOf)}</Text>
       {settlement ? (
         <>
-          <SettlementDetail settlement={settlement} members={members} nameOf={nameOf} />
+          <SettlementDetail settlement={settlement} parts={parts} whole={whole} members={members} nameOf={nameOf} />
           {entry.kind === 'settled' && userId && (
-            <UndoPayment settlement={settlement} members={members} userId={userId} nameOf={nameOf} onUndone={setSettlement} />
+            <UndoPayment
+              settlement={settlement}
+              parts={parts}
+              pair={Boolean(snapshotOf(view, settlement.groupId)?.group.pair)}
+              members={members}
+              userId={userId}
+              nameOf={nameOf}
+            />
           )}
         </>
       ) : entry.kind === 'group_changed' ? (
@@ -377,21 +472,27 @@ export function HistoryEntrySheet({ entry, members, currency, edit, onEdit, onCl
 /**
  * Undo payment, for a payment settled on someone's word that this user may
  * undo (canUndo): asked once, then undone, and the group's balances move at
- * once. Anyone else is told who can. A Lightning payment, or one already
- * undone, has nothing here.
+ * once. When it was part of one that settled several groups, all of that is
+ * undone, so the question says where, and the balances move in each. Anyone
+ * else is told who can. A Lightning payment, or one already undone, has
+ * nothing here.
  */
 function UndoPayment({
   settlement: st,
+  parts,
+  pair,
   members,
   userId,
   nameOf,
-  onUndone,
 }: {
   settlement: Settlement;
+  /** All of the payment, when this was only part of it (partsOfPayment). */
+  parts: readonly PaymentPart[];
+  /** Between just two friends, which has no history of its own to open. */
+  pair: boolean;
   members: Member[];
   userId: string;
   nameOf: NameOf;
-  onUndone: (s: Settlement) => void;
 }) {
   const s = useStyles();
   const client = useClient();
@@ -413,13 +514,31 @@ function UndoPayment({
     );
   }
 
+  // What undoing this undoes: every part that still counts. One can have been undone before, on its own.
+  const going = parts.filter((p) => canUndo(p.settlement, p.snapshot.members, userId));
+  // Two groups can share a name. With them all in it the line is long enough, so where is all it says.
+  const places = [...new Set(going.map((p) => placeOf(p.snapshot.group)))];
+  const owedAgain =
+    going.length > 1
+      ? `Everything settled together will be owed again, in ${listNames(places)}.`
+      : `What it paid will be owed again.${pair ? '' : ' The history keeps both the payment and its undoing.'}`;
+
   const undo = async () => {
     setState('busy');
     try {
       const undone = await keys.run('undo-payment', { id: st.id }, (k) => client.undoSettlement(st.id, k));
-      // Undone on screen at once: the balances move with the settlement the server answered.
-      appData.known((v) => withGroup(v, st.groupId, (g) => ({ ...g, settlements: upsert(g.settlements, undone) })), st.groupId);
-      onUndone(undone);
+      const show = (now: Settlement) =>
+        appData.known((v) => withGroup(v, now.groupId, (g) => ({ ...g, settlements: upsert(g.settlements, now) })), now.groupId);
+      // Undone on screen at once: the balances, and the sheet, move with the settlement the server answered.
+      show(undone);
+      // It answers with this one alone. The rest of the payment shows as the server will have kept it, and each
+      // group is asked for again, in case something there wasn't as this device had it.
+      const others = going.filter((p) => p.settlement.id !== st.id);
+      for (const { settlement, me } of others) {
+        show({ ...settlement, status: 'undone', undone: { byMemberId: me.id, at: undone.undone!.at } });
+      }
+      if (others.length > 0) void appData.sync([st.groupId, ...others.map((p) => p.settlement.groupId)]);
+      setState('idle');
     } catch (e) {
       setState({ failed: e instanceof Error ? e.message : 'Couldn’t undo it. Try again.' });
     }
@@ -428,7 +547,7 @@ function UndoPayment({
   return state === 'asking' || state === 'busy' ? (
     <View style={s.ask}>
       <Text style={s.askTitle}>Undo this?</Text>
-      <Text style={s.note}>What it paid will be owed again. The history keeps both the payment and its undoing.</Text>
+      <Text style={s.note}>{owedAgain}</Text>
       <Button label="Yes, undo it" variant="primary" danger busy={state === 'busy'} onPress={undo} />
       <Button label="Cancel" variant="quiet" disabled={state === 'busy'} onPress={() => setState('idle')} />
     </View>
@@ -442,10 +561,16 @@ function UndoPayment({
 
 function SettlementDetail({
   settlement: st,
+  parts,
+  whole = false,
   members,
   nameOf,
 }: {
   settlement: Settlement;
+  /** All of the payment, when this was only part of it (partsOfPayment). */
+  parts: readonly PaymentPart[];
+  /** Show all of it, and where it went. */
+  whole?: boolean;
   members: Member[];
   nameOf: NameOf;
 }) {
@@ -464,12 +589,29 @@ function SettlementDetail({
   // What was noted when it was settled says how, and for UPI it has the reference in it.
   const how = lightning ? 'Lightning' : (st.note ?? (st.rail === 'upi' ? 'Paid by UPI' : 'Settled outside the app'));
   const undoer = st.undone && known(st.undone.byMemberId);
+  // With a part of it in a group they've left since, or were never in, what it came to can't be told.
+  const together = parts.length > 0 && parts.length === st.batchOf;
+  // As a friend's page adds it up: without what was undone on its own since.
+  const standing = st.undone ? parts : parts.filter((p) => !p.settlement.undone);
+  const total = together && whole ? changedHands(standing, st) : null;
 
   return (
     <>
       <View style={s.amountBlock}>
-        <Text style={[s.amount, st.undone && s.amountGone]}>{formatAmount(st.amount, st.currency)}</Text>
+        <Text style={[s.amount, st.undone && s.amountGone]}>{formatAmount(Math.abs(total ?? st.amount), st.currency)}</Text>
       </View>
+      {total !== null && (
+        <View style={s.rows}>
+          {byPlace(standing, (p) => p.snapshot.group, (p) => beside(p, standing, st)).map(({ group, amount }) => (
+            <BreakdownRow
+              key={group.id}
+              label={placeOf(group)}
+              value={`${amount < 0 ? '−' : ''}${formatAmount(Math.abs(amount), st.currency)}`}
+              numeric
+            />
+          ))}
+        </View>
+      )}
       <View style={s.rows}>
         {/* Settled when it was last changed until undone, and undoing doesn't move that. */}
         <BreakdownRow label={st.rail === 'manual' ? 'Marked as settled' : 'Paid'} value={exactly(st.updatedAt)} />
@@ -485,6 +627,7 @@ function SettlementDetail({
         )}
         <BreakdownRow label="How" value={how} />
         {st.upi && <UpiReceiptRows receipt={st.upi} />}
+        {together && !whole && <BreakdownRow label="Settled together" value={inAll(parts, st, nameOf)} />}
         {quote && (
           <>
             <BreakdownRow label="Sent" value={formatSats(quote.amountSat)} numeric />

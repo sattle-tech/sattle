@@ -433,7 +433,7 @@ function UpiIdCard() {
               />
             )}
             {/* Before one is saved, shared links are on: that is where a new ID starts. */}
-            {upiId === null && <Text style={s.rowBody}>Shown to people who owe you, and on your group links.</Text>}
+            {upiId === null && <Text style={s.rowBody}>Shown to people who owe you, and on shared links.</Text>}
             <Button label={hasPhone ? 'Save anyway' : 'Save'} variant="primary" busy={busy} disabled={!input.trim()} onPress={save} />
             {editing && <Button label="Cancel" variant="quiet" onPress={() => setEditing(false)} />}
           </View>
@@ -451,29 +451,29 @@ function UpiIdCard() {
 
       {upiId && !editing && (
         <View>
-          <SectionLabel>On shared group links</SectionLabel>
+          <SectionLabel>On shared links</SectionLabel>
           <Card style={{ gap: space.md }}>
             {savedHasPhone && (
               <Warning
                 title="This UPI ID has a phone number in it"
                 body={
                   onLinks
-                    ? 'Anyone with one of your group links who pays you sees the number.'
-                    : 'Turn this on and anyone with one of your group links who pays you sees the number.'
+                    ? 'Anyone with a shared link who pays you sees the number.'
+                    : 'Turn this on and anyone with a shared link who pays you sees the number.'
                 }
               />
             )}
             <Text style={s.rowBody}>
               {onLinks
-                ? 'On. Anyone with one of your group links can pay you by UPI, and sees the ID.'
-                : 'Off. Paying from a group link can’t use UPI.'}
+                ? 'On. Anyone with a shared link can pay you by UPI, and sees the ID.'
+                : 'Off. Paying from a shared link can’t use UPI.'}
             </Text>
             <Button
               label={onLinks ? 'Turn off for shared links' : 'Let shared links show it'}
               busy={busy}
               onPress={() => run(() => client.setUpiOnGroupLinks(!onLinks))}
             />
-            <Text style={s.rowBody}>For all your groups. A group’s Manage can choose differently.</Text>
+            <Text style={s.rowBody}>For all your groups and friends. A group’s Manage can choose differently.</Text>
           </Card>
         </View>
       )}
@@ -855,7 +855,7 @@ export function TrustModel({ ways }: { ways: PayWays }) {
         <Divider />
         <Row
           title="Your group data"
-          body="Group names, people’s names, expenses and payments are stored on Sattle’s server. They are not end-to-end encrypted, so the people who run Sattle can read them. Everyone in a group sees everything in that group."
+          body="Group names, people’s names, expenses and payments are stored on Sattle’s server. They are not end-to-end encrypted, so the people who run Sattle can read them. Everyone in a group sees everything in that group. What you say about who is the same friend is stored there too, and nobody else in your groups sees it."
         />
         <Divider />
         <Row
@@ -863,7 +863,7 @@ export function TrustModel({ ways }: { ways: PayWays }) {
           body={`Anyone holding a group’s link sees every expense, every name and who owes whom. They can ${
             lightning || upi ? 'pay a debt, or mark it as paid' : 'mark a debt as paid'
           }, which counts at once; the person owed can undo it if it never arrived. They can’t change anything else. A pay link shows one debt: who owes whom, the group’s name, the amount and whether it’s paid.${
-            upi ? ' Your UPI ID is shown to people who owe you, and to anyone holding one of your groups’ links unless you turn that off.' : ''
+            upi ? ' Your UPI ID is shown to people who owe you, and to anyone holding a shared link unless you turn that off.' : ''
           } Neither link can be guessed, but both can be forwarded.`}
         />
         <Divider />

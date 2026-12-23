@@ -13,6 +13,8 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 
+import { SattleError } from '@sattle/core';
+
 import type { AppEnv, Ctx } from '../context';
 import { addSpend, balance, settle, startGroup, undoLastSpend } from '../assistant';
 import { TOPICS, ask } from '../assistantAsk';
@@ -80,11 +82,16 @@ export function assistantRoutes(ctx: Ctx) {
   /** `{ groupId }`: the group a spend goes to when nothing said picks one, or null. */
   r.get('/me/default-group', (c) => c.json({ groupId: repo.defaultGroupOf(c.get('user').id) ?? null }));
 
-  /** Sets it to one of the caller's groups, or clears it with null. Answers as GET does. */
+  /**
+   * Sets it to one of the caller's groups, or clears it with null. Answers as GET does. 400
+   * invalid_input for what's between two friends: a spend that names nobody can't be meant for them.
+   */
   r.put('/me/default-group', async (c) => {
     const user = c.get('user');
     const { groupId } = parse(DefaultGroupBody, await c.req.json());
-    if (groupId) repo.groupForUser(groupId, user.id);
+    if (groupId && repo.groupForUser(groupId, user.id).pair) {
+      throw new SattleError('invalid_input', 'Only a group can be your default, not what’s between you and one friend.');
+    }
     repo.setDefaultGroup(user.id, groupId);
     return c.json({ groupId });
   });

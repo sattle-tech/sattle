@@ -4,7 +4,7 @@ import { TIPS, createTips, parseTips, serializeTips, type TipStore } from './tip
 import { readTips, writeTips } from './tipsStore';
 
 /** Every tip seen, as the device keeps it, and as the browser tests start each device with it. */
-const ALL_SEEN = '{"splitTour":true}';
+const ALL_SEEN = '{"friendsTour":true,"splitTour":true}';
 /** As an older version kept it, which had a tip of its own over the form as well. */
 const OLDER = '{"splitIntro":true,"splitTour":true}';
 
@@ -64,6 +64,15 @@ describe('createTips', () => {
     const putOff = createTips(fakeStore('{"splitIntro":true}').store);
     await putOff.read;
     expect(putOff.seen('splitTour')).toBe(false);
+  });
+
+  it('shows the tour of friends, and nothing else again, to someone who had the app before it', async () => {
+    const { store, writes } = fakeStore('{"splitTour":true}');
+    const tips = createTips(store);
+    await tips.read;
+    expect(TIPS.filter((tip) => !tips.seen(tip))).toEqual(['friendsTour']);
+    tips.markSeen('friendsTour');
+    await vi.waitFor(() => expect(writes).toEqual([ALL_SEEN]));
   });
 
   it('shows every tip when the device can’t say', async () => {
