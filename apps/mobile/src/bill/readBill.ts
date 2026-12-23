@@ -1544,9 +1544,10 @@ export function readBills(pages: readonly BillPage[]): Bill[] {
   let one = best(hows.map((_, h) => read.flatMap((p) => p[h]!)));
   if (pages.length < 2) return [one.bill];
   if (add(read.map(([rows]) => rows!.length)) > MOST_LINES) {
-    // Too much to try together. They're a bill each if every one of them is by itself.
+    // Too much to try together. They're a bill each if every one of them is by itself, unless they add up as the one.
     const each = read.map(best);
-    return one.worth !== ASREAD && each.every(isWhole) ? withoutCopies(each).map((r) => r.bill) : [one.bill];
+    const hasAll = one.worth === ASREAD && one.bill.items.length >= add(each.map((r) => r.bill.items.length));
+    return each.every(isWhole) && !hasAll ? withoutCopies(each).map((r) => r.bill) : [one.bill];
   }
 
   const joined = new Map<string, Reading>();

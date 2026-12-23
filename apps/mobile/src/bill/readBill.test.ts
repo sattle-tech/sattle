@@ -1586,6 +1586,15 @@ describe('a bill in more than one picture', () => {
     expect(readBills(pages(first, lost.slice(0, 7))).map((b) => [b.items.length, b.total])).toEqual([[3, 736_00], [4, null]]);
   });
 
+  it('or a bill each, all of them long', () => {
+    const long = (place: string, each: number) => ['', `   ${place}`, ...Array.from({ length: 95 }, (_, n) => ` Item ${String.fromCharCode(65 + (n % 26), 97 + ((n * 7) % 26), 97 + ((n * 3) % 26))}`.padEnd(24) + `${each + n}.00`.padStart(10)), ` Total`.padEnd(24) + `${95 * each + (95 * 94) / 2}.00`.padStart(10)];
+    const three = [long('LAKE STORES', 20), long('HILL STORES', 150), long('TOWN STORES', 400)];
+    expect(readBills(pages(...three)).map((b) => [b.items.length, b.total])).toEqual([20, 150, 400].map((each) => [95, (95 * each + (95 * 94) / 2) * 100]));
+    // The sums under the first can close it, so that the pages add up as that one alone.
+    const closed = [[...three[0]!.slice(0, -1), ' Sub Total'.padEnd(24) + '6365.00'.padStart(10), ' Round off'.padEnd(24) + '-0.06'.padStart(10), ' Grand Total'.padEnd(24) + '6364.94'.padStart(10)], three[1]!, three[2]!];
+    expect(readBills(pages(...closed)).map((b) => b.total)).toEqual([6364_94, 18715_00, 42465_00]);
+  });
+
   it('or a long one, with another between its two halves', () => {
     const near = ['', '   TWO KETTLES', ' Coffee       35.00', ' Bun Maska    45.00', ' Vada Pav     26.00', ' Total       106.00'];
     const other = said(readBill(pages(near)));
