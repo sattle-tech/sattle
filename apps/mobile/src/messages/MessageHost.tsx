@@ -9,10 +9,10 @@
  *
  * At each open, the app starting or coming back after OPEN_AFTER_AWAY_MS, it
  * asks for what's due: one popup and one banner at most. Both are drawn in
- * the app's own theme, whatever a message says: a popup is the app's dialog
- * (Dialog in primitives.tsx), with an image across its top if it has one,
- * the title, the words, its button as the app's primary Button and a quiet
- * one that closes it. What it says scrolls when it's more than the screen
+ * the app's own theme, whatever a message says: a popup is the app's own
+ * (Popup in primitives.tsx), with an image across its top if it has one, the
+ * title, the words, its button as the app's primary Button and a quiet one
+ * that closes it. What it says scrolls when it's more than the screen
  * holds, with the buttons always in reach under it. One that can't be closed
  * has no close button, and neither the backdrop nor the back button closes
  * it: only its own button, which leads where it says and leaves the popup
@@ -38,7 +38,7 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react';
-import { AppState, Image, Keyboard, Linking, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { AppState, Image, Linking, Platform, Pressable, Text, View } from 'react-native';
 import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { OPEN_AFTER_AWAY_MS, type AppMessageView } from '@sattle/core';
@@ -46,9 +46,8 @@ import { OPEN_AFTER_AWAY_MS, type AppMessageView } from '@sattle/core';
 import { analytics } from '../analytics/analytics';
 import { appPlatform, appVersion } from '../appInfo';
 import { API_URL, isMock } from '../react/SattleProvider';
-import { useBack, useTapped } from '../ui/backNavigation';
-import { Button, Glyph } from '../ui/primitives';
-import { layout, makeStyles, radius, shadow, space, type, useColors } from '../ui/theme';
+import { Button, Glyph, Popup } from '../ui/primitives';
+import { makeStyles, radius, shadow, space, type, useColors } from '../ui/theme';
 import { MessageBook, fetchMessages } from './messages';
 import { readMessages, writeMessages } from './messageStore';
 
@@ -207,7 +206,7 @@ export function MessageHost({ children, held = false }: { children: React.ReactN
         </SafeAreaInsetsContext.Provider>
       </View>
       {popup && (
-        <Popup
+        <MessagePopup
           message={popup}
           onAct={() => act(popup, () => setPopup(null))}
           onClose={popup.dismissible ? () => dismiss(popup, () => setPopup(null)) : undefined}
@@ -217,70 +216,38 @@ export function MessageHost({ children, held = false }: { children: React.ReactN
   );
 }
 
-function Popup({ message, onAct, onClose }: { message: AppMessageView; onAct: () => void; onClose?: () => void }) {
+function MessagePopup({ message, onAct, onClose }: { message: AppMessageView; onAct: () => void; onClose?: () => void }) {
   const s = useStyles();
-  const insets = useSafeAreaInsets();
   // An image that can't be had (a dead link, no connection, a site that won't let it be loaded) leaves no
   // hole: the popup goes without it.
   const [failed, setFailed] = useState<string | null>(null);
   const image = message.imageUrl && message.imageUrl !== failed ? message.imageUrl : null;
-
-  // The back button closes it if it can be closed and does nothing if it can't; either way it doesn't reach
-  // the screen underneath. It went up by itself, so a browser's waits for a tap first (useTapped).
-  const tapped = useTapped();
-  useBack(tapped ? () => onClose?.() : undefined, true);
-  // A browser's Escape key, the same.
-  const close = useRef(onClose);
-  close.current = onClose;
-  useEffect(() => {
-    // Whatever was being typed underneath is put away.
-    Keyboard.dismiss();
-    if (Platform.OS !== 'web') return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') close.current?.();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
-
   return (
-    <View style={s.overlay} collapsable={false} accessibilityViewIsModal>
-      <Pressable
-        style={s.backdrop}
-        onPress={onClose}
-        disabled={!onClose}
-        accessibilityRole={onClose ? 'button' : undefined}
-        accessibilityLabel={onClose ? 'Close' : undefined}
-      />
-      <View
-        style={[s.center, { paddingTop: insets.top + space.xl, paddingBottom: insets.bottom + space.xl }]}
-        pointerEvents="box-none"
-      >
-        <View style={s.card} accessibilityRole="alert">
-          {/* As tall as what it says, up to the screen: past that the words scroll, and the buttons stay put. */}
-          <ScrollView style={s.scroll} bounces={false}>
-            {image && (
-              <Image
-                source={{ uri: image }}
-                style={s.image}
-                resizeMode="cover"
-                accessibilityIgnoresInvertColors
-                onError={() => setFailed(image)}
-              />
-            )}
-            <View style={s.words}>
-              <Text style={s.title}>{message.title}</Text>
-              {!!message.body && <Text style={s.body}>{message.body}</Text>}
-            </View>
-          </ScrollView>
-          <View style={s.buttons}>
-            {/* Recorded as what they are, not as the words the admin site gave them. */}
-            {message.action && <Button label={message.action.label} track="Message button" variant="primary" onPress={onAct} />}
-            {onClose && <Button label={message.dismissLabel ?? 'Not now'} track="Message close" variant="quiet" onPress={onClose} />}
-          </View>
-        </View>
-      </View>
-    </View>
+    <Popup
+      title={message.title}
+      // One that can't be closed stays up whatever is tapped, and the back button does nothing to it.
+      onClose={onClose}
+      top={
+        image && (
+          <Image
+            source={{ uri: image }}
+            style={s.image}
+            resizeMode="cover"
+            accessibilityIgnoresInvertColors
+            onError={() => setFailed(image)}
+          />
+        )
+      }
+      buttons={
+        <>
+          {/* Recorded as what they are, not as the words the admin site gave them. */}
+          {message.action && <Button label={message.action.label} track="Message button" variant="primary" onPress={onAct} />}
+          {onClose && <Button label={message.dismissLabel ?? 'Not now'} track="Message close" variant="quiet" onPress={onClose} />}
+        </>
+      }
+    >
+      {!!message.body && <Text style={s.body}>{message.body}</Text>}
+    </Popup>
   );
 }
 
@@ -312,30 +279,9 @@ function Banner({ message, onAct, onClose }: { message: AppMessageView; onAct: (
   );
 }
 
-/** The app's dialog (Dialog in primitives.tsx), with room for an image across its top. */
 const useStyles = makeStyles((color) => ({
-  // Over the whole window: in a browser that's past the app's column too, as a Modal's would be.
-  overlay: { position: (Platform.OS === 'web' ? 'fixed' : 'absolute') as 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
-  backdrop: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: color.scrim },
-  center: { flex: 1, justifyContent: 'center', paddingHorizontal: space.xl },
-  card: {
-    width: '100%',
-    maxWidth: layout.dialogWidth,
-    // Never taller than the screen between its insets.
-    maxHeight: '100%',
-    alignSelf: 'center',
-    backgroundColor: color.surface,
-    borderRadius: radius.lg,
-    overflow: 'hidden',
-    ...shadow,
-  },
-  // No taller than what's in it, and the first to give way when the card runs out of room.
-  scroll: { flexGrow: 0, flexShrink: 1 },
   image: { width: '100%', aspectRatio: 16 / 9, backgroundColor: color.surfaceSunken },
-  words: { paddingHorizontal: space.xl, paddingTop: space.xl, gap: space.sm },
-  title: { ...type.title, color: color.ink, marginBottom: space.xs },
   body: { ...type.body, color: color.inkMuted },
-  buttons: { gap: space.xs, paddingHorizontal: space.xl, paddingTop: space.sm + space.md, paddingBottom: space.xl },
 
   // In the layout, above the app, which starts where it ends.
   bannerWrap: { paddingHorizontal: space.md, paddingBottom: space.sm },

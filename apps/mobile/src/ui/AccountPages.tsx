@@ -58,6 +58,7 @@ import {
 import { DefaultGroupPage } from './DefaultGroup';
 import { copyText } from './share';
 import { type Appearance, makeStyles, radius, setAppearance, space, type, useAppearance, useColors } from './theme';
+import { WidgetsPage } from './WidgetsPage';
 
 export type AccountPage =
   | 'upi'
@@ -65,6 +66,7 @@ export type AccountPage =
   | 'lightningAddress'
   | 'demoWallet'
   | 'currencies'
+  | 'widgets'
   | 'defaultGroup'
   | 'signInKey'
   | 'nostr'
@@ -78,6 +80,7 @@ export const PAGE_TITLES: Record<AccountPage, string> = {
   lightningAddress: 'Lightning address',
   demoWallet: 'Demo wallet',
   currencies: 'Currencies',
+  widgets: 'Widgets',
   defaultGroup: 'Default group',
   signInKey: 'Sign-in key',
   nostr: 'Nostr',
@@ -104,6 +107,7 @@ export function AccountPageScreen({ page, onBack, onDeleted, onKeyReplaced }: Ac
       {page === 'lightningAddress' && <ReceiveAtAddress />}
       {page === 'demoWallet' && <DemoWallet />}
       {page === 'currencies' && <Currencies />}
+      {page === 'widgets' && <WidgetsPage />}
       {page === 'defaultGroup' && <DefaultGroupPage />}
       {page === 'signInKey' && <SignInKeyCard onReplaced={onKeyReplaced} />}
       {page === 'nostr' && <NostrCard />}

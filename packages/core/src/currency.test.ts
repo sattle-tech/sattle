@@ -68,6 +68,11 @@ describe('parseAmount', () => {
     expect(parseAmount('15,000 sats', 'BTC')).toBe(15_000);
   });
 
+  it('stops at the most a number can hold to the paisa, for a digit held down', () => {
+    for (const digits of [15, 30, 400]) expect(parseAmount('9'.repeat(digits), 'INR')).toBe(Number.MAX_SAFE_INTEGER);
+    expect(parseAmount('9'.repeat(30), 'BTC')).toBe(Number.MAX_SAFE_INTEGER);
+  });
+
   it('is nothing for what isn’t a number', () => {
     expect(parseAmount('', 'INR')).toBe(0);
     expect(parseAmount('abc', 'BTC')).toBe(0);

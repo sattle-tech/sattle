@@ -75,6 +75,19 @@ jobs:
           EXPO_PUBLIC_APP_VERSION: pr-${{ github.event.pull_request.number }}
         run: ./gradlew assembleRelease
 
+      # The native modules in apps/mobile/modules. Expo leaves out one it can't find without a word:
+      # the app builds and runs, and has no camera for a bill, or no widgets.
+      - name: Check our own native modules are in the app
+        working-directory: ./apps/mobile
+        run: |
+          names="$(grep -rhoE --include='*.kt' '^ *Name\("[A-Za-z]+' modules | sed 's/.*"//')"
+          [ -n "$names" ] || { echo "::error::Found none of our native modules in apps/mobile/modules"; exit 1; }
+          unzip -qo android/app/build/outputs/apk/release/app-release.apk 'classes*.dex' -d "$RUNNER_TEMP/dex"
+          for name in $names; do
+            grep -qaF "$name" "$RUNNER_TEMP"/dex/*.dex || { echo "::error::Not in the app: $name"; exit 1; }
+            echo "$name is in the app"
+          done
+
       - name: Name the APK after the pull request
         env:
           PR: ${{ github.event.pull_request.number }}

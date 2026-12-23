@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What Android knows about the widget: see sattle_widget_add.xml. -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:tools="http://schemas.android.com/tools"
+  android:description="@string/sattle_widget_scan_about"
+  android:initialLayout="@layout/sattle_widget_scan"
+  android:minWidth="110dp"
+  android:minHeight="40dp"
+  android:minResizeWidth="40dp"
+  android:minResizeHeight="40dp"
+  android:previewImage="@drawable/sattle_widget_scan_preview"
+  android:previewLayout="@layout/sattle_widget_scan"
+  android:resizeMode="horizontal|vertical"
+  android:targetCellWidth="2"
+  android:targetCellHeight="1"
+  android:updatePeriodMillis="0"
+  android:widgetCategory="home_screen"
+  tools:targetApi="31" />

@@ -1,0 +1,28 @@
+// A local Expo module: autolinking finds it under apps/mobile/modules/, so it survives
+// `expo prebuild` regenerating android/. The JS side is src/bill/scanner.native.ts.
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.chanakya.sattle'
+version = '0.1.0'
+
+android {
+  namespace "com.chanakya.sattle.bill"
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+    consumerProguardFiles 'consumer-rules.pro'
+  }
+}
+
+dependencies {
+  // The two readers are thin: the models and the reading itself are Google Play services', which fetches
+  // them the first time a bill is read. The camera is all in the app.
+  implementation 'androidx.camera:camera-camera2:1.7.0'
+  implementation 'androidx.camera:camera-lifecycle:1.7.0'
+  implementation 'androidx.camera:camera-view:1.7.0'
+  implementation 'com.google.android.gms:play-services-mlkit-text-recognition:19.0.2'
+  implementation 'com.google.android.gms:play-services-mlkit-barcode-scanning:18.3.1'
+}

@@ -7,7 +7,8 @@
  *                 in-app wallet), only the ones that go with what they use,
  *                 or that they’ve set up already (useGetPaid). None for
  *                 someone who only uses dollars: they are paid outside Sattle
- *   Preferences   currencies, and appearance, chosen right here
+ *   Preferences   currencies, appearance, chosen right here, and the widgets,
+ *                 on a phone that has them
  *   Sign-in       the sign-in key, and Nostr for someone who uses bitcoin or
  *                 has a key linked already
  *   About         the FAQ, what you're trusting, the privacy policy
@@ -29,6 +30,7 @@ import { useCurrencyPrefs } from '../prefs/useCurrencyPrefs';
 import { isMock, useWallet } from '../react/SattleProvider';
 import { siriAvailable } from '../siri/siri';
 import { APP_URL } from '../react/useSettleFlow';
+import { homeWidgets } from '../widgets/homeWidgets';
 import { AppearancePicker, PAGE_TITLES, useGetPaid, type AccountPage } from './AccountPages';
 import { currencyName } from './CurrencyPicker';
 import { Avatar, Card, Divider, ErrorState, Glyph, Loading, Screen, SectionLabel } from './primitives';
@@ -90,6 +92,7 @@ export function AccountScreen({ onOpen, onOpenFaq }: AccountScreenProps) {
           <Text style={s.label}>Appearance</Text>
           <AppearancePicker />
         </View>
+        {homeWidgets() && row('widgets')}
       </Group>
 
       {siriAvailable && (

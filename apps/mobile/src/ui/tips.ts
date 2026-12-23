@@ -4,10 +4,13 @@
  *
  *   splitTour    on Add expense: who paid, leaving someone out, and the
  *                other ways to split, in turn.
+ *   scanBill     before the first scan of a bill: that it's new, and gets
+ *                things wrong (bill/useBillScan.tsx).
  *
  * Seen means dealt with: Skip or Got it on the tour, or anything else that
- * ends it once it's up. Someone who closes the app halfway through it gets it
- * again, as with the tour at first launch.
+ * ends it once it's up, and Continue on the one before a scan. Someone who
+ * closes the app halfway through gets it again, as with the tour at first
+ * launch.
  *
  * The device keeps them under one key (tipsStore), as an object with each
  * tip seen set to true, in name order, so a device that has seen them all
@@ -25,10 +28,13 @@ import { useSyncExternalStore } from 'react';
 
 import { readTips, writeTips } from './tipsStore';
 
-export type Tip = 'splitTour';
+export type Tip = 'splitTour' | 'scanBill';
 
-/** Every tip the app has. A new one goes here, and in the browser tests' "seen" (packages/e2e-web/src/fixtures.ts). */
-export const TIPS: readonly Tip[] = ['splitTour'];
+/**
+ * Every tip the app has. A new one goes here, and in the browser tests' "seen" (packages/e2e-web/src/fixtures.ts)
+ * if it shows in a browser by itself. scanBill doesn't: a browser has no scanner.
+ */
+export const TIPS: readonly Tip[] = ['splitTour', 'scanBill'];
 
 /**
  * The names kept as seen, from what was stored. Anything unreadable is
@@ -50,7 +56,7 @@ export function parseTips(raw: string | null): string[] {
     .map(([tip]) => tip);
 }
 
-/** `{"splitTour":true}`: each one seen, in name order. */
+/** `{"scanBill":true,"splitTour":true}`: each one seen, in name order. */
 export const serializeTips = (seen: Iterable<string>) =>
   JSON.stringify(Object.fromEntries([...new Set(seen)].sort().map((tip) => [tip, true])));
 

@@ -1,0 +1,41 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:tools="http://schemas.android.com/tools">
+  <!-- To say there's no network, and not wait for a download. Play services' libraries bring it in anyway. -->
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <!-- Asked for the first time the camera is opened. A phone without one can still read a bill from its photos and files. -->
+  <uses-permission android:name="android.permission.CAMERA" />
+  <uses-feature android:name="android.hardware.camera" android:required="false" />
+  <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+  <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+  <application>
+    <!--
+      ML Kit starts itself with the app, from this provider, on every launch. It's taken out, and started
+      the first time a bill is read (MlKitOnce), so a launch doesn't pay for it and nothing in it can
+      stop the app from opening.
+    -->
+    <provider
+      android:name="com.google.mlkit.common.internal.MlKitInitProvider"
+      android:authorities="${applicationId}.mlkitinitprovider"
+      tools:node="remove" />
+    <!--
+      The app on the phone's share list, for a photo or a PDF of a bill (SharedBill.kt). It's off until JS says that
+      there's a group to read one for. It's in no task of the app's, or Android would remember it as what the app was
+      opened with, and it has nothing to show.
+    -->
+    <activity
+      android:name=".SharedBillActivity"
+      android:enabled="false"
+      android:excludeFromRecents="true"
+      android:exported="true"
+      android:taskAffinity=""
+      android:theme="@android:style/Theme.NoDisplay">
+      <intent-filter>
+        <action android:name="android.intent.action.SEND" />
+        <action android:name="android.intent.action.SEND_MULTIPLE" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:mimeType="image/*" />
+        <data android:mimeType="application/pdf" />
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

@@ -6,8 +6,9 @@
 //
 //   SATTLE_CODE_SIGN_STYLE / SATTLE_CODE_SIGN_IDENTITY / SATTLE_PROVISIONING_PROFILE
 //
-// Only the app target reads them. Given as CODE_SIGN_STYLE and the rest, they would reach every
-// CocoaPods target too, and a library given a provisioning profile fails the build.
+// Only the app target reads them, and the widgets' the first two (withIosWidgets). Given as
+// CODE_SIGN_STYLE and the rest, they would reach every CocoaPods target too, and a library given a
+// provisioning profile fails the build.
 const { IOSConfig, withXcodeProject } = require('expo/config-plugins');
 
 const SETTINGS = {

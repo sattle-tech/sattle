@@ -1,6 +1,7 @@
 /**
  * Joining a group with its link: arrive on /join/<token>, which is where Join
- * on the group page leads, or paste the link. See which group it is, say
+ * on the group page leads, or paste the link, or scan the QR code that shows it,
+ * on a phone that can (bill/useBillScan.tsx). See which group it is, say
  * which of the people in it you are, and you're in. A group that approves
  * joins (Group.approveJoins) makes that an ask: someone already in the group
  * lets you in, and until then you're on the groups list, waiting, with a
@@ -34,12 +35,13 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { SattleError, parseGroupLinkToken, type JoinAs } from '@sattle/core';
 import { clearToken, writeToken } from '../account/tokenStore';
 import { analytics } from '../analytics/analytics';
 import { useScreenView } from '../analytics/useScreenView';
+import { useInviteScan } from '../bill/useBillScan';
 import { createAccount } from '../client/ApiClient';
 import type { AppData } from '../data/AppData';
 import { JOIN_HEAD_MS, readNow, reads, recent, warm } from '../data/reads';
@@ -47,8 +49,11 @@ import { useAppData } from '../data/useAppData';
 import { onlyIn } from '../prefs/currencyPrefs';
 import { chooseCurrencies } from '../prefs/useCurrencyPrefs';
 import { API_URL, buildClient, useActionKeys, useAsync, useClient, useRead } from '../react/SattleProvider';
-import { Avatar, Button, Card, Divider, ErrorState, Loading, Screen, SectionLabel } from './primitives';
+import { Avatar, Button, Card, Divider, ErrorState, Glyph, Loading, Screen, SectionLabel } from './primitives';
 import { makeStyles, radius, space, type, useColors } from './theme';
+
+/** The header of the screen that something is on. */
+type Frame = Pick<React.ComponentProps<typeof Screen>, 'title' | 'subtitle' | 'onBack'>;
 
 /**
  * How long Join stays busy, once they're in, for the group to be read before
@@ -138,8 +143,12 @@ export function JoinScreen({ token, onBack, onAsked, onJoined, onAlreadyIn }: Jo
       }}
       otherwise={{ label: 'Use a different link', onPress: () => setActive(null) }}
     />
+  ) : active ? (
+    <Screen {...frame}>
+      <Loading lines={3} />
+    </Screen>
   ) : (
-    <Screen {...frame}>{active ? <Loading lines={3} /> : <PasteLink onToken={setActive} />}</Screen>
+    <WhichLink frame={frame} onToken={setActive} />
   );
 }
 
@@ -221,11 +230,15 @@ export function JoinAsNewScreen({
   );
 }
 
-function PasteLink({ onToken }: { onToken: (token: string) => void }) {
+/** For someone with an account who came without a link: it's pasted, or scanned off someone's phone. */
+function WhichLink({ frame, onToken }: { frame: Frame; onToken: (token: string) => void }) {
   const color = useColors();
   const s = useStyles();
   const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const scan = useInviteScan(({ token }) => onToken(token));
+  // Android has no modal views: while a popup is up, the page is out of a screen reader's reach.
+  const under = scan.popup && Platform.OS === 'android' ? 'no-hide-descendants' : 'auto';
 
   const submit = () => {
     const token = parseGroupLinkToken(draft);
@@ -234,28 +247,38 @@ function PasteLink({ onToken }: { onToken: (token: string) => void }) {
   };
 
   return (
-    <>
-      <Card style={{ gap: space.sm }}>
-        <Text style={s.label}>Paste the group link you were sent.</Text>
-        <TextInput
-          style={[s.input, error !== null && { borderColor: color.danger }]}
-          value={draft}
-          onChangeText={(text) => {
-            setDraft(text);
-            setError(null);
-          }}
-          onSubmitEditing={submit}
-          returnKeyType="done"
-          placeholder="https://…/g/…"
-          placeholderTextColor={color.inkFaint}
-          autoCapitalize="none"
-          autoCorrect={false}
-          autoFocus
-        />
-        {error && <Text style={s.error}>{error}</Text>}
-      </Card>
-      <Button label="Continue" variant="primary" disabled={!draft.trim()} onPress={submit} />
-    </>
+    <View style={{ flex: 1 }}>
+      <View style={{ flex: 1 }} importantForAccessibility={under}>
+        <Screen {...frame}>
+          <Card style={{ gap: space.sm }}>
+            <Text style={s.label}>Paste the group link you were sent{scan.camera ? ', or scan its QR code' : ''}.</Text>
+            <View style={s.linkRow}>
+              <TextInput
+                style={[s.input, { flex: 1 }, error !== null && { borderColor: color.danger }]}
+                value={draft}
+                onChangeText={(text) => {
+                  setDraft(text);
+                  setError(null);
+                }}
+                onSubmitEditing={submit}
+                returnKeyType="done"
+                placeholder="https://…/g/…"
+                placeholderTextColor={color.inkFaint}
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoFocus
+              />
+              {scan.camera && (
+                <Glyph name="camera" label="Scan QR code" weight={1.8} ink={color.accent} onPress={scan.camera.onPress} />
+              )}
+            </View>
+            {error && <Text style={s.error}>{error}</Text>}
+          </Card>
+          <Button label="Continue" variant="primary" disabled={!draft.trim()} onPress={submit} />
+        </Screen>
+      </View>
+      {scan.popup}
+    </View>
   );
 }
 
@@ -281,8 +304,7 @@ function WhoAreYou({
   join,
   otherwise,
 }: {
-  /** The header of the screen this is on. */
-  frame: Pick<React.ComponentProps<typeof Screen>, 'title' | 'subtitle' | 'onBack'>;
+  frame: Frame;
   token: string;
   /** Said after what joining means: for someone whose account this tap makes. */
   aboutAccount?: string;
@@ -503,6 +525,8 @@ const useStyles = makeStyles((color) => ({
   },
   radioOn: { borderColor: color.accent },
   radioDot: { width: 10, height: 10, borderRadius: radius.pill, backgroundColor: color.accent },
+  // The camera's own room to be tapped reaches the card's edge, so the icon lines up with the field's end.
+  linkRow: { flexDirection: 'row', alignItems: 'center', gap: space.xs, marginRight: -space.sm },
   input: {
     height: 46,
     borderWidth: StyleSheet.hairlineWidth,

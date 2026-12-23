@@ -20,8 +20,10 @@
  *   Percent   each person's percent, reaching 100. Saved as the exact
  *             amounts they come to: the server keeps amounts, not percents.
  *
- * Split by item, beside them, is for a bill with lines on it: each line's
- * price, and who had it. It comes to exact amounts too, and saves.
+ * Split by item (ItemSplit), beside them, is for a bill with lines on it:
+ * each line's price, and who had it. It comes to exact amounts too, and saves.
+ * A bill scanned on the group's screen opens the form there, with its lines
+ * filled in, and going back from it is to this page, to say who paid.
  *
  * Given an `expense`, the same form edits it and can delete it. An expense
  * is its payer's to change, and whoever added it (canChangeExpense), so for
@@ -65,10 +67,13 @@ import {
 } from '@sattle/core';
 import { analytics } from '../analytics/analytics';
 import { useScreenView } from '../analytics/useScreenView';
+import { addTo, blank, fromBills, replaceWith, written, type Itemised } from '../bill/itemised';
+import { placeOf, scansBills, type ScanAsk, type ScanEnd } from '../bill/useBillScan';
 import { useAppData, useGroupSnapshot } from '../data/useAppData';
 import { useBack } from './backNavigation';
 import { Coachmarks, type Coachmark } from './Coachmarks';
 import { currencyName } from './CurrencyPicker';
+import { ItemSplit, type ItemisedSoFar, type ItemisedSplit } from './ItemSplit';
 import {
   Avatar,
   ConfirmButton,
@@ -77,11 +82,27 @@ import {
   KeyboardBar,
   Pill,
   Segmented,
+  keepSelectedOnWeb,
+  useFieldInView,
 } from './primitives';
-import { faceFor, initialOf, makeStyles, radius, shadow, space, type, useColorMode, useColors } from './theme';
+import { makeStyles, radius, shadow, space, type, useColors } from './theme';
 import { markTipSeen, useTipSeen } from './tips';
+import { useUnsaved } from './unsaved';
 
-export interface AddExpenseScreenProps {
+/** What a new expense starts from, when it isn't from nothing. */
+export interface ExpenseStart {
+  /**
+   * An expense added here that the server refused (AppData's unsaved ones),
+   * to start the form from. Saving adds it afresh, in that one's place.
+   */
+  draft?: { expense: Expense; changeId: string };
+  /** What a bill scanned on the group's screen came to: its lines, only its total, or that they'll be typed in. */
+  scanned?: ScanEnd;
+  /** A bill to be scanned onto this one, or one shared with the app to be read, once the form is already open. */
+  scan?: ScanAsk;
+}
+
+export interface AddExpenseScreenProps extends ExpenseStart {
   groupId: string;
   /** Said at the top, so it's plain which group this goes in. */
   groupName?: string;
@@ -89,11 +110,6 @@ export interface AddExpenseScreenProps {
   currency?: string;
   /** Change this expense instead of adding one. */
   expense?: Expense;
-  /**
-   * An expense added here that the server refused (AppData's unsaved ones),
-   * to start the form from. Saving adds it afresh, in that one's place.
-   */
-  draft?: { expense: Expense; changeId: string };
   /**
    * Who is signed in. Adding, they are who paid unless they say otherwise:
    * whoever puts a spend in is almost always the one who paid it. Changing an
@@ -116,14 +132,6 @@ const WAYS: ReadonlyArray<{ value: Way; label: string; title: string; hint: stri
   { value: 'percent', label: 'Percent', title: 'by percent', hint: 'Type each person’s percent.' },
 ];
 
-/** A line on a bill, for Split by item. `who` are the members who had it. */
-interface Item {
-  key: number;
-  name: string;
-  price: string;
-  who: string[];
-}
-
 export function AddExpenseScreen({
   groupId,
   groupName,
@@ -131,6 +139,8 @@ export function AddExpenseScreen({
   currency = 'INR',
   expense,
   draft,
+  scanned,
+  scan,
   userId,
   onBack,
   onAdded,
@@ -154,8 +164,11 @@ export function AddExpenseScreen({
 
   // What the form starts from: the expense being changed, or one that didn't save being tried again.
   const seed = expense ?? draft?.expense;
-  const [description, setDescription] = useState(seed?.description ?? '');
-  const [amountText, setAmountText] = useState(seed ? amountAsTyped(seed.amount, currency) : '');
+  // Where a bill is from is what it was for, until someone says better.
+  const [description, setDescription] = useState(seed?.description ?? (scanned ? placeOf(scanned) : ''));
+  const [amountText, setAmountText] = useState(
+    seed ? amountAsTyped(seed.amount, currency) : scanned?.kind === 'total' ? amountAsTyped(scanned.total, currency) : ''
+  );
   const me = userId ? members.find((m) => isHeldBy(m, userId)) : undefined;
   const [paidBy, setPaidBy] = useState(seed?.paidByMemberId ?? me?.id ?? members[0]?.id ?? '');
   // An uneven split comes back as the amounts it resolved to, which saving keeps.
@@ -175,9 +188,25 @@ export function AddExpenseScreen({
     shares: {},
     percent: {},
   }));
-  const [byItem, setByItem] = useState(false);
+  const [byItem, setByItem] = useState(scanned !== undefined && scanned.kind !== 'total');
   // Held here, not in ItemSplit, so the bill's lines are still there after going back to the form.
-  const [items, setItems] = useState<Item[]>([{ key: 0, name: '', price: '', who: [] }]);
+  const [bill, setBill] = useState<Itemised>(() => (scanned?.kind === 'bill' ? fromBills(scanned.bills) : blank()));
+  /**
+   * What the form has from a bill, and not from anyone's typing: its amount, the split it came to, and where
+   * it was. While they're still what's here, they're the bill's to change, and what's typed over them stays.
+   */
+  const fromIt = useRef<{ amount: string | null; slip: string | null; split: string | null; shares: Record<string, string> | null; name: string | null }>({
+    // The total alone is one they chose, so what's typed on Split by item leaves it. A scan that reads more doesn't.
+    amount: null,
+    slip: scanned?.kind === 'total' ? amountText : null,
+    split: null,
+    shares: null,
+    name: !seed && description ? description : null,
+  });
+  /** What it was for hadn't been said when Split by item was opened, so it's asked for there. */
+  const [namedThere, setNamedThere] = useState(byItem);
+  /** How many bills have been scanned: each starts Split by item from the top. */
+  const [scans, setScans] = useState(0);
 
   const payer = expense && members.find((m) => m.id === expense.paidByMemberId);
   const adder = expense && members.find((m) => m.id === expense.addedByMemberId);
@@ -187,6 +216,11 @@ export function AddExpenseScreen({
   const [error, setError] = useState<string | null>(null);
   const amountField = useRef<React.ComponentRef<typeof TextInput>>(null);
   const nameField = useRef<React.ComponentRef<typeof TextInput>>(null);
+
+  // What's typed or read here since it opened, that leaving would lose.
+  const holds = JSON.stringify([description, amountText, paidBy, way, included, typed]);
+  const [opened] = useState(holds);
+  useUnsaved(!busy && (holds !== opened || written(bill) > 0));
 
   // The tour (see the top). A device that hasn't yet said whether it has seen it is waited for.
   const adding = !expense;
@@ -199,9 +233,7 @@ export function AddExpenseScreen({
   const tourShown = useRef(false);
   /** What a tap in the tour's hole just did, said back on its card. */
   const [ack, setAck] = useState<string | null>(null);
-  const scroller = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  /** How far down the form is scrolled. */
-  const scrolled = useRef(0);
+  const { view: scroller, scrolled, keep: keepFieldInView, onScroll } = useFieldInView();
   const paidByBlock = useRef<React.ComponentRef<typeof View>>(null);
   const outRow = useRef<React.ComponentRef<typeof View>>(null);
   const waysBlock = useRef<React.ComponentRef<typeof View>>(null);
@@ -239,22 +271,6 @@ export function AddExpenseScreen({
       scroller.current?.scrollTo({ y: 0, animated: true });
       amountField.current?.focus();
     }
-  };
-
-  /**
-   * Keeps the field being typed in above the keyboard, with a little of what's under it: the
-   * people are far enough down the form for the keyboard to come up over them. A browser does it itself.
-   */
-  const keepFieldInView = () => {
-    const field = Platform.OS === 'web' ? null : TextInput.State.currentlyFocusedInput();
-    const view = scroller.current;
-    if (!field || !view) return;
-    field.measureInWindow((_x, y, _width, height) =>
-      view.measureInWindow((_left, top, _across, tall) => {
-        const under = y + height + space.xxl + space.lg - (top + tall);
-        if (under > 0) view.scrollTo({ y: scrolled.current + under, animated: true });
-      })
-    );
   };
 
   const amountMinor = useMemo(() => parseAmount(amountText, currency), [amountText, currency]);
@@ -325,6 +341,8 @@ export function AddExpenseScreen({
   const toggle = (id: string) => {
     setError(null);
     setIncluded((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    // Said here since it was said on Split by item, so this is who was there.
+    setBill((b) => (b.there ? { ...b, there: null } : b));
   };
 
   const typeFor = (w: 'exact' | 'shares' | 'percent', id: string, value: string) => {
@@ -397,6 +415,86 @@ export function AddExpenseScreen({
       ? `${amountMinor % inSplit.length ? 'about ' : ''}${fmt(Math.floor(amountMinor / inSplit.length))} each`
       : wayLabel.hint;
 
+  const openByItem = () => {
+    setError(null);
+    setNamedThere(!description.trim());
+    // The form is drawn afresh on the way back, from the top.
+    scrolled.current = 0;
+    setByItem(true);
+  };
+  // Split by item is where a bill goes, and where it's read.
+  useEffect(() => {
+    if (scan && !byItem) openByItem();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scan]);
+  /** The form takes on what the bill came to, so going back to it shows the same split. */
+  const takeSplit = ({ amount, parts, there }: ItemisedSplit) => {
+    // Someone who was there and had nothing isn't in the split, and is still there on the bill.
+    setBill((b) => ({ ...b, there }));
+    const what = JSON.stringify([amount, parts]);
+    // Only looked at: what's been changed here since stays.
+    if (what === fromIt.current.split) return;
+    const total = amountAsTyped(amount, currency);
+    const shares = Object.fromEntries(parts.map((p) => [p.memberId, amountAsTyped(p.amount, currency)]));
+    fromIt.current = { ...fromIt.current, amount: total, split: what, shares };
+    setAmountText(total);
+    setWay('exact');
+    setIncluded(parts.map((p) => p.memberId));
+    setTyped((prev) => ({ ...prev, exact: shares }));
+  };
+  /**
+   * Left before everything on it has someone, there's still what it comes to, to split some other way. An amount
+   * that was typed stays, unless they `chose` this one.
+   */
+  const takeTotal = (total: number, there: string[] | null, chose = false) => {
+    const { amount, shares } = fromIt.current;
+    if (!chose && amountText.trim() && amountText !== amount) return;
+    const now = amountAsTyped(total, currency);
+    // What each person had of it, when it was whole, isn't what they had of this.
+    if (shares && typed.exact === shares) {
+      setTyped((prev) => ({ ...prev, exact: {} }));
+      if (way === 'exact') setWay('equal');
+      if (there) setIncluded(there);
+    }
+    fromIt.current = { ...fromIt.current, amount: chose ? null : now, slip: chose ? now : null, split: null, shares: null };
+    setAmountText(now);
+  };
+  const leaveItems = ({ split: whole, total, there }: ItemisedSoFar) => {
+    if (whole) {
+      takeSplit(whole);
+      // The tour is of an even split, which this isn't. It waits for the next one.
+      if (!tourShown.current) setTour(null);
+    }
+    else {
+      if (there) setIncluded(there);
+      if (total !== null) takeTotal(total, there);
+    }
+    setByItem(false);
+  };
+
+  /** A bill scanned from Split by item. Typing the items in, they're where that's done already. */
+  const takeScan = (end: ScanEnd) => {
+    if (end.kind === 'type') return;
+    const again = end.kind === 'bill' && end.how === 'add';
+    // A name that came off the last one goes with it.
+    if (!description.trim() || (!again && description === fromIt.current.name)) {
+      const place = placeOf(end);
+      setDescription(place);
+      if (!place && description) setNamedThere(true);
+      fromIt.current = { ...fromIt.current, name: place || null };
+    }
+    if (end.kind === 'total') {
+      takeTotal(end.total, null, true);
+      setByItem(false);
+      return;
+    }
+    // Where all that could be read before was the total, this is that bill read better.
+    if (!again && amountText && amountText === fromIt.current.slip) fromIt.current = { ...fromIt.current, amount: amountText, slip: null };
+    const read = fromBills(end.bills);
+    setBill((b) => (again ? addTo(b, read) : replaceWith(b, read)));
+    setScans((n) => n + 1);
+  };
+
   /** The tour, in the order a first split goes: who paid, who's in, how, and by item. */
   const tourSteps: Coachmark[] = [
     {
@@ -430,45 +528,40 @@ export function AddExpenseScreen({
       key: 'items',
       target: byItemButton,
       title: 'An itemised bill?',
-      body: 'Split by item: add each line and tick who had it.',
+      body: `Split by item: ${scansBills(currency) ? 'scan the bill or add each line, then tick who had it.' : 'add each line and tick who had it.'}`,
       radius: 999,
     },
   ];
   const onOutStep = tour !== null && tourSteps[tour.at]?.key === 'out';
 
   if (byItem) {
+    const paid = members.find((m) => m.id === paidBy);
     return (
       <ItemSplit
-        items={items}
-        setItems={setItems}
-        description={description}
+        key={scans}
+        bill={bill}
+        setBill={setBill}
+        name={description}
+        onName={namedThere ? setDescription : undefined}
         members={members}
+        ticked={included}
         meId={me?.id}
+        paidBy={!paid || paid.id === me?.id ? 'you' : paid.displayName}
         currency={currency}
         busy={busy}
-        error={error}
-        onBack={() => setByItem(false)}
-        onSave={(amount, parts) => {
-          // The form takes on what the bill came to, so going back to it shows the same split.
-          setAmountText(amountAsTyped(amount, currency));
-          setWay('exact');
-          setIncluded(parts.map((p) => p.memberId));
-          setTyped((prev) => ({
-            ...prev,
-            exact: Object.fromEntries(parts.map((p) => [p.memberId, amountAsTyped(p.amount, currency)])),
-          }));
-          if (!description.trim()) {
-            setByItem(false);
-            setError('Give it a name, then save.');
-            return;
-          }
+        started={Boolean(description.trim() || amountText.trim())}
+        scan={scan}
+        onScanned={takeScan}
+        onBack={leaveItems}
+        onSave={(whole) => {
+          takeSplit(whole);
           void save({
             groupId,
             description: description.trim(),
-            amount,
+            amount: whole.amount,
             paidByMemberId: paidBy,
             splitMode: 'exact',
-            parts: parts.map((p) => ({ memberId: p.memberId, amount: p.amount })),
+            parts: whole.parts.map((p) => ({ memberId: p.memberId, amount: p.amount })),
           });
         }}
       />
@@ -506,9 +599,7 @@ export function AddExpenseScreen({
         ref={scroller}
         contentContainerStyle={[s.body, { paddingBottom: space.xxl + insets.bottom }]}
         keyboardShouldPersistTaps="handled"
-        onScroll={(e) => {
-          scrolled.current = e.nativeEvent.contentOffset.y;
-        }}
+        onScroll={onScroll}
         scrollEventThrottle={16}
         // The tour does the scrolling while it's up: a drag in its hole would pull the form from under it.
         scrollEnabled={!tour}
@@ -540,7 +631,8 @@ export function AddExpenseScreen({
               placeholderTextColor={color.inkFaint}
               keyboardType={keyboard}
               accessibilityLabel={`Amount in ${sats ? 'sats' : currencyName(currency).toLowerCase()}`}
-              autoFocus={focusAtOnce}
+              // Back from Split by item with what the bill came to, there's nothing to type.
+              autoFocus={focusAtOnce && !amountText}
               // Enter goes on to what it was for, with the keyboard still up.
               returnKeyType="next"
               submitBehavior="submit"
@@ -628,9 +720,7 @@ export function AddExpenseScreen({
                         onPress={() => {
                           // One that hadn't shown yet starts on the way back instead.
                           if (tour && tourShown.current) endTour('closed');
-                          // The form is drawn afresh on the way back, from the top.
-                          scrolled.current = 0;
-                          setByItem(true);
+                          openByItem();
                         }}
                       />
                     </View>
@@ -767,17 +857,6 @@ export function AddExpenseScreen({
   );
 }
 
-/**
- * A browser puts the caret where the field was clicked as the click ends, which is after
- * selectTextOnFocus has selected it: that click's end is let go, so the selection stays.
- */
-function keepSelectedOnWeb(e: { target: unknown }) {
-  if (Platform.OS !== 'web') return;
-  const field = e.target as HTMLInputElement;
-  field.select();
-  field.addEventListener('mouseup', (up) => up.preventDefault(), { once: true });
-}
-
 /** "today", "yesterday", or the date. */
 function dayWord(iso: string): string {
   const d = new Date(iso);
@@ -788,219 +867,12 @@ function dayWord(iso: string): string {
   return dateFormat('en-GB', { day: 'numeric', month: 'short' }).format(d);
 }
 
-/**
- * Split by item. Each line on the bill, its price, and who had it; each line
- * is shared equally between them, a paisa at a time for what doesn't divide.
- * What each person comes to is shown as it changes, and saving keeps those
- * amounts as an exact split of the bill's total.
- */
-function ItemSplit({
-  items,
-  setItems,
-  description,
-  members,
-  meId,
-  currency,
-  busy,
-  error,
-  onBack,
-  onSave,
-}: {
-  items: Item[];
-  setItems: React.Dispatch<React.SetStateAction<Item[]>>;
-  description: string;
-  members: Member[];
-  meId: string | undefined;
-  currency: string;
-  busy: boolean;
-  error: string | null;
-  onBack: () => void;
-  onSave: (amount: number, parts: ResolvedPart[]) => void;
-}) {
-  const color = useColors();
-  const mode = useColorMode();
-  const s = useStyles();
-  const insets = useSafeAreaInsets();
-  const sats = isBitcoin(currency);
-  const fmt = (minor: number) => formatAmount(minor, currency);
-  // Back from the bill goes to the form, not out of it. As an overlay it is asked first, and in a
-  // browser it has a history entry of its own, so going back from it keeps the history in step.
-  useBack(onBack, true);
-
-  const change = (key: number, patch: Partial<Item>) =>
-    setItems((prev) => prev.map((it) => (it.key === key ? { ...it, ...patch } : it)));
-
-  // Members in group order, so the odd paisa lands the same way every time.
-  const totals = new Map<string, number>(members.map((m) => [m.id, 0]));
-  let total = 0;
-  let empty: string | null = null;
-  items.forEach((it, n) => {
-    const price = parseAmount(it.price, currency);
-    if (price <= 0) return;
-    total += price;
-    const who = members.filter((m) => it.who.includes(m.id));
-    if (who.length === 0) {
-      empty ??= it.name.trim() || `Item ${n + 1}`;
-      return;
-    }
-    const each = Math.floor(price / who.length);
-    who.forEach((m, i) => totals.set(m.id, totals.get(m.id)! + each + (i < price - each * who.length ? 1 : 0)));
-  });
-  const bad = total === 0 || empty !== null;
-  const note =
-    total === 0
-      ? 'Add what was on the bill, then tap who had each thing.'
-      : empty
-        ? `${empty} has nobody on it yet. Tap whoever had it.`
-        : `Everyone’s share adds up to ${fmt(total)}.`;
-
-  return (
-    <View style={s.screen}>
-      <View style={[s.top, { paddingTop: insets.top + space.sm }]}>
-        <Glyph name="back" label="Back to the expense" onPress={onBack} />
-        <View style={{ flex: 1 }}>
-          <Text style={s.itemTitle} accessibilityRole="header">
-            Split by item
-          </Text>
-          <Text style={s.topLabel} numberOfLines={1}>
-            {description.trim() || 'This expense'} · tap who had what
-          </Text>
-        </View>
-      </View>
-
-      <ScrollView contentContainerStyle={[s.body, { paddingBottom: space.xxl + insets.bottom }]} keyboardShouldPersistTaps="handled">
-        <View>
-          {items.map((it, n) => {
-            const price = parseAmount(it.price, currency);
-            const who = it.who.length;
-            const label = it.name.trim() || `Item ${n + 1}`;
-            return (
-              <View key={it.key} style={s.item}>
-                <View style={s.itemHead}>
-                  <TextInput
-                    style={[s.input, s.itemName]}
-                    value={it.name}
-                    onChangeText={(v) => change(it.key, { name: v })}
-                    placeholder={`Item ${n + 1}`}
-                    placeholderTextColor={color.inkFaint}
-                    accessibilityLabel={`Item ${n + 1}`}
-                  />
-                  <View style={s.fieldWrap}>
-                    {!sats && <Text style={s.fieldAffix}>{currencySign(currency)}</Text>}
-                    <TextInput
-                      style={[s.field, { width: 88 }]}
-                      value={it.price}
-                      onChangeText={(v) => change(it.key, { price: v })}
-                      placeholder="0"
-                      placeholderTextColor={color.inkFaint}
-                      keyboardType={sats ? 'number-pad' : 'decimal-pad'}
-                      accessibilityLabel={`Price of ${label}`}
-                    />
-                    {sats && <Text style={s.fieldAffix}>sats</Text>}
-                  </View>
-                  {items.length > 1 && (
-                    <Glyph
-                      name="close"
-                      label={`Remove ${label}`}
-                      size={18}
-                      ink={color.inkMuted}
-                      onPress={() => setItems((prev) => prev.filter((x) => x.key !== it.key))}
-                    />
-                  )}
-                </View>
-                <View style={s.itemWho}>
-                  {members.map((m) => {
-                    const on = it.who.includes(m.id);
-                    const face = m.id === meId ? { bg: color.accentWash, ink: color.accent } : faceFor(m.displayName, mode);
-                    return (
-                      <Pressable
-                        key={m.id}
-                        onPress={() =>
-                          change(it.key, { who: on ? it.who.filter((x) => x !== m.id) : [...it.who, m.id] })
-                        }
-                        accessibilityRole="checkbox"
-                        accessibilityLabel={`${m.displayName} had ${label}`}
-                        aria-checked={on}
-                        accessibilityState={{ checked: on }}
-                        style={[
-                          s.whoChip,
-                          on
-                            ? { backgroundColor: face.bg, borderColor: face.bg }
-                            : { backgroundColor: color.surface, borderColor: color.lineStrong },
-                        ]}
-                      >
-                        <Text style={[s.whoInitial, { color: on ? face.ink : color.inkMuted }]}>
-                          {initialOf(m.displayName)}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                  <Text style={[s.each, price > 0 && who === 0 && { color: color.danger }]}>
-                    {price <= 0 ? '' : who ? `${fmt(Math.floor(price / who))} each` : 'Nobody yet'}
-                  </Text>
-                </View>
-              </View>
-            );
-          })}
-          <Pressable
-            onPress={() =>
-              setItems((prev) => [...prev, { key: Math.max(-1, ...prev.map((x) => x.key)) + 1, name: '', price: '', who: [] }])
-            }
-            accessibilityRole="button"
-            style={s.addItem}
-          >
-            <Glyph name="plus" ink={color.accent} size={18} weight={2.4} />
-            <Text style={s.link}>Add item</Text>
-          </Pressable>
-        </View>
-
-        <View style={[s.card, s.totals]}>
-          {members.map((m) => (
-            <View key={m.id} style={s.totalCell}>
-              <View style={s.totalName}>
-                <View
-                  style={[
-                    s.dot,
-                    { backgroundColor: m.id === meId ? color.accent : faceFor(m.displayName, mode).ink },
-                  ]}
-                />
-                <Text style={s.totalText} numberOfLines={1}>
-                  {m.displayName}
-                </Text>
-              </View>
-              <Text style={s.totalAmount}>{fmt(totals.get(m.id) ?? 0)}</Text>
-            </View>
-          ))}
-        </View>
-        <Text style={[s.note, bad && total > 0 && { color: color.danger }]} accessibilityLiveRegion="polite">
-          {note}
-        </Text>
-        {error && <ErrorState message={error} />}
-        <Pill
-          label={total > 0 ? `Save ${fmt(total)}` : 'Save'}
-          variant="primary"
-          busy={busy}
-          disabled={bad}
-          onPress={() =>
-            onSave(
-              total,
-              members.filter((m) => (totals.get(m.id) ?? 0) > 0).map((m) => ({ memberId: m.id, amount: totals.get(m.id)! }))
-            )
-          }
-        />
-      </ScrollView>
-      <KeyboardBar />
-    </View>
-  );
-}
-
 const useStyles = makeStyles((color) => ({
   screen: { flex: 1, backgroundColor: color.paper },
   lifted: { zIndex: 1 },
   top: { flexDirection: 'row', alignItems: 'center', gap: space.xs, paddingLeft: space.sm, paddingRight: space.lg },
   topLabel: { fontSize: 12, color: color.inkMuted },
   topGroup: { fontSize: 17, fontWeight: '600', color: color.ink },
-  itemTitle: { fontSize: 17, fontWeight: '700', color: color.ink },
   body: { paddingHorizontal: space.lg + 4, paddingTop: space.sm, gap: space.lg },
 
   refused: { paddingHorizontal: space.lg + 4, paddingVertical: space.sm },
@@ -1008,7 +880,6 @@ const useStyles = makeStyles((color) => ({
   noticeText: { ...type.body, color: color.inkMuted },
   note: { fontSize: 13, lineHeight: 18, color: color.inkMuted },
   muted: { color: color.inkMuted },
-  link: { fontSize: 15, fontWeight: '600', color: color.accent },
   label: { fontSize: 13, fontWeight: '500', color: color.inkMuted },
 
   amountRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.xs, minHeight: 64 },
@@ -1016,6 +887,7 @@ const useStyles = makeStyles((color) => ({
   amountInput: {
     minWidth: 80,
     maxWidth: 260,
+    flexShrink: 1,
     fontSize: 40,
     fontWeight: '700',
     letterSpacing: -1,
@@ -1110,19 +982,4 @@ const useStyles = makeStyles((color) => ({
     color: color.ink,
     backgroundColor: color.surface,
   },
-
-  item: { gap: space.sm, paddingVertical: space.md, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.line },
-  itemHead: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  itemName: { flex: 1, minWidth: 0, height: 44 },
-  itemWho: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
-  whoChip: { width: 44, height: 44, borderRadius: 999, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  whoInitial: { fontSize: 14, fontWeight: '600' },
-  each: { marginLeft: 'auto', fontSize: 12, color: color.inkMuted, fontFamily: type.amountSm.fontFamily, fontVariant: type.amountSm.fontVariant },
-  addItem: { flexDirection: 'row', alignItems: 'center', gap: space.xs, minHeight: 48 },
-  totals: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: space.lg, paddingVertical: space.md, rowGap: 6, columnGap: space.lg + 4 },
-  totalCell: { width: '44%', flexGrow: 1, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: space.sm },
-  totalName: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 },
-  dot: { width: 10, height: 10, borderRadius: 999 },
-  totalText: { fontSize: 14, color: color.ink, flexShrink: 1 },
-  totalAmount: { ...type.amountSm, fontSize: 14, color: color.ink },
 }));

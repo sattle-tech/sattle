@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Scan bill in dark mode, from the dark palette in src/ui/theme.ts. Why Add expense isn't here: values/widgets.xml. -->
+<resources>
+  <color name="sattle_widget_scan_fill">#161B25</color>
+  <color name="sattle_widget_scan_icon">#7FA2FF</color>
+  <color name="sattle_widget_scan_ink">#F0F3F8</color>
+  <color name="sattle_widget_scan_press">#297FA2FF</color>
+  <color name="sattle_widget_scan_edge">#2A3241</color>
+</resources>

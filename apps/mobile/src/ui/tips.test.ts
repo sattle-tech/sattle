@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TIPS, createTips, parseTips, serializeTips, type TipStore } from './tips';
 import { readTips, writeTips } from './tipsStore';
 
-/** Every tip seen, as the device keeps it, and as the browser tests start each device with it. */
-const ALL_SEEN = '{"splitTour":true}';
+/** Every tip seen, as the device keeps it. */
+const ALL_SEEN = '{"scanBill":true,"splitTour":true}';
 /** As an older version kept it, which had a tip of its own over the form as well. */
 const OLDER = '{"splitIntro":true,"splitTour":true}';
 

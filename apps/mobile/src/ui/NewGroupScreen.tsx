@@ -46,6 +46,7 @@ import { CoverArt } from './CoverArt';
 import { currencyNames } from './CurrencyPicker';
 import { Avatar, Button, ErrorState, Glyph, KeyboardBar, Pill, useKeyboardCover } from './primitives';
 import { coverFor, initialOf, makeStyles, radius, shadow, space, type, useColors } from './theme';
+import { useUnsaved } from './unsaved';
 
 /**
  * On an iPhone the name field's own placeholder was cut off along the top at this size: "Name
@@ -59,11 +60,13 @@ const PLACEHOLDER_INK = '#FFFFFFCC';
 export interface NewGroupScreenProps {
   /** A name of the kind picked on Home, suggested in the name field. */
   example?: string;
+  /** It's for a bill, which only a group kept in rupees can read. It opens in those, whatever new groups start in. */
+  forBill?: boolean;
   onBack: () => void;
   onCreated: (groupId: string) => void;
 }
 
-export function NewGroupScreen({ example, onBack, onCreated }: NewGroupScreenProps) {
+export function NewGroupScreen({ example, forBill, onBack, onCreated }: NewGroupScreenProps) {
   useScreenView('New group');
   const color = useColors();
   const s = useStyles();
@@ -74,7 +77,7 @@ export function NewGroupScreen({ example, onBack, onCreated }: NewGroupScreenPro
   const prefs = useCurrencyPrefs();
 
   const [name, setName] = useState('');
-  const [currency, setCurrency] = useState(prefs.newGroups);
+  const [currency, setCurrency] = useState(forBill ? 'INR' : prefs.newGroups);
   const [people, setPeople] = useState<string[]>([]);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
@@ -86,9 +89,10 @@ export function NewGroupScreen({ example, onBack, onCreated }: NewGroupScreenPro
   const keyboardOver = useKeyboardCover() > 0;
   // Its own header, so it says itself what Android's back button and the browser's do.
   useBack(onBack);
+  useUnsaved(Boolean(name.trim() || people.length || draft.trim()) && !busy);
 
   const cover = coverFor(name);
-  const choices = currencyNames(prefs.uses);
+  const choices = currencyNames(forBill ? [...prefs.uses, 'INR'] : prefs.uses);
   const currencyLabel = choices.find((c) => c.value === currency)?.label ?? currency;
   // Whoever is typed but not yet added is in too: they were about to be.
   const everyone = [...people, ...(draft.trim() ? [draft.trim()] : [])];

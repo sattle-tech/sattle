@@ -4,8 +4,10 @@
  * One scroll, top to bottom, in the order people ask about a group:
  *
  * 1. The cover: the group's colour (coverFor) and letter, its name, and who
- *    is in it. On it, Add people, with a count when someone is waiting to be
- *    let in, and ⋯ for Manage.
+ *    is in it. On it, a camera to scan a bill with, in a group kept in rupees
+ *    on a phone that can (bill/useBillScan.tsx), which takes another group's
+ *    invite as well, Add people, with a count when
+ *    someone is waiting to be let in, and ⋯ for Manage.
  * 2. Where the user stands: owed, owing or square, and what the group has
  *    spent together next to their share of it.
  * 3. Who pays whom: every debt in the group, from groupDebts, so it is
@@ -45,6 +47,7 @@
 import { StatusBar } from 'expo-status-bar';
 import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -74,6 +77,8 @@ import {
 } from '@sattle/core';
 import { analytics } from '../analytics/analytics';
 import { useScreenView } from '../analytics/useScreenView';
+import type { Invite } from '../bill/invite';
+import { useBillScan, type BillScan, type ScanAsk } from '../bill/useBillScan';
 import { toggleCurrency, turnsOnToGetPaid } from '../prefs/currencyPrefs';
 import { chooseCurrencies, useCurrencyPrefs, usePayWays, useShowsNostr } from '../prefs/useCurrencyPrefs';
 import { isLocalId, isUnconfirmed, marksFor, unsavedIn, type ExpenseMark, type Unsaved as UnsavedExpense } from '../data/changes';
@@ -109,6 +114,7 @@ import {
   Toast,
   useToast,
 } from './primitives';
+import type { ExpenseStart } from './AddExpenseScreen';
 import { useBack } from './backNavigation';
 import { CoverArt } from './CoverArt';
 import { currencyName } from './CurrencyPicker';
@@ -120,17 +126,17 @@ import { coverFor, initialOf, makeStyles, radius, shadow, space, type, useColorM
 export interface GroupDetailScreenProps {
   groupId: string;
   onBack: () => void;
+  /** A bill to be scanned as the screen opens, or one that was shared with the app to be read. */
+  scan?: ScanAsk;
+  /** Something the app was opened for is being asked, over the page. A sheet of the group's own would hide it. */
+  asked?: boolean;
+  /** The camera was on a group's invite, and not on a bill. */
+  onInvite: (invite: Invite) => void;
   /**
    * Opens the form for a new expense. `userId` is who is signed in: the payer unless they say
-   * otherwise. With `draft`, the form starts from an added expense that didn't save.
+   * otherwise. The form can start `from` an added expense that didn't save, or a bill just scanned.
    */
-  onAddExpense: (
-    members: Member[],
-    currency: string,
-    userId: string,
-    groupName: string,
-    draft?: { expense: Expense; changeId: string }
-  ) => void;
+  onAddExpense: (members: Member[], currency: string, userId: string, groupName: string, from?: ExpenseStart) => void;
   /** Opens an expense to change or delete it. `userId` is who is signed in. */
   onEditExpense: (expense: Expense, members: Member[], currency: string, userId: string, groupName: string) => void;
   /** Opens the screen for renaming, leaving and deleting the group, and for its link and backup. */
@@ -168,6 +174,9 @@ const reminded = new Map<string, number>();
 
 export function GroupDetailScreen({
   groupId,
+  scan: scanAsked,
+  asked,
+  onInvite,
   onBack,
   onAddExpense,
   onEditExpense,
@@ -183,6 +192,9 @@ export function GroupDetailScreen({
   const prefs = useCurrencyPrefs();
   const insets = useSafeAreaInsets();
   const [over, setOver] = useState<Over>(null);
+  useEffect(() => {
+    if (asked) setOver(null);
+  }, [asked]);
   const [toast, showToast] = useToast();
   // Its own header, so it says itself what Android's back button and the browser's do.
   useBack(onBack);
@@ -306,6 +318,15 @@ export function GroupDetailScreen({
     [data, marks, showToast]
   );
 
+  // From here a bill goes on to a new expense, with its items in it. The members and the name are the
+  // group's as they are by then: it can take a while to find the right light.
+  const scan = useBillScan({
+    currency: data?.currency,
+    asked: scanAsked,
+    onInvite,
+    onEnd: (scanned) => data && onAddExpense(data.members, data.currency, data.userId, data.name, { scanned }),
+  });
+
   if (!data) return wasHere.current ? <Gone onBack={onBack} /> : <NotYetHere groupId={groupId} onBack={onBack} />;
 
   const me = data.members.find((m) => m.id === data.myMemberId);
@@ -339,14 +360,18 @@ export function GroupDetailScreen({
       ? `Every debt as it was spent: ${count(direct.length, 'payment')}. Turn on Simplify debts under Manage to settle in ${simple.length}.`
       : `Every debt as it was spent: ${count(direct.length, 'payment')}.`;
 
+  // Android has no modal views: while a popup is up, the group is out of a screen reader's reach.
+  const under = scan.popup && Platform.OS === 'android' ? 'no-hide-descendants' : 'auto';
+
   return (
     <View style={s.screen}>
       <CoverStatusBar tell={overCover} />
-      <ScrollView contentContainerStyle={{ flexGrow: 1 }} onScroll={onScroll} scrollEventThrottle={32}>
+      <ScrollView contentContainerStyle={{ flexGrow: 1 }} onScroll={onScroll} scrollEventThrottle={32} importantForAccessibility={under}>
         <Cover
           name={data.name}
           line={memberLine}
           waiting={data.waiting.length}
+          camera={scan.camera}
           onBack={onBack}
           onPeople={() => setOver({ kind: 'people' })}
           onManage={onManage}
@@ -448,7 +473,7 @@ export function GroupDetailScreen({
                 }}
                 onEdit={(expense) => {
                   analytics.tap('Edit', { control: 'unsaved' });
-                  onAddExpense(data.members, data.currency, data.userId, data.name, { expense, changeId: expense.id });
+                  onAddExpense(data.members, data.currency, data.userId, data.name, { draft: { expense, changeId: expense.id } });
                 }}
                 onDelete={(id) => {
                   analytics.tap('Delete', { control: 'unsaved' });
@@ -472,7 +497,7 @@ export function GroupDetailScreen({
         </View>
       </ScrollView>
 
-      <View style={[s.footer, { paddingBottom: space.md + insets.bottom }]}>
+      <View style={[s.footer, { paddingBottom: space.md + insets.bottom }]} importantForAccessibility={under}>
         <Button
           label="Add expense"
           variant="primary"
@@ -543,6 +568,8 @@ export function GroupDetailScreen({
         />
         <Button label="Got it" variant="primary" onPress={() => setOver(null)} />
       </Dialog>
+
+      {scan.popup}
     </View>
   );
 }
@@ -587,6 +614,7 @@ function Cover({
   name,
   line,
   waiting,
+  camera,
   onBack,
   onPeople,
   onManage,
@@ -595,6 +623,8 @@ function Cover({
   name: string;
   line: string;
   waiting: number;
+  /** Null where a bill can't be scanned. */
+  camera: BillScan['camera'];
   onBack: () => void;
   onPeople: () => void;
   onManage: () => void;
@@ -610,6 +640,7 @@ function Cover({
       <View style={s.coverBar}>
         <Glyph name="back" label="Back to groups" onPress={onBack} ink="#FFFFFF" on={over} weight={2.2} />
         <View style={s.coverActions}>
+          {camera && <Glyph name="camera" label="Scan bill" onPress={camera.onPress} ink="#FFFFFF" on={over} weight={1.8} />}
           <Glyph
             name="addPerson"
             label={waiting ? `Add people, ${waiting} waiting to join` : 'Add people'}

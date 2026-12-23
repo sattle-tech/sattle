@@ -18,13 +18,15 @@ import { test as base, expect, type BrowserContext, type Page } from '@playwrigh
 
 import { Api } from './api';
 import { API_URL, WEB_URL } from './env';
+import { giveScanner, type ScannerOptions } from './scanner';
 
 export type Currency = 'INR' | 'USD' | 'BTC';
 
 /**
  * Every one-time tip seen, as the app keeps it once Skip or Got it ends the
  * split guide (apps/mobile/src/ui/tips.ts). A tip added to the app goes in
- * here too, or it shows up in every test.
+ * here too, or it shows up in every test. Not the one before a scan, which
+ * only comes up on a tap: a test that scans says whether it's been seen.
  */
 export const TIPS_SEEN = JSON.stringify({ splitTour: true });
 
@@ -53,6 +55,11 @@ export interface DeviceOptions {
    * runs against it as it is.
    */
   shareSheet?: 'none' | 'dismissed';
+  /** A phone that can scan a bill, and what its scans come to. A browser can't, and that's the default. */
+  scanner?: ScannerOptions & {
+    /** Whether the notice before the first scan has been seen. Default true. */
+    noticed?: boolean;
+  };
 }
 
 export interface Device {
@@ -95,7 +102,8 @@ export const test = base.extend<Fixtures>({
     await use(async (opts = {}) => {
       const stored: Array<{ name: string; value: string }> = [];
       if (opts.toured ?? true) stored.push({ name: 'sattle.toured', value: '1' });
-      if (opts.tips ?? true) stored.push({ name: 'sattle.tips', value: TIPS_SEEN });
+      const seen = { ...(opts.scanner && (opts.scanner.noticed ?? true) ? { scanBill: true } : {}), ...((opts.tips ?? true) ? JSON.parse(TIPS_SEEN) : {}) };
+      if (Object.keys(seen).length > 0) stored.push({ name: 'sattle.tips', value: JSON.stringify(seen) });
       if (opts.getPaidDone ?? true) stored.push({ name: 'sattle.getPaidDone', value: '1' });
       if (opts.token) stored.push({ name: 'sattle.token', value: opts.token });
       if (opts.currencies) {
@@ -120,6 +128,7 @@ export const test = base.extend<Fixtures>({
           });
         }
       }, opts.shareSheet === 'dismissed');
+      if (opts.scanner) await giveScanner(context, opts.scanner);
       const page = await context.newPage();
       return { page, context };
     });

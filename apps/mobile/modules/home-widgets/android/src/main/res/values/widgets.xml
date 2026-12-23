@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The words, colours and measures of the two home screen widgets. The launcher draws the widgets,
+  not the app, and looks these up itself each time it does. So whatever depends on the phone's
+  theme or its Android version is said here and in the two folders beside this one (values-night,
+  values-v31), and the app is never asked to draw them again.
+-->
+<resources>
+  <!-- The name is the button's label too, and what TalkBack says for it. -->
+  <string name="sattle_widget_add">Add expense</string>
+  <string name="sattle_widget_add_about">Start a new expense in one tap.</string>
+  <string name="sattle_widget_scan">Scan bill</string>
+  <string name="sattle_widget_scan_about">Scan a bill and split it by item. For groups in rupees.</string>
+
+  <!--
+    From src/ui/theme.ts. Add expense is the accent with onAccent on it, in dark mode as well: the
+    dark theme's own accent is a lighter blue that white can't be read on, so it has no other
+    colours in values-night. Scan bill is a plain card: surface, ink, and an icon in the accent.
+  -->
+  <color name="sattle_widget_add_fill">#0B57D0</color>
+  <color name="sattle_widget_add_ink">#FFFFFF</color>
+  <color name="sattle_widget_scan_fill">#FFFFFF</color>
+  <color name="sattle_widget_scan_icon">#0B57D0</color>
+  <color name="sattle_widget_scan_ink">#0B1426</color>
+
+  <!-- What spreads from under a finger: the button's ink, or its icon, thinned out. -->
+  <color name="sattle_widget_add_press">#33FFFFFF</color>
+  <color name="sattle_widget_scan_press">#290B57D0</color>
+
+  <!-- `line`, around the picture of Scan bill in a list. The widget has no edge. -->
+  <color name="sattle_widget_scan_edge">#E3E7ED</color>
+
+  <!-- Android 12 and later say how round a widget is: values-v31. -->
+  <dimen name="sattle_widget_corner">16dp</dimen>
+</resources>
