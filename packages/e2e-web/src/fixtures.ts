@@ -25,8 +25,10 @@ export type Currency = 'INR' | 'USD' | 'BTC';
 /**
  * Every one-time tip seen, as the app keeps it once Skip or Got it ends the
  * split guide (apps/mobile/src/ui/tips.ts). A tip added to the app goes in
- * here too, or it shows up in every test. Not the one before a scan, which
- * only comes up on a tap: a test that scans says whether it's been seen.
+ * here too, or it shows up in every test. Not the two about scanning, which
+ * only come up on a phone that can: a test with a scanner says whether they've
+ * been seen. So this is also what someone has kept who's had the app since
+ * before it could scan.
  */
 export const TIPS_SEEN = JSON.stringify({ splitTour: true });
 
@@ -59,6 +61,8 @@ export interface DeviceOptions {
   scanner?: ScannerOptions & {
     /** Whether the notice before the first scan has been seen. Default true. */
     noticed?: boolean;
+    /** Whether the tip on a group about its camera has been. Default true. */
+    tipped?: boolean;
   };
 }
 
@@ -102,7 +106,11 @@ export const test = base.extend<Fixtures>({
     await use(async (opts = {}) => {
       const stored: Array<{ name: string; value: string }> = [];
       if (opts.toured ?? true) stored.push({ name: 'sattle.toured', value: '1' });
-      const seen = { ...(opts.scanner && (opts.scanner.noticed ?? true) ? { scanBill: true } : {}), ...((opts.tips ?? true) ? JSON.parse(TIPS_SEEN) : {}) };
+      const seen = {
+        ...(opts.scanner && (opts.scanner.noticed ?? true) ? { scanBill: true } : {}),
+        ...(opts.scanner && (opts.scanner.tipped ?? true) ? { scanCamera: true } : {}),
+        ...((opts.tips ?? true) ? JSON.parse(TIPS_SEEN) : {}),
+      };
       if (Object.keys(seen).length > 0) stored.push({ name: 'sattle.tips', value: JSON.stringify(seen) });
       if (opts.getPaidDone ?? true) stored.push({ name: 'sattle.getPaidDone', value: '1' });
       if (opts.token) stored.push({ name: 'sattle.token', value: opts.token });

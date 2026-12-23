@@ -225,7 +225,7 @@ apps/mobile/                 @sattle/mobile: Expo
       AccountPages.tsx       The pages under Account: UPI ID, Lightning wallet and address, currencies, sign-in key, Nostr, the trust disclosure, deleting.
       ActivityScreen.tsx     Every group's expenses, their edits and removals, and payments, newest first, with what each did for you.
       TabBar.tsx             Groups, Activity, Account: a floating capsule, Liquid Glass on iPhone, solid on Android and the web.
-      FaqScreen.tsx          Behind that FAQ: how getting paid, confirming, UPI, the links and the account work, for the ways to pay the reader uses.
+      FaqScreen.tsx          Behind that FAQ: how getting paid, confirming, UPI, scanning a bill, the links and the account work, for the ways to pay the reader uses.
       GuestPayScreen.tsx     The /s/<token> page. No app, no signup. Lightning, UPI, or a choice of the two.
       JoinScreen.tsx         The /join/<token> page: which group it is, who you are, and asking to join.
       GroupGuestScreen.tsx   The /g/<token> page, where the shared link lands: the whole group, read-only, Lightning, UPI and Mark as paid on each debt, and Join.
@@ -233,7 +233,7 @@ apps/mobile/                 @sattle/mobile: Expo
       AccountScreen.tsx      Who you're signed in as, and every setting as a row that opens its page: get paid, preferences, sign-in, about.
       OnboardingScreen.tsx   Once you're in: three screens on how it works, shown once.
       tourStore.ts           Whether this device has been shown them. SecureStore on native, localStorage on web.
-      tips.ts                The one-time tips (the split guide, the notice before the first scan), and which this device has seen.
+      tips.ts                The one-time tips (the split guide, the camera on a group, the notice before the first scan), and which this device has seen.
       unsaved.ts             Whether the page that's showing has something typed on it that leaving would lose, which a widget asks about first.
       tipsStore.ts           Where the device keeps that. SecureStore on native, localStorage on web.
       GetPaidSheet.tsx       Asked once at launch, with nowhere yet to be paid: a Lightning address, a UPI ID, or Skip.
@@ -349,6 +349,8 @@ Someone signed in with nowhere yet to be paid (no Lightning address, no UPI ID, 
 Who paid and how it's split are on the expense form itself (`AddExpenseScreen.tsx`), under the amount and the name, already set the way most expenses go: paid by whoever adds it, split equally between everyone. A tap on a person leaves them out, the four ways to split are side by side over the list, and each person's amount is worked out as it's typed. What Save refuses is said under the top bar, where Save is, since in a big group the end of the form can be off the screen.
 
 The first time a device adds an expense, a four-step tour (`Coachmarks.tsx`) runs over the form: who paid, leaving someone out, the ways to split, and Split by item. Each step dims everything but the one thing it's about, which shows through a spotlight with an arrow drawn to it, and the form scrolls to it first if it's off the screen. Taps reach only that thing: on the step about leaving someone out, the tap on the person is real, and the card says what it did. Skip or Got it ends it for good on that device (`tips.ts`) and leaves the amount ready to type. The **i** beside the split plays it again. It doesn't start by itself on an expense being changed.
+
+The camera on a group has a tip of its own, one card pointing at the button. It comes up once on a device, on the first group it opens that has a camera, and each tip is kept by itself, so someone who has had the app since before it could scan is told too. Using the camera counts as having seen it.
 
 A device that has never chosen, like one signed in before the first screen asked, uses all three currencies, so nothing is hidden. A way to pay is offered when the person owed has set it up: UPI for a UPI ID, Lightning for a wallet or a Lightning address.
 

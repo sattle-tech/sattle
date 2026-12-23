@@ -254,6 +254,8 @@ function useScan({ can, here = 0, typed = false, asked, onEnd, onInvite }: ScanO
 
   const start = (from: From) => {
     Keyboard.dismiss();
+    // They've found the camera, so there's no need to be told of it. A bill that's shared came another way.
+    if (onEnd && from !== 'shared') markTipSeen('scanCamera');
     if (seen || !onEnd) begin(from);
     else setStage({ at: 'notice', from });
   };

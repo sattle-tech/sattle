@@ -7,7 +7,8 @@
  *    is in it. On it, a camera to scan a bill with, in a group kept in rupees
  *    on a phone that can (bill/useBillScan.tsx), which takes another group's
  *    invite as well, Add people, with a count when
- *    someone is waiting to be let in, and ⋯ for Manage.
+ *    someone is waiting to be let in, and ⋯ for Manage. The first time a
+ *    device has the camera there, a tip points at it (Coachmarks, tips.ts).
  * 2. Where the user stands: owed, owing or square, and what the group has
  *    spent together next to their share of it.
  * 3. Who pays whom: every debt in the group, from groupDebts, so it is
@@ -95,6 +96,7 @@ import {
   useViewPart,
 } from '../data/useAppData';
 import { groupViewFrom, upsert, withGroup, withMember, without, type GroupView } from '../data/views';
+import { useMessageUp } from '../messages/MessageHost';
 import { useActionKeys, useClient, usePaymentMode } from '../react/SattleProvider';
 import { groupLinkToShare, groupLinkUrl } from '../react/useSettleFlow';
 import { warmUpiApps } from '../upi/warmUpiApps';
@@ -116,12 +118,14 @@ import {
 } from './primitives';
 import type { ExpenseStart } from './AddExpenseScreen';
 import { useBack } from './backNavigation';
+import { Coachmarks, type Coachmark } from './Coachmarks';
 import { CoverArt } from './CoverArt';
 import { currencyName } from './CurrencyPicker';
 import { QrCode } from './QrCode';
 import { MarkSettledForm } from './SettleAmount';
 import { ShareVia } from './ShareVia';
 import { coverFor, initialOf, makeStyles, radius, shadow, space, type, useColorMode, useColors, wash } from './theme';
+import { markTipSeen, useTipSeen } from './tips';
 
 export interface GroupDetailScreenProps {
   groupId: string;
@@ -130,6 +134,8 @@ export interface GroupDetailScreenProps {
   scan?: ScanAsk;
   /** Something the app was opened for is being asked, over the page. A sheet of the group's own would hide it. */
   asked?: boolean;
+  /** A sheet that isn't the group's own is over it. */
+  covered?: boolean;
   /** The camera was on a group's invite, and not on a bill. */
   onInvite: (invite: Invite) => void;
   /**
@@ -176,6 +182,7 @@ export function GroupDetailScreen({
   groupId,
   scan: scanAsked,
   asked,
+  covered,
   onInvite,
   onBack,
   onAddExpense,
@@ -327,6 +334,27 @@ export function GroupDetailScreen({
     onEnd: (scanned) => data && onAddExpense(data.members, data.currency, data.userId, data.name, { scanned }),
   });
 
+  // Once on a device, that the camera's there, whether the app is new to them or only the camera is.
+  // Not over anything else, or on the way to a scan they've asked for already.
+  const cameraSpot = useRef<React.ComponentRef<typeof View>>(null);
+  const messageUp = useMessageUp();
+  const tip =
+    useTipSeen('scanCamera') === false && scan.camera !== null && !scan.popup && !scanAsked && !over && !asked && !covered && !messageUp;
+  const cameraTip = useMemo<Coachmark[]>(
+    () => [
+      {
+        key: 'camera',
+        target: cameraSpot,
+        tag: 'New',
+        title: 'Add an expense by scanning the bill',
+        body: 'Items and GST are filled in. Tap who had what.',
+        pad: 4,
+        radius: 999,
+      },
+    ],
+    []
+  );
+
   if (!data) return wasHere.current ? <Gone onBack={onBack} /> : <NotYetHere groupId={groupId} onBack={onBack} />;
 
   const me = data.members.find((m) => m.id === data.myMemberId);
@@ -360,18 +388,26 @@ export function GroupDetailScreen({
       ? `Every debt as it was spent: ${count(direct.length, 'payment')}. Turn on Simplify debts under Manage to settle in ${simple.length}.`
       : `Every debt as it was spent: ${count(direct.length, 'payment')}.`;
 
-  // Android has no modal views: while a popup is up, the group is out of a screen reader's reach.
-  const under = scan.popup && Platform.OS === 'android' ? 'no-hide-descendants' : 'auto';
+  // Android has no modal views: while a popup or the tip is up, the group is out of a screen reader's reach.
+  const under = (scan.popup || tip) && Platform.OS === 'android' ? 'no-hide-descendants' : 'auto';
 
   return (
     <View style={s.screen}>
       <CoverStatusBar tell={overCover} />
-      <ScrollView contentContainerStyle={{ flexGrow: 1 }} onScroll={onScroll} scrollEventThrottle={32} importantForAccessibility={under}>
+      <ScrollView
+        contentContainerStyle={{ flexGrow: 1 }}
+        onScroll={onScroll}
+        scrollEventThrottle={32}
+        // A drag in the tip's hole would pull the camera out from under it.
+        scrollEnabled={!tip}
+        importantForAccessibility={under}
+      >
         <Cover
           name={data.name}
           line={memberLine}
           waiting={data.waiting.length}
           camera={scan.camera}
+          cameraSpot={cameraSpot}
           onBack={onBack}
           onPeople={() => setOver({ kind: 'people' })}
           onManage={onManage}
@@ -569,6 +605,19 @@ export function GroupDetailScreen({
         <Button label="Got it" variant="primary" onPress={() => setOver(null)} />
       </Dialog>
 
+      {tip && (
+        <Coachmarks
+          steps={cameraTip}
+          at={0}
+          onEnd={(how) => {
+            markTipSeen('scanCamera');
+            analytics.action('scan tip', { outcome: how });
+          }}
+          // Long enough to see the group first.
+          delay={300}
+          label="Scan a bill"
+        />
+      )}
       {scan.popup}
     </View>
   );
@@ -615,6 +664,7 @@ function Cover({
   line,
   waiting,
   camera,
+  cameraSpot,
   onBack,
   onPeople,
   onManage,
@@ -625,6 +675,8 @@ function Cover({
   waiting: number;
   /** Null where a bill can't be scanned. */
   camera: BillScan['camera'];
+  /** Where the camera is, for the tip that points at it. */
+  cameraSpot: React.RefObject<React.ComponentRef<typeof View> | null>;
   onBack: () => void;
   onPeople: () => void;
   onManage: () => void;
@@ -640,7 +692,11 @@ function Cover({
       <View style={s.coverBar}>
         <Glyph name="back" label="Back to groups" onPress={onBack} ink="#FFFFFF" on={over} weight={2.2} />
         <View style={s.coverActions}>
-          {camera && <Glyph name="camera" label="Scan bill" onPress={camera.onPress} ink="#FFFFFF" on={over} weight={1.8} />}
+          {camera && (
+            <View ref={cameraSpot} collapsable={false}>
+              <Glyph name="camera" label="Scan bill" onPress={camera.onPress} ink="#FFFFFF" on={over} weight={1.8} />
+            </View>
+          )}
           <Glyph
             name="addPerson"
             label={waiting ? `Add people, ${waiting} waiting to join` : 'Add people'}

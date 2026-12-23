@@ -375,6 +375,7 @@ function Navigator({
             groupId={route.groupId}
             scan={route.scan}
             asked={asked !== null}
+            covered={settling !== null}
             // As if the link in it had been tapped.
             onInvite={({ page, token }) => setRoute(page === 'join' ? { name: 'join', token } : { name: 'shared', token })}
             onBack={() => setRoute(route.from === 'activity' ? { name: 'activity' } : { name: 'groups' })}
