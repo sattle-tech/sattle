@@ -2,6 +2,8 @@
  * The tips the app shows once on a device, the first time someone reaches
  * what they explain, and which of them this device has seen.
  *
+ *   friendsTour  as the app opens, once there's a friend to show: the
+ *                Friends tab, and adding a spend with one of them.
  *   splitTour    on Add expense: who paid, leaving someone out, and the
  *                other ways to split, in turn.
  *
@@ -25,10 +27,10 @@ import { useSyncExternalStore } from 'react';
 
 import { readTips, writeTips } from './tipsStore';
 
-export type Tip = 'splitTour';
+export type Tip = 'friendsTour' | 'splitTour';
 
 /** Every tip the app has. A new one goes here, and in the browser tests' "seen" (packages/e2e-web/src/fixtures.ts). */
-export const TIPS: readonly Tip[] = ['splitTour'];
+export const TIPS: readonly Tip[] = ['friendsTour', 'splitTour'];
 
 /**
  * The names kept as seen, from what was stored. Anything unreadable is

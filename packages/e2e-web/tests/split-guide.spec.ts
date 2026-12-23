@@ -4,7 +4,7 @@
  * out, is done for real through the spotlight while everything around it
  * stays out of reach. Once dealt with it's gone for good, until the i beside
  * the split plays it again. Every other test's devices start with the tips
- * seen (fixtures.ts); these ask for a device without.
+ * seen (fixtures.ts); these ask for one that has seen only the others.
  *
  * The overlay marks its spotlight, arrow and card with data-coach, so where
  * each is drawn can be checked against what it points at: on a phone, on one
@@ -27,7 +27,7 @@ import {
   skipTour,
 } from '../src/actions';
 import type { Api } from '../src/api';
-import { TIPS_SEEN, expect, test, type Person, type PersonOptions } from '../src/fixtures';
+import { TIPS_SEEN, expect, test, tipsSeen, type Person, type PersonOptions } from '../src/fixtures';
 
 /** The tour, by what a screen reader calls it. */
 const guide = (page: Page) => page.getByRole('dialog', { name: 'How splitting works', exact: true });
@@ -57,7 +57,10 @@ const kept = (page: Page) => page.evaluate(() => localStorage.getItem('sattle.ti
 /** The app's step in the browser's history (backNavigation.ts): one per screen in, and one per overlay up. */
 const depth = (page: Page) => page.evaluate(() => (history.state as { sattleDepth?: number } | null)?.sattleDepth ?? 0);
 
-/** Yash in Goa with Riya and Kabir, on the group screen, on a phone that hasn't seen the tips. */
+/** What a device keeps that has seen every tip but this one. */
+const NOT_YET = tipsSeen('friendsTour');
+
+/** Yash in Goa with Riya and Kabir, on the group screen, on a phone that hasn't seen the guide. */
 async function newcomer(
   person: (name: string, opts?: PersonOptions) => Promise<Person>,
   opts: PersonOptions = {},
@@ -66,7 +69,7 @@ async function newcomer(
   const seed = async (api: Api) => {
     await api.seedGroup({ name: 'Goa', people });
   };
-  const yash = await person('Yash', { tips: false, seed, ...opts });
+  const yash = await person('Yash', { tips: ['friendsTour'], seed, ...opts });
   await openGroup(yash.page, 'Goa');
   return yash;
 }
@@ -90,7 +93,7 @@ test.describe('the tour on Add expense', () => {
     await expect(expenseForm.description(page)).toBeVisible();
     await expect(close.click({ timeout: 1_500 })).rejects.toThrow(/intercepts pointer events/);
     // Not seen until it's over: closing the app halfway through brings it round again.
-    expect(await kept(page)).toBeNull();
+    expect(await kept(page)).toBe(NOT_YET);
     await page.reload();
     await openGroup(page, 'Goa');
     await openForm(page);
@@ -245,7 +248,7 @@ test.describe('the tour on Add expense', () => {
     });
     await button(page, 'Add expense').click();
     await expect(page.getByText('Add what was on the bill, then tap who had each thing.')).toBeVisible();
-    expect(await kept(page)).toBeNull();
+    expect(await kept(page)).toBe(NOT_YET);
     await back(page);
     await onStep(page, 1);
   });
@@ -271,7 +274,7 @@ test.describe('the tour on Add expense', () => {
     const seed = async (api: Api) => {
       await api.seedGroup({ name: 'Goa', people: ['Riya'], spends: [{ description: 'Dinner', amount: 60_000, paidBy: 'Yash' }] });
     };
-    const { page } = await person('Yash', { tips: false, seed });
+    const { page } = await person('Yash', { tips: ['friendsTour'], seed });
     await openGroup(page, 'Goa');
     await page.getByText('Dinner', { exact: true }).click();
     await expect(page.getByText('Edit expense in', { exact: true })).toBeVisible();

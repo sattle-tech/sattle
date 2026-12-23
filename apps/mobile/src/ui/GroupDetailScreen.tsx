@@ -42,7 +42,6 @@
  * what the screen is opened for most.
  */
 
-import { StatusBar } from 'expo-status-bar';
 import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Pressable,
@@ -52,8 +51,6 @@ import {
   TextInput,
   View,
   type LayoutChangeEvent,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -77,6 +74,7 @@ import { useScreenView } from '../analytics/useScreenView';
 import { toggleCurrency, turnsOnToGetPaid } from '../prefs/currencyPrefs';
 import { chooseCurrencies, useCurrencyPrefs, usePayWays, useShowsNostr } from '../prefs/useCurrencyPrefs';
 import { isLocalId, isUnconfirmed, marksFor, unsavedIn, type ExpenseMark, type Unsaved as UnsavedExpense } from '../data/changes';
+import type { Friend } from '../data/friends';
 import { reads, recent } from '../data/reads';
 import {
   KEEP_CURRENT_MS,
@@ -86,11 +84,11 @@ import {
   useKeepCurrent,
   useReadAhead,
   useSyncStatus,
-  useView,
   useViewPart,
 } from '../data/useAppData';
 import { groupViewFrom, upsert, withGroup, withMember, without, type GroupView } from '../data/views';
 import { useActionKeys, useClient, usePaymentMode } from '../react/SattleProvider';
+import { useFriendActions } from '../react/useFriendActions';
 import { groupLinkToShare, groupLinkUrl } from '../react/useSettleFlow';
 import { warmUpiApps } from '../upi/warmUpiApps';
 import {
@@ -111,7 +109,10 @@ import {
 } from './primitives';
 import { useBack } from './backNavigation';
 import { CoverArt } from './CoverArt';
+import { useCover } from './useCover';
 import { currencyName } from './CurrencyPicker';
+import { FriendChips } from './FriendChips';
+import { samePeople, type InGroup } from './friendPicks';
 import { QrCode } from './QrCode';
 import { MarkSettledForm } from './SettleAmount';
 import { ShareVia } from './ShareVia';
@@ -187,17 +188,7 @@ export function GroupDetailScreen({
   // Its own header, so it says itself what Android's back button and the browser's do.
   useBack(onBack);
 
-  // Whether the cover is still under the status bar, told to CoverStatusBar as the screen scrolls.
-  const coverHeight = useRef(0);
-  const overCover = useRef<((over: boolean) => void) | null>(null);
-  const onCoverLayout = useCallback((e: LayoutChangeEvent) => {
-    coverHeight.current = e.nativeEvent.layout.height;
-  }, []);
-  const onScroll = useCallback(
-    (e: NativeSyntheticEvent<NativeScrollEvent>) =>
-      overCover.current?.(e.nativeEvent.contentOffset.y + insets.top / 2 < coverHeight.current),
-    [insets.top]
-  );
+  const cover = useCover();
 
   // Drawn from what the app already has (AppData): the group is up the moment it's tapped, and
   // the server is asked behind it. A payment can land while this is open (a guest paying a link,
@@ -339,10 +330,11 @@ export function GroupDetailScreen({
       ? `Every debt as it was spent: ${count(direct.length, 'payment')}. Turn on Simplify debts under Manage to settle in ${simple.length}.`
       : `Every debt as it was spent: ${count(direct.length, 'payment')}.`;
 
+  const started = hasStarted(data);
   return (
     <View style={s.screen}>
-      <CoverStatusBar tell={overCover} />
-      <ScrollView contentContainerStyle={{ flexGrow: 1 }} onScroll={onScroll} scrollEventThrottle={32}>
+      {cover.statusBar}
+      <ScrollView contentContainerStyle={{ flexGrow: 1 }} onScroll={cover.onScroll} scrollEventThrottle={32}>
         <Cover
           name={data.name}
           line={memberLine}
@@ -350,12 +342,12 @@ export function GroupDetailScreen({
           onBack={onBack}
           onPeople={() => setOver({ kind: 'people' })}
           onManage={onManage}
-          onLayout={onCoverLayout}
+          onLayout={cover.onLayout}
         />
 
         <View style={s.body}>
           <View style={s.standing}>
-            {data.expenses.length === 0 ? (
+            {!started ? (
               // Zero because nothing has happened yet, not because it was paid off.
               <>
                 <Text style={s.standingTitle}>No expenses yet</Text>
@@ -386,7 +378,7 @@ export function GroupDetailScreen({
             <GetPaidCard names={owingMe} ways={ways} turnsOn={turnsOn} onSetUp={setUpGettingPaid} />
           )}
 
-          {data.expenses.length > 0 && (
+          {started && (
             <View style={s.card}>
               <View style={s.cardHead}>
                 <Text style={s.cardTitle}>Who pays whom</Text>
@@ -550,8 +542,11 @@ export function GroupDetailScreen({
 /** "1 member", "3 members". */
 export const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
+/** Whether anything has been spent here, or is still owed: an expense can be deleted after part of it was paid back. */
+const hasStarted = (data: GroupView) => data.expenses.length > 0 || data.debts.length > 0;
+
 /** "Om", "Om and N", "Om, N and Aman". */
-function listNames(names: string[]): string {
+export function listNames(names: string[]): string {
   if (names.length <= 1) return names[0] ?? '';
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
@@ -560,28 +555,10 @@ function listNames(names: string[]): string {
 const remindKey = (userId: string, groupId: string, memberId: string) => `${userId}:${groupId}:${memberId}`;
 
 /**
- * The status bar's icons, white while the cover is under them like everything
- * else on it, and the theme's own once the cover has scrolled away. The app's
- * StatusBar (App.tsx) is the theme's, and comes back when this screen goes.
- * It keeps its own state, so scrolling draws only this.
- */
-function CoverStatusBar({ tell }: { tell: React.MutableRefObject<((over: boolean) => void) | null> }) {
-  const dark = useColorMode() === 'dark';
-  const [over, setOver] = useState(true);
-  useEffect(() => {
-    tell.current = setOver;
-    return () => {
-      tell.current = null;
-    };
-  }, [tell]);
-  return <StatusBar style={over || dark ? 'light' : 'dark'} />;
-}
-
-/**
  * The top of the group: its colour, with two shapes and a dotted line drawn
  * on it so it reads as the group's own and not a plain bar, then its letter,
  * name and who is in it. White on every cover holds at least 6:1, and the
- * status bar's icons are white on it too (CoverStatusBar).
+ * status bar's icons are white on it too (useCover).
  */
 function Cover({
   name,
@@ -608,7 +585,7 @@ function Cover({
     <View style={[s.cover, { backgroundColor: cover.bg, paddingTop: insets.top + space.md }]} onLayout={onLayout}>
       <CoverArt cover={cover} />
       <View style={s.coverBar}>
-        <Glyph name="back" label="Back to groups" onPress={onBack} ink="#FFFFFF" on={over} weight={2.2} />
+        <Glyph name="back" label="Back" onPress={onBack} ink="#FFFFFF" on={over} weight={2.2} />
         <View style={s.coverActions}>
           <Glyph
             name="addPerson"
@@ -744,7 +721,7 @@ function Gone({ onBack }: { onBack: () => void }) {
     <Screen title="Group" onBack={onBack}>
       <View style={{ gap: space.md }}>
         <Text style={s.emptyLine}>This group isn’t here any more. It was deleted, or you left it on another device.</Text>
-        <Button label="Back to groups" onPress={onBack} />
+        <Button label="Back" onPress={onBack} />
       </View>
     </Screen>
   );
@@ -906,7 +883,7 @@ const ActivityList = React.memo(Activity);
 const FIRST_ROWS = 20;
 
 /** What a row says in place of its time while it's this device's and not yet on the server. */
-function markLine(mark: ExpenseMark | undefined): string | null {
+export function markLine(mark: ExpenseMark | undefined): string | null {
   if (!mark) return null;
   return mark.state === 'sending' ? 'Saving…' : 'Not saved yet, trying again';
 }
@@ -916,7 +893,7 @@ function markLine(mark: ExpenseMark | undefined): string | null {
  * couldn't reach it and gave up for now. They count in nothing until they're
  * in, so each says so, with a way to send it again or let it go.
  */
-function Unsaved({
+export function Unsaved({
   expenses,
   fmt,
   onRetry,
@@ -961,7 +938,7 @@ function Unsaved({
 }
 
 /** "Today", "Yesterday", "Tuesday" within the week, then the date. */
-function dayLabel(iso: string): { label: string; date: string } {
+export function dayLabel(iso: string): { label: string; date: string } {
   const d = new Date(iso);
   const today = new Date();
   const start = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
@@ -1082,7 +1059,7 @@ function linkAhead(appData: ReturnType<typeof useAppData>, groupId: string): str
   return link ? groupLinkUrl(link) : null;
 }
 
-function RemindSheet({
+export function RemindSheet({
   groupId,
   groupName,
   name,
@@ -1092,7 +1069,8 @@ function RemindSheet({
   onClose,
 }: {
   groupId: string;
-  groupName: string;
+  /** Absent for what's between two friends, in no group. */
+  groupName?: string;
   name: string;
   amount: string;
   /** The group is kept in dollars: they pay however they like, and the link only marks it paid. */
@@ -1100,7 +1078,6 @@ function RemindSheet({
   onSent: (note: string) => void;
   onClose: () => void;
 }) {
-  const s = useStyles();
   const client = useClient();
   const appData = useAppData();
   // The group's screen read the link ahead: the message is there as the sheet opens. It's looked
@@ -1119,22 +1096,45 @@ function RemindSheet({
     };
   }, [client, groupId]);
 
+  const share = `Hey ${name}, your share${groupName ? ` for ${groupName}` : ''} comes to ${amount}.`;
   const message = byMarking
-    ? `Hey ${name}, your share for ${groupName} comes to ${amount}. Pay me back whenever you get a sec, however suits you. It’s all here, no app needed: ${url ?? ''}`
-    : `Hey ${name}, your share for ${groupName} comes to ${amount}. Pay whenever you get a sec, no app needed: ${url ?? ''}`;
+    ? `${share} Pay me back whenever you get a sec, however suits you. It’s all here, no app needed: ${url ?? ''}`
+    : `${share} Pay whenever you get a sec, no app needed: ${url ?? ''}`;
 
+  return <Reminder name={name} message={url ? message : null} failed={failed} onSent={onSent} onClose={onClose} />;
+}
+
+/** The reminder as it will read, and the ways to send it. */
+export function Reminder({
+  name,
+  message,
+  failed,
+  onSent,
+  onClose,
+}: {
+  name: string;
+  /** Null while the link in it is on its way. */
+  message: string | null;
+  failed?: string | null;
+  onSent: (note: string) => void;
+  onClose: () => void;
+}) {
+  const s = useStyles();
+  const [note, setNote] = useState<string | null>(null);
   return (
     <SheetBody title={`Remind ${name}`} subtitle="Sent by you, from any app you use. You can change it before it goes.">
       {failed ? (
         <ErrorState message={failed} />
-      ) : !url ? (
+      ) : !message ? (
         <Loading lines={2} />
       ) : (
         <>
           <View style={s.bubble}>
             <Text style={s.bubbleText}>{message}</Text>
           </View>
-          <ShareVia message={message} label="Send with" onDone={(_, note) => onSent(note)} />
+          {/* Nothing went: another way can be tried, so the sheet stays and says so itself. */}
+          <ShareVia message={message} label="Send with" onDone={(_, said, went) => (went ? onSent(said) : setNote(said))} />
+          {note && <Text style={s.note}>{note}</Text>}
         </>
       )}
       <Button label="Not now" variant="quiet" onPress={onClose} />
@@ -1145,8 +1145,8 @@ function RemindSheet({
 /**
  * Everyone who isn't in the group yet, and everyone who is. In order: people
  * waiting to be let in, since someone is waiting on that; the group's link,
- * which is how most people join; adding someone by name, from the user's
- * other groups or typed; and the members, with where each stands.
+ * which is how most people join; adding someone by name, typed or one of the
+ * user's friends; and the members, with where each stands.
  */
 function AddPeopleSheet({
   groupId,
@@ -1175,7 +1175,12 @@ function AddPeopleSheet({
   const [note, setNote] = useState<string | null>(null);
   const [qr, setQr] = useState(false);
   const [lastAdded, setLastAdded] = useState<string | null>(null);
-  const view = useView();
+  // Who isn't offered as a friend to add. Whoever is waiting to join is let in above: added as well, they'd be
+  // two people in the group.
+  const already = useMemo(
+    () => [...data.members, ...data.waiting.map((req) => ({ displayName: req.name }))],
+    [data.members, data.waiting]
+  );
 
   // The group's one link. Opening this makes it if there isn't one, as Invite always has.
   useEffect(() => {
@@ -1193,25 +1198,6 @@ function AddPeopleSheet({
       live = false;
     };
   }, [client, groupId, appData]);
-
-  // People from the user's other groups, to add with a tap. Names only: Sattle has no contacts.
-  // The app already has every group's members (AppData), so this asks the server for nothing.
-  // Who's already here is left out as it's drawn.
-  const suggest = useMemo(() => {
-    const seen = new Set<string>();
-    const out: Array<{ name: string; from: string }> = [];
-    for (const { group, members } of (view?.groups ?? []).filter((x) => x.group.id !== groupId).slice(0, 8)) {
-      for (const m of members) {
-        const key = m.displayName.toLowerCase();
-        if (m.claimedByUserId === data.userId || seen.has(key)) continue;
-        seen.add(key);
-        out.push({ name: m.displayName, from: group.name });
-      }
-    }
-    return out;
-  }, [view, groupId, data.userId]);
-  const here = new Set(data.members.map((m) => m.displayName.toLowerCase()));
-  const shown = suggest.filter((x) => !here.has(x.name.toLowerCase())).slice(0, 6);
 
   // A dollar group's page can't take a payment, only be told one was made.
   const see = settledByMarking(data.currency)
@@ -1280,7 +1266,7 @@ function AddPeopleSheet({
         <Text style={s.h3}>Add someone yourself</Text>
         <AddMember
           groupId={groupId}
-          suggest={shown}
+          already={already}
           onAdded={(name) => {
             setLastAdded(name);
             onChanged();
@@ -1306,7 +1292,7 @@ function AddPeopleSheet({
               mode={mode}
               ways={ways}
               // Before any expense there is nothing to be square about.
-              net={data.expenses.length > 0 ? (data.nets.get(member.id) ?? 0) : undefined}
+              net={hasStarted(data) ? (data.nets.get(member.id) ?? 0) : undefined}
               currency={data.currency}
             />
             {data.removable.has(member.id) && (
@@ -1558,14 +1544,20 @@ function MemberRow({
   );
 }
 
-/** Adds a ghost by name, typed or tapped from another group. Like everyone else here, they don't need the app. */
+/**
+ * Adds a ghost by name, typed or a friend's. Like everyone else here, they
+ * don't need the app. A friend who's tapped is the same friend in this group
+ * too, and the app says so once they're in it. A name that's typed is only a
+ * name.
+ */
 function AddMember({
   groupId,
-  suggest,
+  already,
   onAdded,
 }: {
   groupId: string;
-  suggest: Array<{ name: string; from: string }>;
+  /** Who is in the group, or waiting to be. The same array until that changes. */
+  already: readonly InGroup[];
   onAdded: (name: string) => void;
 }) {
   const color = useColors();
@@ -1573,11 +1565,12 @@ function AddMember({
   const client = useClient();
   const appData = useAppData();
   const keys = useActionKeys();
+  const friendActions = useFriendActions();
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const add = async (raw: string) => {
+  const add = async (raw: string, friend?: Friend) => {
     const displayName = raw.trim();
     if (!displayName || busy) return;
     setBusy(true);
@@ -1585,6 +1578,9 @@ function AddMember({
     try {
       const member = await keys.run('add-member', { groupId, displayName }, (k) => client.addMember(groupId, displayName, k));
       appData.known((v) => withGroup(v, groupId, (g) => withMember(g, member)), groupId);
+      // If this can't be said, they're in the group all the same, and the Friends tab asks later.
+      const same = samePeople(appData.getView(), [{ id: friend?.id, memberId: member.id }]);
+      if (same.length > 0) void friendActions.setPeople(same).catch(() => {});
       setName('');
       onAdded(displayName);
     } catch (e) {
@@ -1616,30 +1612,7 @@ function AddMember({
         />
       </View>
       {error && <Text style={s.error}>{error}</Text>}
-      {suggest.length > 0 && (
-        <View style={{ gap: space.sm }}>
-          <Text style={s.note}>From your other groups</Text>
-          <View style={s.chips}>
-            {suggest.map((g) => (
-              <Pressable
-                key={g.name}
-                onPress={() => {
-                  analytics.tap('Add from another group', { control: 'chip' });
-                  void add(g.name);
-                }}
-                disabled={busy}
-                accessibilityRole="button"
-                accessibilityLabel={`Add ${g.name}, from ${g.from}`}
-                style={({ pressed }) => [s.suggest, pressed && { opacity: 0.8 }]}
-              >
-                <Avatar name={g.name} size={32} />
-                <Text style={s.suggestName}>{g.name}</Text>
-                <Glyph name="plus" ink={color.accent} size={14} weight={2.6} />
-              </Pressable>
-            ))}
-          </View>
-        </View>
-      )}
+      <FriendChips already={already} typed={name} disabled={busy} onPick={(friend) => void add(friend.name, friend)} />
     </View>
   );
 }
@@ -1651,7 +1624,7 @@ function AddMember({
  * owed (MarkSettledForm). On anyone else's debt it also says the history will
  * name them, since it wipes out what someone is owed on their word.
  */
-function MarkSettledSheet({
+export function MarkSettledSheet({
   debt,
   currency,
   fromName,
@@ -1659,6 +1632,7 @@ function MarkSettledSheet({
   held,
   onSettled,
   onClose,
+  children,
 }: {
   debt: Debt;
   currency: string;
@@ -1669,6 +1643,8 @@ function MarkSettledSheet({
   held: () => boolean;
   onSettled: () => void;
   onClose: () => void;
+  /** Something else to do about the debt, under Mark as settled. */
+  children?: React.ReactNode;
 }) {
   const client = useClient();
   const appData = useAppData();
@@ -1709,7 +1685,9 @@ function MarkSettledSheet({
       error={failed}
       onSettle={settle}
       onCancel={onClose}
-    />
+    >
+      {children}
+    </MarkSettledForm>
   );
 }
 
@@ -1907,20 +1885,6 @@ const useStyles = makeStyles((color) => ({
     color: color.ink,
     backgroundColor: color.surface,
   },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
-  suggest: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.sm,
-    height: 44,
-    paddingLeft: 6,
-    paddingRight: space.md + 2,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: color.line,
-    backgroundColor: color.surface,
-  },
-  suggestName: { fontSize: 14, fontWeight: '600', color: color.ink },
 
   waitCard: { padding: space.md + 2, borderRadius: radius.lg, gap: space.md },
   waitHead: { flexDirection: 'row', alignItems: 'center', gap: space.md },

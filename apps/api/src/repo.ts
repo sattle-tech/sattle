@@ -15,6 +15,7 @@ import {
   type Expense,
   type ExpenseChange,
   type Debt,
+  type FriendPrefs,
   type Group,
   type GroupChange,
   type GroupLink,
@@ -71,6 +72,9 @@ const MEMBERS = `SELECT members.*, (
 
 /** The members a user is, as the first to join as them or on another device since. Binds the user id twice. */
 const HELD_BY = `(members.claimed_by_user_id = ? OR members.id IN (SELECT member_id FROM member_accounts WHERE user_id = ?))`;
+/** Members of a group a user (bound twice) is in. */
+const WITH_USER = `(EXISTS (SELECT 1 FROM members me WHERE me.group_id = members.group_id AND me.claimed_by_user_id = ?)
+           OR EXISTS (SELECT 1 FROM member_accounts a WHERE a.group_id = members.group_id AND a.user_id = ?))`;
 
 const toExpense = (r: Row): Expense => ({
   id: r.id as string,
@@ -119,6 +123,7 @@ const toSettlement = (r: Row): Settlement => ({
   ...(r.via_link ? { viaLink: true as const } : {}),
   upi: r.upi_receipt ? JSON.parse(r.upi_receipt as string) : undefined,
   ...(r.undone_at ? { undone: { byMemberId: r.undone_by_member_id as string, at: r.undone_at as string } } : {}),
+  ...(r.batch_id ? { batchId: r.batch_id as string, batchOf: r.batch_of as number } : {}),
   createdAt: r.created_at as string,
   updatedAt: r.updated_at as string,
 });
@@ -178,6 +183,7 @@ export function createRepo(db: Db) {
       'UPDATE users SET previous_token = token, previous_token_until = ?, token = ? WHERE id = ?'
     ),
     insertUser: db.prepare('INSERT INTO users (id, display_name, token) VALUES (?, ?, ?)'),
+    renameUser: db.prepare('UPDATE users SET display_name = ? WHERE id = ?'),
     groupsForUser: db.prepare(
       `SELECT g.* FROM expense_groups g
        WHERE EXISTS (SELECT 1 FROM members m WHERE m.group_id = g.id AND m.claimed_by_user_id = ?)
@@ -189,7 +195,7 @@ export function createRepo(db: Db) {
     setSimplifyDebts: db.prepare('UPDATE expense_groups SET simplify_debts = ? WHERE id = ?'),
     setApproveJoins: db.prepare('UPDATE expense_groups SET approve_joins = ? WHERE id = ?'),
     insertGroup: db.prepare(
-      'INSERT INTO expense_groups (id, name, currency, created_at, simplify_debts, created_by_member_id) VALUES (?, ?, ?, ?, ?, ?)'
+      'INSERT INTO expense_groups (id, name, currency, created_at, simplify_debts, created_by_member_id, pair) VALUES (?, ?, ?, ?, ?, ?, ?)'
     ),
     // Whoever made the group stops being its creator once they're a ghost again (Group.createdByMemberId).
     forgetCreator: db.prepare('UPDATE expense_groups SET created_by_member_id = NULL WHERE created_by_member_id = ?'),
@@ -202,6 +208,14 @@ export function createRepo(db: Db) {
       `INSERT INTO members (id, group_id, position, display_name, status, claimed_by_user_id)
        VALUES (?, ?, (SELECT COALESCE(MAX(position) + 1, 0) FROM members WHERE group_id = ?), ?, ?, ?)`
     ),
+    renameMember: db.prepare('UPDATE members SET display_name = ? WHERE id = ?'),
+    setMadeFrom: db.prepare('UPDATE members SET made_from_member_id = ? WHERE id = ?'),
+    madeFrom: db.prepare('SELECT made_from_member_id AS id FROM members WHERE id = ?'),
+    membersMadeFrom: db.prepare(`${MEMBERS} WHERE members.made_from_member_id = ?`),
+    membersMadeAlone: db.prepare(
+      `${MEMBERS} JOIN expense_groups g ON g.created_by_member_id = members.id AND g.pair = 1
+       WHERE members.made_from_member_id IS NULL AND members.claimed_by_user_id = ?`
+    ),
     setAddress: db.prepare('UPDATE members SET lightning_address = ? WHERE id = ?'),
     // Only ever claims a ghost: the WHERE keeps a second account from becoming the first. That one
     // joins as another device instead (addAccount).
@@ -211,9 +225,12 @@ export function createRepo(db: Db) {
       `UPDATE members SET claimed_by_user_id = ?, status = ?, lightning_address = NULL
        WHERE id = ? AND claimed_by_user_id IS NULL`
     ),
-    // What they chose about this group's shared link (upi_on_link) was theirs, so it goes with them.
+    // What they chose about this group's shared link (upi_on_link), and where they were paid, was theirs, so it goes with them.
     unclaimMember: db.prepare(
-      `UPDATE members SET claimed_by_user_id = NULL, status = 'ghost', upi_on_link = NULL WHERE id = ?`
+      `UPDATE members SET claimed_by_user_id = NULL, status = 'ghost', upi_on_link = NULL, lightning_address = NULL WHERE id = ?`
+    ),
+    forgetTheirs: db.prepare(
+      `UPDATE members SET lightning_address = NULL, upi_on_link = CASE WHEN upi_on_link = 1 THEN NULL ELSE upi_on_link END WHERE id = ?`
     ),
     addAccount: db.prepare('INSERT INTO member_accounts (member_id, group_id, user_id, joined_at) VALUES (?, ?, ?, ?)'),
     removeAccount: db.prepare('DELETE FROM member_accounts WHERE member_id = ? AND user_id = ?'),
@@ -278,9 +295,10 @@ export function createRepo(db: Db) {
     ),
     insertSettlement: db.prepare(
       `INSERT INTO settlements (id, group_id, from_member_id, to_member_id, amount, currency, rail, status,
-                                note, recorded_by_member_id, via_link, upi_receipt, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+                                note, recorded_by_member_id, via_link, upi_receipt, batch_id, batch_of, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ),
+    settlementsInBatch: db.prepare('SELECT * FROM settlements WHERE batch_id = ? ORDER BY created_at'),
     // Only one settled on someone's word, and only once: undoing it twice is the first undo.
     undoSettlement: db.prepare(
       `UPDATE settlements SET status = 'undone', undone_by_member_id = ?, undone_at = ?
@@ -326,6 +344,39 @@ export function createRepo(db: Db) {
          )
        ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1`
     ),
+    // Only members of groups the user is still in, and never the user: someone they once said was a
+    // friend can have turned out to be them (PUT /groups/:id/me).
+    friendMembers: db.prepare(
+      `SELECT f.member_id, f.person, f.kept FROM friend_members f JOIN members ON members.id = f.member_id
+       WHERE f.user_id = ? AND COALESCE(${HELD_BY}, 0) = 0 AND ${WITH_USER}
+       ORDER BY f.person, f.rowid`
+    ),
+    // Whoever they said was the same person as this member, in groups they aren't in now. They're shown nothing
+    // of those, so they can't be saying anything new about them.
+    moveUnseenFriends: db.prepare(
+      `UPDATE friend_members SET person = ?
+       WHERE user_id = ? AND person = (SELECT person FROM friend_members WHERE user_id = ? AND member_id = ?)
+         AND NOT EXISTS (SELECT 1 FROM members WHERE members.id = friend_members.member_id AND ${WITH_USER})`
+    ),
+    saidWith: db.prepare(
+      `SELECT o.user_id, o.member_id FROM friend_members f JOIN friend_members o ON o.user_id = f.user_id AND o.person = f.person
+       WHERE f.member_id = ? ORDER BY o.rowid`
+    ),
+    nextPerson: db.prepare('SELECT COALESCE(MAX(person), 0) + 1 AS n FROM friend_members WHERE user_id = ?'),
+    putFriendMember: db.prepare(
+      `INSERT INTO friend_members (user_id, member_id, person, kept) VALUES (?, ?, ?, ?)
+       ON CONFLICT (user_id, member_id) DO UPDATE SET person = excluded.person, kept = excluded.kept`
+    ),
+    hiddenPairs: db.prepare(
+      `SELECT h.group_id FROM hidden_pairs h
+       WHERE h.user_id = ?
+         AND (EXISTS (SELECT 1 FROM members me WHERE me.group_id = h.group_id AND me.claimed_by_user_id = ?)
+           OR EXISTS (SELECT 1 FROM member_accounts a WHERE a.group_id = h.group_id AND a.user_id = ?))
+       ORDER BY h.rowid`
+    ),
+    hidePair: db.prepare('INSERT INTO hidden_pairs (user_id, group_id) VALUES (?, ?) ON CONFLICT DO NOTHING'),
+    showPair: db.prepare('DELETE FROM hidden_pairs WHERE user_id = ? AND group_id = ?'),
+    forgetFriendMember: db.prepare('DELETE FROM friend_members WHERE member_id = ?'),
     firstAccountIn: db.prepare(
       'SELECT claimed_by_user_id AS id FROM members WHERE group_id = ? AND claimed_by_user_id IS NOT NULL ORDER BY position LIMIT 1'
     ),
@@ -341,6 +392,8 @@ export function createRepo(db: Db) {
     'DELETE FROM expense_changes WHERE group_id = ?',
     'DELETE FROM group_log WHERE group_id = ?',
     'DELETE FROM ledger_entries WHERE group_id = ?',
+    'DELETE FROM friend_members WHERE member_id IN (SELECT id FROM members WHERE group_id = ?)',
+    'DELETE FROM hidden_pairs WHERE group_id = ?',
     'DELETE FROM member_accounts WHERE group_id = ?',
     'DELETE FROM members WHERE group_id = ?',
     'DELETE FROM expense_groups WHERE id = ?',
@@ -351,6 +404,8 @@ export function createRepo(db: Db) {
     'UPDATE settlements SET pay_link_token = NULL WHERE pay_link_token IN (SELECT token FROM pay_links WHERE created_by_user_id = ?)',
     'DELETE FROM pay_links WHERE created_by_user_id = ?',
     'DELETE FROM join_requests WHERE user_id = ?',
+    'DELETE FROM friend_members WHERE user_id = ?',
+    'DELETE FROM hidden_pairs WHERE user_id = ?',
     'DELETE FROM idempotency_keys WHERE user_id = ?',
     // Its usage record is in analytics.db: forgetUser in middleware.ts, after this.
     'DELETE FROM users WHERE id = ?',
@@ -404,6 +459,10 @@ export function createRepo(db: Db) {
       q.insertUser.run(u.id, u.displayName, token);
       return u;
     },
+    /** What they're called in a group they make from here on. Their name in the groups they're in is each group's, and stays. */
+    renameUser(id: string, displayName: string) {
+      q.renameUser.run(displayName, id);
+    },
     /** A new sign-in key. The old one stops working; it is kept a few minutes only so a lost answer can be replayed. */
     replaceToken(userId: string, token: string) {
       q.replaceToken.run(new Date(Date.now() + PREVIOUS_TOKEN_MS).toISOString(), token, userId);
@@ -422,15 +481,17 @@ export function createRepo(db: Db) {
     },
 
     hydrateGroup(r: Row): Group {
+      const memberIds = repo.members(r.id as string).map((m) => m.id);
       return {
         id: r.id as string,
         name: r.name as string,
         currency: r.currency as string,
-        memberIds: repo.members(r.id as string).map((m) => m.id),
+        memberIds,
         approveJoins: r.approve_joins === 1,
         createdAt: r.created_at as string,
         simplifyDebts: r.simplify_debts === 1,
         ...(r.created_by_member_id ? { createdByMemberId: r.created_by_member_id as string } : {}),
+        ...(r.pair && memberIds.length === 2 ? { pair: true as const } : {}),
       };
     },
 
@@ -454,7 +515,9 @@ export function createRepo(db: Db) {
 
     /** A new group lets people in by its link without a yes, until someone in it says otherwise. */
     insertGroup(g: Omit<Group, 'memberIds' | 'approveJoins'>) {
-      q.insertGroup.run(g.id, g.name, g.currency, g.createdAt, g.simplifyDebts ? 1 : 0, g.createdByMemberId ?? null);
+      q.insertGroup.run(
+        g.id, g.name, g.currency, g.createdAt, g.simplifyDebts ? 1 : 0, g.createdByMemberId ?? null, g.pair ? 1 : 0
+      );
     },
     renameGroup(id: string, name: string) {
       q.renameGroup.run(name, id);
@@ -476,6 +539,19 @@ export function createRepo(db: Db) {
       q.appendMember.run(m.id, m.groupId, m.groupId, m.displayName, m.status, m.claimedByUserId ?? null);
       return repo.member(m.id)!;
     },
+    /** For someone in a pair who turned out to be somebody else. Anywhere else a name is the group's, and stays. */
+    renameMember(id: string, displayName: string) {
+      q.renameMember.run(displayName, id);
+    },
+    /** Who a member of a pair (Group.pair) is in a group both people are in: see membersMadeFrom. */
+    setMadeFrom(id: string, memberId: string) {
+      q.setMadeFrom.run(memberId, id);
+    },
+    madeFrom: (id: string) => (q.madeFrom.get(id) as { id: string | null } | undefined)?.id ?? undefined,
+    /** Everyone in a pair who is there because they are this member, in a group both people are in. */
+    membersMadeFrom: (memberId: string) => (q.membersMadeFrom.all(memberId) as Row[]).map(toMember),
+    /** Who they are in the pairs with someone from none of their groups: nothing says that but the name they made it under. */
+    membersMadeAlone: (userId: string) => (q.membersMadeAlone.all(userId) as Row[]).map(toMember),
     member: (id: string) => {
       const r = q.memberById.get(id) as Row | undefined;
       return r && toMember(r);
@@ -526,6 +602,14 @@ export function createRepo(db: Db) {
       q.refreshLinked.run(id);
     },
     /**
+     * What an account that was never this person set as them, with others
+     * still on the name: where they're paid, and showing a UPI ID on the
+     * group's link. One turned off there stays off, whoever did it.
+     */
+    forgetTheirs(id: string) {
+      q.forgetTheirs.run(id);
+    },
+    /**
      * The reverse of joining: the member is a ghost again, with its name, history and balance. The group's link can hand it back.
      * Having made the group isn't handed back with it: whoever picks the name next didn't make it.
      */
@@ -550,7 +634,53 @@ export function createRepo(db: Db) {
     /** Only for a member with no history. */
     deleteMember(id: string) {
       q.declineJoinRequestsFor.run(id);
+      q.forgetFriendMember.run(id);
       q.deleteMember.run(id);
+    },
+
+    /** What the user has said about their friends, and what's kept without them: GET /me/friends, and part of GET /sync. */
+    friendPrefs(userId: string): FriendPrefs {
+      const people = new Map<number, string[]>();
+      const said = new Set<number>();
+      for (const r of q.friendMembers.all(userId, userId, userId, userId, userId) as { member_id: string; person: number; kept: number }[]) {
+        if (!r.kept) said.add(r.person);
+        const ids = people.get(r.person);
+        if (ids) ids.push(r.member_id);
+        else people.set(r.person, [r.member_id]);
+      }
+      return {
+        people: [...people].filter(([n]) => said.has(n)).map(([, ids]) => ids),
+        kept: [...people].filter(([n]) => !said.has(n)).map(([, ids]) => ids),
+        hidden: (q.hiddenPairs.all(userId, userId, userId) as { group_id: string }[]).map((r) => r.group_id),
+      };
+    },
+    /**
+     * These members are one person, to this user, and nobody else they've
+     * said anything about is. Each comes out of whoever it was before, and
+     * brings along who that was in groups the user has left, so they're still
+     * one person if the user comes back. `kept`: nobody said so
+     * (FriendPrefs.kept).
+     */
+    putFriend(userId: string, memberIds: string[], kept = false) {
+      const { n } = q.nextPerson.get(userId) as { n: number };
+      for (const id of memberIds) {
+        q.moveUnseenFriends.run(n, userId, userId, id, userId, userId);
+        q.putFriendMember.run(userId, id, n, kept ? 1 : 0);
+      }
+    },
+    /** Everyone who has anything down about who this member is, said or kept, and who is down as the same person. */
+    saidWith(memberId: string): { userId: string; ids: string[] }[] {
+      const said = new Map<string, string[]>();
+      for (const r of q.saidWith.all(memberId) as { user_id: string; member_id: string }[]) said.set(r.user_id, [...(said.get(r.user_id) ?? []), r.member_id]);
+      return [...said].map(([userId, ids]) => ({ userId, ids }));
+    },
+    /** What anyone has said about who this member is. For someone who turned out not to be them. */
+    forgetFriendMember(memberId: string) {
+      q.forgetFriendMember.run(memberId);
+    },
+    /** Puts a pair out of this user's sight, or back in it. */
+    setPairHidden(userId: string, groupId: string, hidden: boolean) {
+      (hidden ? q.hidePair : q.showPair).run(userId, groupId);
     },
 
     expenses: (groupId: string) => (q.expensesOfGroup.all(groupId) as Row[]).map(toExpense),
@@ -605,10 +735,12 @@ export function createRepo(db: Db) {
       q.insertSettlement.run(
         s.id, s.groupId, s.fromMemberId, s.toMemberId, s.amount, s.currency, s.rail, s.status,
         s.note ?? null, s.recordedByMemberId ?? null, s.viaLink ? 1 : 0, s.upi ? JSON.stringify(s.upi) : null,
-        s.createdAt, s.updatedAt
+        s.batchId ?? null, s.batchOf ?? null, s.createdAt, s.updatedAt
       );
       return s;
     },
+    /** Everything settled as one payment with this one (Settlement.batchId), itself included. */
+    settlementsInBatch: (batchId: string) => (q.settlementsInBatch.all(batchId) as Row[]).map(toSettlement),
     /**
      * Marks a settlement settled on someone's word as undone by this member.
      * False when it isn't one, or has been undone already.

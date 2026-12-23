@@ -23,6 +23,7 @@ import { streamSSE } from 'hono/streaming';
 import { SattleError, TERMINAL_STATUSES, type Settlement } from '@sattle/core';
 
 import type { AppEnv, Ctx } from '../context';
+import { shownTo } from '../settlementRules';
 
 export interface EventOptions {
   checkMs?: number;
@@ -42,7 +43,8 @@ export function eventRoutes({ repo }: Ctx, opts: EventOptions = {}) {
     const id = c.req.param('id');
     const first = repo.settlement(id);
     if (!first) throw new SattleError('not_found', 'That payment doesn’t exist.');
-    repo.groupForUser(first.groupId, c.get('user').id);
+    const g = repo.groupForUser(first.groupId, c.get('user').id);
+    const me = repo.memberForUser(g.id, c.get('user').id)!;
 
     return streamSSE(c, async (stream) => {
       const started = Date.now();
@@ -52,7 +54,7 @@ export function eventRoutes({ repo }: Ctx, opts: EventOptions = {}) {
       while (!stream.aborted && Date.now() - started < maxMs) {
         const s = repo.settlement(id);
         if (!s) break;
-        const json = JSON.stringify(s);
+        const json = JSON.stringify(shownTo(me, s));
         if (json !== sent) {
           sent = json;
           quietSince = Date.now();

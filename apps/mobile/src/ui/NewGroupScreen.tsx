@@ -11,6 +11,13 @@
  * who never install. Creating it opens the group; its link is there, under
  * Add people.
  *
+ * Friends the user already has are under the names, to add with a tap
+ * instead (FriendChips), and typing leaves the ones whose name starts that
+ * way. One who's tapped goes on the list like any name, and once the group is
+ * made the app says they're the same friend in it, so they stay one person on
+ * the Friends tab. A name that's typed is only a name, even when a friend has
+ * the same one: it could be another Aman.
+ *
  * The group is kept in the currency its maker uses. Only someone who uses
  * more than one is asked, from the chip on the cover, which steps through
  * them and opens on the one they said new groups start in. A group's currency can't be
@@ -31,7 +38,7 @@
  * also puts it away), and Create is back once it's down.
  */
 
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -39,11 +46,15 @@ import { currencySign, isBitcoin, settledByMarking } from '@sattle/core';
 import { analytics } from '../analytics/analytics';
 import { useScreenView } from '../analytics/useScreenView';
 import { useCurrencyPrefs } from '../prefs/useCurrencyPrefs';
-import { useAppData } from '../data/useAppData';
+import type { Friend } from '../data/friends';
+import { useAppData, useViewPart } from '../data/useAppData';
 import { useActionKeys, useClient } from '../react/SattleProvider';
+import { useFriendActions } from '../react/useFriendActions';
 import { useBack } from './backNavigation';
 import { CoverArt } from './CoverArt';
 import { currencyNames } from './CurrencyPicker';
+import { FriendChips } from './FriendChips';
+import { samePeople, type InGroup } from './friendPicks';
 import { Avatar, Button, ErrorState, Glyph, KeyboardBar, Pill, useKeyboardCover } from './primitives';
 import { coverFor, initialOf, makeStyles, radius, shadow, space, type, useColors } from './theme';
 
@@ -63,6 +74,12 @@ export interface NewGroupScreenProps {
   onCreated: (groupId: string) => void;
 }
 
+/** Someone on the list: a name that was typed, or a friend who was tapped, with one of the members they are as `id`. */
+interface Listed extends InGroup {
+  /** What was under the friend's name on the chip, to tell them from another of the same name. */
+  note?: string;
+}
+
 export function NewGroupScreen({ example, onBack, onCreated }: NewGroupScreenProps) {
   useScreenView('New group');
   const color = useColors();
@@ -71,11 +88,14 @@ export function NewGroupScreen({ example, onBack, onCreated }: NewGroupScreenPro
   const client = useClient();
   const appData = useAppData();
   const keys = useActionKeys();
+  const friendActions = useFriendActions();
   const prefs = useCurrencyPrefs();
+  // What the user will be called in the group: the name on their account.
+  const me = useViewPart((v) => v?.user.displayName) ?? '';
 
   const [name, setName] = useState('');
   const [currency, setCurrency] = useState(prefs.newGroups);
-  const [people, setPeople] = useState<string[]>([]);
+  const [people, setPeople] = useState<Listed[]>([]);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -91,21 +111,40 @@ export function NewGroupScreen({ example, onBack, onCreated }: NewGroupScreenPro
   const choices = currencyNames(prefs.uses);
   const currencyLabel = choices.find((c) => c.value === currency)?.label ?? currency;
   // Whoever is typed but not yet added is in too: they were about to be.
-  const everyone = [...people, ...(draft.trim() ? [draft.trim()] : [])];
+  const everyone: Listed[] = [...people, ...(draft.trim() ? [{ displayName: draft.trim() }] : [])];
   const total = everyone.length + 1;
+  // Who isn't offered as a friend to tap. Once the group is being made that's the name still in the field
+  // too: they're in the group before it opens, and would show up as a friend to add to it.
+  const already = useMemo(
+    () => [{ displayName: me }, ...people, ...(busy ? [{ displayName: draft }] : [])],
+    [me, people, busy, draft]
+  );
 
   // While names are going in, the field they're typed in stays in view: each one added pushes it
-  // down a row, and on a phone the keyboard leaves little room below.
+  // down a row, and on a phone the keyboard leaves little room below. The page goes to its end, but
+  // never so far that the field is off the top, which it would be with enough friends under it.
   const keepAddInView = () => {
-    if (addingPeople.current) scroll.current?.scrollToEnd({ animated: true });
+    const page = scroll.current?.getInnerViewRef();
+    if (!addingPeople.current || !page) return;
+    // A scroll view asked for more than there is stops at the end.
+    draftField.current?.measureLayout(page, (_x, y) =>
+      scroll.current?.scrollTo({ y: y - insets.top - space.lg, animated: true })
+    );
   };
 
   const add = () => {
     const n = draft.trim();
     if (!n) return;
-    setPeople((prev) => [...prev, n]);
+    setPeople((prev) => [...prev, { displayName: n }]);
     setDraft('');
     draftField.current?.focus();
+  };
+
+  const pick = (friend: Friend, note?: string) => {
+    setPeople((prev) => [...prev, { displayName: friend.name, id: friend.id, note }]);
+    setDraft('');
+    // Found by typing, so the next one may be too. Otherwise the keyboard stays as it is.
+    if (draft.trim()) draftField.current?.focus();
   };
 
   const submit = async () => {
@@ -117,10 +156,15 @@ export function NewGroupScreen({ example, onBack, onCreated }: NewGroupScreenPro
       const input = {
         name: name.trim(),
         currency,
-        memberNames: everyone,
+        memberNames: everyone.map((p) => p.displayName),
         simplifyDebts: false,
       };
       const group = await keys.run('create-group', input, (k) => client.createGroup(input, k));
+      // The friends who were tapped are the same people in it. Its members are whoever made it, then the
+      // rest in the order they were given. Nothing waits for this, and if it can't be said the group is
+      // made all the same, and the Friends tab asks later.
+      const same = samePeople(appData.getView(), everyone.map((p, i) => ({ id: p.id, memberId: group.memberIds[i + 1]! })));
+      if (same.length > 0) void friendActions.setPeople(same).catch(() => {});
       // The group opens with its people in it: one sync for it all, rather than a loading screen after.
       await appData.sync();
       onCreated(group.id);
@@ -218,12 +262,16 @@ export function NewGroupScreen({ example, onBack, onCreated }: NewGroupScreenPro
               </View>
             </View>
             {people.map((p, i) => (
-              <View key={`${p}-${i}`} style={[s.row, { paddingRight: space.xs }]}>
-                <Avatar name={p} />
-                <Text style={[s.rowName, { flex: 1, fontWeight: '500' }]}>{p}</Text>
+              <View key={`${p.displayName}-${i}`} style={[s.row, { paddingRight: space.xs }]}>
+                <Avatar name={p.displayName} />
+                <View style={{ flex: 1, gap: 1 }}>
+                  <Text style={[s.rowName, { fontWeight: '500' }]}>{p.displayName}</Text>
+                  {p.note && <Text style={s.rowSub}>{p.note}</Text>}
+                </View>
                 <Glyph
                   name="close"
-                  label={`Remove ${p}`}
+                  label={`Remove ${p.displayName}`}
+                  track="Remove a name"
                   size={18}
                   ink={color.inkMuted}
                   onPress={() => setPeople((prev) => prev.filter((_, j) => j !== i))}
@@ -259,6 +307,7 @@ export function NewGroupScreen({ example, onBack, onCreated }: NewGroupScreenPro
               <Pill label="Add" variant="soft" disabled={!draft.trim()} onPress={add} />
             </View>
           </View>
+          <FriendChips already={already} typed={draft} disabled={busy} onPick={pick} />
 
           <View style={s.info}>
             <Glyph name="link" ink={color.owed} size={18} />

@@ -36,11 +36,12 @@
  * under it: the page scrolls in a big group, and the end of it can be out of
  * sight.
  *
- * The first time a device adds an expense, a tour points at each thing in
- * the split in turn (Coachmarks, tips.ts), scrolling to any that is off the
+ * The first time a device adds an expense to a group, a tour points at each
+ * thing in the split in turn (Coachmarks, tips.ts), scrolling to any that is off the
  * screen. Its key step asks for a tap on a person and says what the tap did.
  * The i beside the split plays it again. It never shows by itself on an
- * expense being changed, nor at all where the form can't be used.
+ * expense being changed, nor on one with a friend, who is the only other
+ * person in it, nor at all where the form can't be used.
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -58,6 +59,7 @@ import {
   isHeldBy,
   parseAmount,
   resolveParts,
+  sameName,
   type Expense,
   type ExpenseInput,
   type Member,
@@ -100,6 +102,16 @@ export interface AddExpenseScreenProps {
    * expense, it tells whether the expense is theirs to change.
    */
   userId?: string;
+  /** It's with a friend, in no group (Group.pair): `groupName` is theirs. */
+  withFriend?: boolean;
+  /** Drawn over the amount, for what else a new spend has to say. */
+  lead?: React.ReactNode;
+  /**
+   * Adds it, in place of AppData, for a spend whose group isn't there until
+   * it's saved (FriendExpense). What it throws is said on the form, which
+   * stays; done, it's gone on from by whoever gave this, not `onAdded`.
+   */
+  onAdd?: (input: ExpenseInput) => Promise<void>;
   onBack: () => void;
   /** The expense was added, changed or deleted. */
   onAdded: () => void;
@@ -132,6 +144,9 @@ export function AddExpenseScreen({
   expense,
   draft,
   userId,
+  withFriend,
+  lead,
+  onAdd,
   onBack,
   onAdded,
 }: AddExpenseScreenProps) {
@@ -144,19 +159,24 @@ export function AddExpenseScreen({
   const appData = useAppData();
   // The group's people as they are now, not as they were when the form opened: someone taken out
   // on another phone meanwhile drops out of the split, rather than have the server refuse it.
-  const members = useGroupSnapshot(groupId)?.members ?? given;
+  const people = useGroupSnapshot(groupId)?.members ?? given;
+  const me = userId ? people.find((m) => isHeldBy(m, userId)) : undefined;
+  // Someone else of the user's own name: which one is them is said, as in Add people. "Paid by" has only the names.
+  const members = useMemo(
+    () =>
+      me && people.some((m) => m !== me && sameName(m.displayName, me.displayName))
+        ? people.map((m) => (m === me ? { ...m, displayName: `${m.displayName} (you)` } : m))
+        : people,
+    [people, me]
+  );
   const sats = isBitcoin(currency);
   // Sats are whole, so their keyboard has no point on it.
   const keyboard = sats ? 'number-pad' : 'decimal-pad';
   const fmt = (minor: number) => formatAmount(minor, currency);
-  // Its own header, so it says itself what Android's back button and the browser's do.
-  useBack(onBack);
-
   // What the form starts from: the expense being changed, or one that didn't save being tried again.
   const seed = expense ?? draft?.expense;
   const [description, setDescription] = useState(seed?.description ?? '');
   const [amountText, setAmountText] = useState(seed ? amountAsTyped(seed.amount, currency) : '');
-  const me = userId ? members.find((m) => isHeldBy(m, userId)) : undefined;
   const [paidBy, setPaidBy] = useState(seed?.paidByMemberId ?? me?.id ?? members[0]?.id ?? '');
   // An uneven split comes back as the amounts it resolved to, which saving keeps.
   const [way, setWay] = useState<Way>(seed && seed.splitMode !== 'equal' ? 'exact' : 'equal');
@@ -184,16 +204,22 @@ export function AddExpenseScreen({
   // Someone else's to change: the server would refuse, so don't offer.
   const locked = Boolean(expense && userId && !canChangeExpense(payer, userId, adder));
   const [busy, setBusy] = useState(false);
+  // Its own header, so it says itself what Android's back button and the browser's do. A save that
+  // has to be answered first (onAdd) can't be taken back, so until it has been, the form stays.
+  useBack(() => {
+    if (!busy) onBack();
+  });
   const [error, setError] = useState<string | null>(null);
   const amountField = useRef<React.ComponentRef<typeof TextInput>>(null);
   const nameField = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   // The tour (see the top). A device that hasn't yet said whether it has seen it is waited for.
   const adding = !expense;
+  const teaches = adding && !withFriend;
   const tourSeen = useTipSeen('splitTour');
   /** The tour's step while it's up, and how long it gives the form to be drawn first. */
   const [tour, setTour] = useState<{ at: number; wait: number } | null>(() =>
-    adding && tourSeen === false ? { at: 0, wait: 150 } : null
+    teaches && tourSeen === false ? { at: 0, wait: 150 } : null
   );
   /** Whether it's on the screen yet, rather than still waiting for the form to be drawn. */
   const tourShown = useRef(false);
@@ -210,12 +236,27 @@ export function AddExpenseScreen({
   const outMember = members.find((m) => m.id !== me?.id) ?? members[0];
   // The amount is ready to type as the form opens, unless the tour is up: the keyboard would cover
   // what it points at.
-  const [focusAtOnce] = useState(() => adding && tourSeen === true);
+  const [focusAtOnce] = useState(() => adding && (!teaches || tourSeen === true));
+  // Opened from the picker over the friends list, that comes too soon: in a browser the picker takes
+  // the focus back as it slides away, and on Android the keyboard doesn't come up for what's under it.
+  // So it's done again once that has gone, unless they're in the name by then. An iPhone's own sheet
+  // is no trouble.
+  useEffect(() => {
+    if (!focusAtOnce || !withFriend || Platform.OS === 'ios') return;
+    const gone = setTimeout(() => {
+      if (nameField.current?.isFocused()) return;
+      // Android's has the focus already, and asking for what it has does nothing.
+      amountField.current?.blur();
+      amountField.current?.focus();
+    }, 350);
+    return () => clearTimeout(gone);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const askedFirst = useRef(tourSeen !== undefined);
   useEffect(() => {
     if (askedFirst.current || tourSeen === undefined) return;
     askedFirst.current = true;
-    if (!adding) return;
+    if (!teaches) return;
     if (tourSeen) amountField.current?.focus();
     else setTour({ at: 0, wait: 150 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -363,6 +404,14 @@ export function AddExpenseScreen({
     saved.current = true;
     setBusy(true);
     setError(null);
+    if (onAdd) {
+      onAdd(input).catch((e) => {
+        saved.current = false;
+        setBusy(false);
+        setError(e instanceof Error ? e.message : 'Couldn’t save it. Try again.');
+      });
+      return;
+    }
     if (expense) appData.editExpense(expense.id, input);
     else appData.addExpense(input);
     // The one that didn't save goes: this is it, as it was meant.
@@ -484,9 +533,11 @@ export function AddExpenseScreen({
     // another parent as the tour ends, and the amount would lose the keyboard it had just been given.
     <View style={[s.screen, tour && s.lifted]} collapsable={false}>
       <View style={[s.top, { paddingTop: insets.top + space.sm }]} importantForAccessibility={underTour}>
-        <Glyph name="close" label="Close without saving" onPress={onBack} />
+        <Glyph name="close" label="Close without saving" disabled={busy} onPress={onBack} />
         <View style={{ flex: 1 }}>
-          <Text style={s.topLabel}>{expense ? 'Edit expense in' : 'Add expense to'}</Text>
+          <Text style={s.topLabel}>
+            {withFriend ? (expense ? 'Edit expense with' : 'Add expense with') : expense ? 'Edit expense in' : 'Add expense to'}
+          </Text>
           <Text style={s.topGroup} numberOfLines={1} accessibilityRole="header">
             {groupName ?? 'this group'}
           </Text>
@@ -526,6 +577,7 @@ export function AddExpenseScreen({
         )}
 
         <View pointerEvents={locked ? 'none' : 'auto'} style={[{ gap: space.md }, locked && { opacity: 0.55 }]}>
+          {lead}
           <View style={s.amountRow}>
             {!sats && <Text style={s.amountSymbol}>{currencySign(currency)}</Text>}
             <TextInput
@@ -670,7 +722,7 @@ export function AddExpenseScreen({
                         style={s.personToggle}
                       >
                         <View>
-                          <Avatar name={m.displayName} me={m.id === me?.id} dim={!on} size={32} />
+                          <Avatar name={m.id === me?.id ? me.displayName : m.displayName} me={m.id === me?.id} dim={!on} size={32} />
                           {/* Ticked, so it's plain they can be unticked. */}
                           {on && !locked && (
                             <View style={s.tick}>

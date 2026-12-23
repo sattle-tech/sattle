@@ -5,7 +5,7 @@
  * field for the string.
  */
 
-import { NWC_REQUIRED_METHODS, type WalletConnection } from '@sattle/core';
+import { NWC_REQUIRED_METHODS, type Member, type WalletConnection } from '@sattle/core';
 
 import type { Db } from './db';
 
@@ -74,6 +74,11 @@ export function createWalletStore(db: Db) {
     connection(userId: string): WalletConnection {
       const r = q.byUser.get(userId) as unknown as Row | undefined;
       return r ? toConnection(r) : { connected: false, methods: [], excessMethods: [] };
+    },
+
+    /** The status an account brings to a member it joins as: `nwc_linked` if it has a wallet connected, like its other groups, else `joined`. */
+    statusFor(userId: string): Exclude<Member['status'], 'ghost'> {
+      return q.byUser.get(userId) ? 'nwc_linked' : 'joined';
     },
 
     /** Replaces any earlier connection, and marks every member the user is as nwc_linked. */

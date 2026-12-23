@@ -2,7 +2,7 @@
  * The Activity tab: every group's expenses, their edits and removals,
  * payments and changes in one list, newest first, each saying which group,
  * who did it and what it did for you, and opening that group. A group's changes are in its History too. And the
- * bar Activity sits on, which is only on the three tabs.
+ * bar Activity sits on, which is only on the four tabs.
  */
 
 import { ancestor, back, button, expenseForm, groupHeader, openGroup, saveExpense, tab } from '../src/actions';
@@ -180,11 +180,10 @@ test.describe('Activity', () => {
 });
 
 test.describe('the bar', () => {
-  test('has Groups, Activity and Account, and marks the one that’s open', async ({ person }) => {
+  test('has Friends, Groups, Activity and Account, opens on Groups, and marks the one that’s open', async ({ person }) => {
     const { page } = await person('Yash');
     const bar = page.getByRole('tablist');
-    for (const name of ['Groups', 'Activity', 'Account']) await expect(bar.getByRole('tab', { name, exact: true })).toBeVisible();
-    await expect(bar.getByRole('tab', { name: 'Wallet' })).toHaveCount(0);
+    await expect(bar.getByRole('tab')).toHaveText(['Friends', 'Groups', 'Activity', 'Account']);
     await expect(bar.getByRole('tab', { name: 'Groups', exact: true })).toHaveAttribute('aria-selected', 'true');
 
     await tab(page, 'Account');

@@ -27,7 +27,8 @@ const WAYS: ReadonlyArray<{ via: Via; label: string; glyph: GlyphName }> = [
 /**
  * The four ways, side by side. `copy` is what Copy puts on the clipboard, when
  * that should be less than the whole message: a link on its own. `onDone` is
- * told which way was used and gets a line saying what happened.
+ * told which way was used and gets a line saying what happened, and whether
+ * the message went anywhere: another way can still be tried if it didn't.
  */
 export function ShareVia({
   message,
@@ -39,7 +40,7 @@ export function ShareVia({
   copy?: string;
   /** What the row is for, for a screen reader: "Send with". */
   label: string;
-  onDone: (via: Via, note: string) => void;
+  onDone: (via: Via, note: string, went: boolean) => void;
 }) {
   const color = useColors();
   const s = useStyles();
@@ -56,13 +57,14 @@ export function ShareVia({
     switch (via) {
       case 'whatsapp':
         await open(Platform.OS === 'web' ? `https://wa.me/?text=${text}` : `whatsapp://send?text=${text}`, `https://wa.me/?text=${text}`);
-        return onDone(via, 'WhatsApp opened with the message.');
+        return onDone(via, 'WhatsApp opened with the message.', true);
       case 'text':
         await open(`sms:?&body=${text}`);
-        return onDone(via, 'Messages opened with the message.');
+        return onDone(via, 'Messages opened with the message.', true);
       case 'copy': {
         const note = await copyText(copy ?? message);
-        return onDone(via, note === 'Copied.' ? 'Copied. Paste it into any chat.' : note);
+        const copied = note === 'Copied.';
+        return onDone(via, copied ? 'Copied. Paste it into any chat.' : note, copied);
       }
       case 'more': {
         const outcome = await sendOrCopy(message);
@@ -74,7 +76,8 @@ export function ShareVia({
               ? 'Copied. Paste it into any chat.'
               : outcome === 'not-sent'
                 ? 'Not sent.'
-                : 'Couldn’t open the share menu here. Try Copy.'
+                : 'Couldn’t open the share menu here. Try Copy.',
+          outcome === 'sent' || outcome === 'copied'
         );
       }
     }

@@ -171,6 +171,16 @@ describe('MockClient with failureRate', () => {
     expect(await manalis(c)).toEqual([group]);
   });
 
+  it('opens one place for two friends when the first answer is lost, not two', async () => {
+    const c = client();
+    const kabir = { currency: 'INR', name: 'Kabir' };
+    const open = action((k) => c.openPair(kabir, k));
+
+    await expect(open()).rejects.toMatchObject({ code: 'network' });
+    const { pair } = await open();
+    expect((await c.getGroups()).filter((g) => g.pair).map((g) => g.id)).toEqual([pair.group.id]);
+  });
+
   it('makes a duplicate when the retry uses a new key, which is the bug keys prevent', async () => {
     const c = client();
     loseNextReply();

@@ -260,6 +260,14 @@ export type Cover = (typeof covers)[number];
  */
 export const initialOf = (name: string) => ([...name.trim()][0] ?? '?').toUpperCase();
 
+/** The letters that stand for a person: the first of each of their first two names. */
+export const initialsOf = (name: string) =>
+  name
+    .split(' ')
+    .slice(0, 2)
+    .map((w) => [...w][0]?.toUpperCase() ?? '')
+    .join('');
+
 /**
  * The cover for a group, from its name. Nothing is stored, so everyone in
  * the group sees the same colour, and New group can show it while the name
@@ -305,8 +313,21 @@ export function wash(kind: 'paid' | 'waiting', mode: 'light' | 'dark'): string {
 }
 
 export function faceFor(name: string, mode: 'light' | 'dark'): { bg: string; ink: string } {
-  let h = 0;
-  for (const ch of name.trim() || '?') h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  const [bg, ink] = faces[mode][h % faces[mode].length]!;
+  const [bg, ink] = faces[mode][faceAt(name)]!;
   return { bg, ink };
 }
+
+function faceAt(name: string): number {
+  let h = 0;
+  for (const ch of name.trim() || '?') h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return h % faces.light.length;
+}
+
+/** The cover nearest each of the faces, in their order. */
+const FACE_COVERS = ['teal', 'plum', 'green', 'rust', 'indigo', 'red'] as const;
+
+/**
+ * The cover for a friend's page, and the colour of their face on the Friends
+ * tab: the strong shade of the tint behind their initials everywhere else.
+ */
+export const faceCoverFor = (name: string): Cover => covers.find((c) => c.name === FACE_COVERS[faceAt(name)])!;

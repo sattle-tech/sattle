@@ -14,7 +14,7 @@
  * it asks anyone with nowhere yet.
  *
  * Laid out, and moving, as the first screen does (FirstRunScreen), so the two
- * read as one. An ID saved here starts out shown on shared group links, as
+ * read as one. An ID saved here starts out shown on shared links, as
  * one saved under Account does (AccountPages UpiIdCard), so the one line under
  * the field says so; Account has the rest.
  */
@@ -117,7 +117,7 @@ export function UpiStepScreen({ onDone }: { onDone: () => void }) {
           </Rise>
         ) : (
           // Shared links show a new ID from the start, so that's said before it's saved.
-          <Text style={f.hint}>Shown to people who owe you, and on your group links.</Text>
+          <Text style={f.hint}>Shown to people who owe you, and on shared links.</Text>
         )}
       </Rise>
     </FirstRunScreen>

@@ -973,7 +973,7 @@ test.describe('Paying from the group page by UPI', () => {
     await accountPage(yash.page, 'UPI ID');
     const upi = yash.page;
     await button(upi, 'Turn off for shared links').click();
-    await expect(upi.getByText('Off. Paying from a group link can’t use UPI.')).toBeVisible();
+    await expect(upi.getByText('Off. Paying from a shared link can’t use UPI.')).toBeVisible();
     await expect(button(guest.page, 'Pay by UPI')).toBeHidden({ timeout: 15_000 });
     await expect(button(guest.page, 'Pay with Lightning')).toBeVisible();
     const refused = await api.raw<{ code: string }>('GET', `/g/${token}/debts/${ref}/upi`, undefined, { token: null });

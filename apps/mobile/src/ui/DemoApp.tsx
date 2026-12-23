@@ -10,24 +10,33 @@
  * take props and callbacks.
  */
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import type { Debt, Expense, HistoryEntry, Member, PayWays } from '@sattle/core';
+import type { Debt, Expense, HistoryEntry, Member, PayWays, SyncView } from '@sattle/core';
 import type { SattleClient } from '../client/SattleClient';
 import type { AppData } from '../data/AppData';
+import { ordinaryGroups, placeName, shownGroups, type Friend } from '../data/friends';
 import { GROUP_PAGE_HEAD_MS, JOIN_HEAD_MS, readNow, reads, warm } from '../data/reads';
-import { useAppData, useNotices, useView } from '../data/useAppData';
+import { useAppData, useGroupSnapshot, useNotices, useView } from '../data/useAppData';
 import { MessageHost } from '../messages/MessageHost';
+import { useFriendActions } from '../react/useFriendActions';
 import { SattleProvider, isMock, useClient, useWarmPaymentMode } from '../react/SattleProvider';
 import { AccountPageScreen, type AccountPage } from './AccountPages';
 import { AccountScreen } from './AccountScreen';
 import { ActivityScreen } from './ActivityScreen';
+import { AddButton } from './AddButton';
 import { AddExpenseScreen } from './AddExpenseScreen';
-import { useHistoryDepth } from './backNavigation';
+import { useBack, useHistoryDepth } from './backNavigation';
 import { FaqScreen } from './FaqScreen';
+import { asWho, FriendExpense, type FriendOrName } from './FriendExpense';
+import { FriendPicker } from './FriendPicker';
+import { FriendScreen } from './FriendScreen';
+import { FriendsScreen } from './FriendsScreen';
+import { useFriendsTour } from './FriendsTour';
 import { GetPaidSheet, useAskToGetPaid } from './GetPaidSheet';
+import { IOS } from './glass';
 import { GroupDetailScreen } from './GroupDetailScreen';
 import { GroupGuestScreen } from './GroupGuestScreen';
 import { GroupSettingsScreen } from './GroupSettingsScreen';
@@ -40,6 +49,7 @@ import { AboveBottomBar, Loading, Screen, Sheet, Toast, useKeyboardUp, useToast 
 import { RestoreScreen } from './RestoreScreen';
 import { siriAvailable, useSiri, type SiriOpens } from '../siri/siri';
 import { SettleUpSheet } from './SettleUpSheet';
+import { SettleWithFriend } from './SettleWithFriend';
 import { OfflineBanner } from './OfflineBanner';
 import { UpdateBanner } from './UpdateBanner';
 import { TabBar, useTabBarSpace, type TabItem } from './TabBar';
@@ -47,10 +57,18 @@ import { makeStyles, radius, space, type } from './theme';
 
 type Route =
   | { name: 'groups' }
+  | { name: 'friends' }
+  /**
+   * `id`: a member they are in one of the user's groups, or what's between just the two of them
+   * (friendWith). `from`: where back goes, when that isn't the list.
+   */
+  | { name: 'friend'; id: string; from?: Route }
+  /** Adding a spend between the user and one friend, in no group. */
+  | { name: 'friendExpense'; who: FriendOrName; from: Route }
   /** `example`: a name of the kind picked on Home, suggested in the name field. */
   | { name: 'newGroup'; example?: string }
-  /** `from`: opened from Activity, which is where back goes. */
-  | { name: 'group'; groupId: string; from?: 'activity' }
+  /** `from`: where back goes, when that isn't the groups list: Activity, or a friend. */
+  | { name: 'group'; groupId: string; from?: Route }
   | {
       name: 'addExpense';
       groupId: string;
@@ -60,6 +78,10 @@ type Route =
       userId: string;
       /** An added expense that didn't save, to start the form from. */
       draft?: { expense: Expense; changeId: string };
+      /** It's with a friend, in no group: `groupName` is theirs. */
+      withFriend?: boolean;
+      /** Where saving and back go, when that isn't the group. */
+      from?: Route;
     }
   | {
       name: 'editExpense';
@@ -69,8 +91,9 @@ type Route =
       currency: string;
       expense: Expense;
       userId: string;
-      /** Opened from the group's History, which is where saving and back go. Otherwise the group. */
-      from?: 'history';
+      withFriend?: boolean;
+      /** Where saving and back go, when that isn't the group: its History, or a friend. */
+      from?: Route;
     }
   | { name: 'groupSettings'; groupId: string }
   | { name: 'history'; groupId: string }
@@ -102,6 +125,8 @@ export interface DemoAppProps {
   onAccountDeleted?: () => void;
   /** The account has a new sign-in key, already saved. The client passed in should be swapped for one with it. */
   onKeyReplaced?: (token: string) => void;
+  /** This launch has shown how Sattle works. */
+  newHere?: boolean;
 }
 
 export function DemoApp({
@@ -113,6 +138,7 @@ export function DemoApp({
   onSharedDone,
   onAccountDeleted,
   onKeyReplaced,
+  newHere = false,
 }: DemoAppProps) {
   return (
     <SattleProvider client={client} data={data}>
@@ -123,6 +149,7 @@ export function DemoApp({
         onSharedDone={onSharedDone}
         onAccountDeleted={onAccountDeleted}
         onKeyReplaced={onKeyReplaced}
+        newHere={newHere}
       />
     </SattleProvider>
   );
@@ -135,6 +162,7 @@ function Navigator({
   onSharedDone,
   onAccountDeleted,
   onKeyReplaced,
+  newHere,
 }: {
   joining: string | null;
   onJoinDone?: () => void;
@@ -142,10 +170,31 @@ function Navigator({
   onSharedDone?: () => void;
   onAccountDeleted?: () => void;
   onKeyReplaced?: (token: string) => void;
+  newHere: boolean;
 }) {
-  const [route, setRoute] = useState<Route>(
-    joining ? { name: 'join', token: joining } : shared ? { name: 'shared', token: shared } : { name: 'groups' }
+  const appData = useAppData();
+  const { setHidden } = useFriendActions();
+  /** Before opening something by its link: one they've hidden is back in sight, since opening it is asking to see it. */
+  const unhide = (groupId: string) => {
+    if (appData.getView()?.friends?.hidden.includes(groupId)) setHidden([groupId], false).catch(() => {});
+  };
+  // The first groups there are settle which tab the app opens on, for as long as it's open.
+  const opensOn = useSyncExternalStore(
+    appData.subscribe,
+    useCallback(() => homeOf(appData.getView()), [appData])
   );
+  const [settledOn, setSettledOn] = useState(opensOn);
+  const home = settledOn ?? 'groups';
+  const [route, setRoute] = useState<Route>(
+    joining ? { name: 'join', token: joining } : shared ? { name: 'shared', token: shared } : TAB_ROUTES[home]
+  );
+  // With nothing kept on this device, as for someone who has just joined, those can come after the
+  // screen does. They're moved if they're still on the tab it opened on.
+  useEffect(() => {
+    if (settledOn || !opensOn) return;
+    setSettledOn(opensOn);
+    setRoute((now) => (now.name === 'groups' ? TAB_ROUTES[opensOn] : now));
+  }, [settledOn, opensOn]);
   // For a moment after the expense form saves or closes, taps go nowhere: the second tap of a double
   // tap on Save or × would land on whatever the group behind it has in that place.
   const [guarded, setGuarded] = useState(false);
@@ -158,26 +207,46 @@ function Navigator({
   useEffect(() => () => {
     if (guardTimer.current) clearTimeout(guardTimer.current);
   }, []);
-  const [settling, setSettling] = useState<{
-    debt: Debt;
-    members: Member[];
-    groupName: string;
-    currency: string;
-  } | null>(null);
+  // One debt, or everything with a friend, who is kept as they were when it was opened.
+  const [settling, setSettling] = useState<
+    | {
+        debt: Debt;
+        members: Member[];
+        /** Absent for what's between the user and a friend, in no group. */
+        groupName?: string;
+        currency: string;
+      }
+    | { friend: Friend }
+    | null
+  >(null);
+  // Choosing who a spend is with.
+  const [picking, setPicking] = useState(false);
   // The entry of a group's history that is open in full, over the list it was tapped in.
   const [viewing, setViewing] = useState<{
     groupId: string;
     entry: HistoryEntry;
     members: Member[];
     currency: string;
+    /** From a friend's page, where a payment that settled several groups is one payment. */
+    whole?: boolean;
     edit?: EditOffer;
   } | null>(null);
-  const appData = useAppData();
+  const [said, say] = useToast();
   // Which payments the server makes decides who has a Pay button and what the sheet behind it
   // offers: asked now, so the first group opened is drawn on the answer.
   useWarmPaymentMode();
-  // Once, over the groups list at launch, for someone with nowhere yet to be paid. See GetPaidSheet.
-  const getPaid = useAskToGetPaid(route.name === 'groups');
+  // Once, over the list the app opens on, for someone with nowhere yet to be paid. See GetPaidSheet.
+  const getPaid = useAskToGetPaid(route.name === home);
+  // The bar is on the tabs themselves, not on what's opened from them. It floats over the screen,
+  // so the screen is told how much of its bottom the bar covers, and keeps its last row clear.
+  const tab = tabOf(route);
+  // Once on a device: where friends are, and what can be done there. See FriendsTour.
+  const tour = useFriendsTour({
+    tab,
+    clear: !getPaid.asking && !getPaid.deciding,
+    newHere,
+    go: (key) => setRoute(TAB_ROUTES[key]),
+  });
   const barSpace = useTabBarSpace();
   const insets = useSafeAreaInsets();
   // On a phone the link can arrive after the first screen is up, or while the app is in use.
@@ -192,20 +261,30 @@ function Navigator({
   // screens update where they are. Nothing is remounted or read again from scratch.
   const refresh = () => void appData.sync();
 
-  // The settling and history sheets are counted by the sheets themselves, as every open sheet is.
-  useHistoryDepth(depthOf(route));
-
   const openGroup = (groupId: string) => setRoute({ name: 'group', groupId });
+  /** On from this screen, once the server has answered: unless the user has gone somewhere else meanwhile. */
+  const goOn = (to: Route) => setRoute((now) => (now === route ? to : now));
 
   // What Siri asks the app to open (siri.ts): a group, or what's owed to someone, on the sheet that pays it.
+  // Whatever sheet is open was about something else, and an iPhone shows no second one over it. The group's
+  // own go with its page, which starts afresh even when it's the one that's open. So does the sheet, which can
+  // be up already, on somebody else's UPI ID.
+  const [siriAsked, setSiriAsked] = useState(0);
+  const closeSheets = () => {
+    setSettling(null);
+    setPicking(false);
+    setViewing(null);
+    setSiriAsked((n) => n + 1);
+  };
   const siriOpens: SiriOpens = {
     openGroup: (groupId) => {
-      setSettling(null);
+      closeSheets();
       openGroup(groupId);
     },
     pay: ({ group, members }, debt) => {
+      closeSheets();
       setRoute({ name: 'group', groupId: group.id });
-      setSettling({ debt, members, groupName: group.name, currency: group.currency });
+      setSettling({ debt, members, groupName: group.pair ? undefined : group.name, currency: group.currency });
     },
     latest: async () => {
       await appData.sync();
@@ -214,13 +293,30 @@ function Navigator({
   };
 
   // Where the open group was reached from. Its own screens (an expense, History, Manage) lead back
-  // to it, and from there Back still goes where it came from: Activity, or the groups list.
-  const groupFrom = useRef<{ groupId: string; from?: 'activity' } | null>(null);
+  // to it, and from there Back still goes where it came from: Activity, a friend, or the groups list.
+  const groupFrom = useRef<{ groupId: string; from?: Route } | null>(null);
+  /** Every id the friend whose page was open last has had: the route has one of them, which can go (friendStill). */
+  const friendBeen = useRef<string[]>([]);
   useEffect(() => {
     if (route.name === 'group') groupFrom.current = { groupId: route.groupId, from: route.from };
   }, [route]);
-  const backToGroup = (groupId: string) =>
-    setRoute({ name: 'group', groupId, from: groupFrom.current?.groupId === groupId ? groupFrom.current.from : undefined });
+  const groupRoute = (groupId: string): Route => ({
+    name: 'group',
+    groupId,
+    from: groupFrom.current?.groupId === groupId ? groupFrom.current.from : undefined,
+  });
+  const backToGroup = (groupId: string) => setRoute(groupRoute(groupId));
+
+  // The settling and history sheets are counted by the sheets themselves, as every open sheet is.
+  useHistoryDepth(depthOf(route, home, groupRoute));
+  // A tab has no arrow, but Android's back button and the browser's go from it to the one the app
+  // opens on, and out of the app from there.
+  useBack(tab && tab !== home && tab !== 'guest' ? () => setRoute(TAB_ROUTES[home]) : undefined);
+
+  const addWithFriend = () => {
+    tour.added();
+    setPicking(true);
+  };
 
   const body = (() => {
     switch (route.name) {
@@ -233,6 +329,85 @@ function Navigator({
           />
         );
 
+      case 'friends':
+        return (
+          <FriendsScreen
+            onOpen={(friend) => setRoute({ name: 'friend', id: friend.id })}
+            onAdd={addWithFriend}
+            addTarget={tour.addTarget}
+          />
+        );
+
+      case 'friend':
+        return (
+          // Not a new one for each `id`: it stays on the friend through a change of who they are.
+          <FriendScreen
+            id={route.id}
+            been={friendBeen}
+            onBack={() => setRoute(route.from ?? { name: 'friends' })}
+            onOpenGroup={(groupId) => setRoute({ name: 'group', groupId, from: route })}
+            onAddExpense={(friend) => setRoute({ name: 'friendExpense', who: asWho(friend), from: route })}
+            onEditExpense={(friend, { snapshot: { group, members } }, expense) =>
+              setRoute({
+                name: 'editExpense',
+                groupId: group.id,
+                groupName: group.pair ? friend.name : group.name,
+                withFriend: group.pair,
+                members,
+                currency: group.currency,
+                expense,
+                userId: appData.getView()!.user.id,
+                from: route,
+              })
+            }
+            onRetryExpense={(friend, { snapshot: { group, members } }, expense) =>
+              setRoute({
+                name: 'addExpense',
+                groupId: group.id,
+                groupName: friend.name,
+                withFriend: true,
+                members,
+                currency: group.currency,
+                userId: appData.getView()!.user.id,
+                draft: { expense, changeId: expense.id },
+                from: route,
+              })
+            }
+            // As its group's history has it (buildHistory).
+            onOpenPayment={({ snapshot: { group, members } }, st, whole) =>
+              setViewing({
+                groupId: group.id,
+                entry: { kind: 'settled', id: `settled-${st.id}`, at: st.updatedAt, byMemberId: st.recordedByMemberId, settlement: st },
+                members,
+                currency: group.currency,
+                whole,
+              })
+            }
+            onSettle={(friend) => setSettling({ friend })}
+            onGone={(line) => {
+              goOn({ name: 'friends' });
+              if (line) say(line);
+            }}
+            onStay={(id) => goOn({ ...route, id })}
+          />
+        );
+
+      case 'friendExpense':
+        return (
+          <FriendExpense
+            who={route.who}
+            onBack={() => {
+              guard();
+              setRoute(route.from);
+            }}
+            // Whoever it was with, they have a page now: a new name included.
+            onSaved={(pairId) => {
+              guard();
+              goOn(route.from.name === 'friend' ? route.from : { name: 'friend', id: pairId });
+            }}
+          />
+        );
+
       case 'shared':
         return (
           <SharedGroup
@@ -242,6 +417,7 @@ function Navigator({
             // Already in it: the group, where who pays whom is near the top.
             onIn={(groupId) => {
               onSharedDone?.();
+              unhide(groupId);
               setRoute({ name: 'group', groupId });
             }}
             onJoin={() => {
@@ -277,6 +453,7 @@ function Navigator({
             }}
             onAlreadyIn={(groupId) => {
               onJoinDone?.();
+              unhide(groupId);
               openGroup(groupId);
             }}
           />
@@ -296,21 +473,26 @@ function Navigator({
 
       case 'group':
         return (
-          <GroupDetailScreen
-            key={route.groupId}
+          <GroupOrFriend
             groupId={route.groupId}
-            onBack={() => setRoute(route.from === 'activity' ? { name: 'activity' } : { name: 'groups' })}
-            onAddExpense={(members, currency, userId, groupName, draft) =>
-              setRoute({ name: 'addExpense', groupId: route.groupId, groupName, members, currency, userId, draft })
-            }
-            onEditExpense={(expense, members, currency, userId, groupName) =>
-              setRoute({ name: 'editExpense', groupId: route.groupId, groupName, members, currency, expense, userId })
-            }
-            onManage={() => setRoute({ name: 'groupSettings', groupId: route.groupId })}
-            onHistory={() => setRoute({ name: 'history', groupId: route.groupId })}
-            onOpenWallet={() => setRoute({ name: 'account' })}
-            onSettle={(debt, members, groupName, currency) => setSettling({ debt, members, groupName, currency })}
-          />
+            onFriend={() => setRoute({ name: 'friend', id: route.groupId, from: route.from })}
+          >
+            <GroupDetailScreen
+              key={`${route.groupId}:${siriAsked}`}
+              groupId={route.groupId}
+              onBack={() => setRoute(route.from ?? { name: 'groups' })}
+              onAddExpense={(members, currency, userId, groupName, draft) =>
+                setRoute({ name: 'addExpense', groupId: route.groupId, groupName, members, currency, userId, draft })
+              }
+              onEditExpense={(expense, members, currency, userId, groupName) =>
+                setRoute({ name: 'editExpense', groupId: route.groupId, groupName, members, currency, expense, userId })
+              }
+              onManage={() => setRoute({ name: 'groupSettings', groupId: route.groupId })}
+              onHistory={() => setRoute({ name: 'history', groupId: route.groupId })}
+              onOpenWallet={() => setRoute({ name: 'account' })}
+              onSettle={(debt, members, groupName, currency) => setSettling({ debt, members, groupName, currency })}
+            />
+          </GroupOrFriend>
         );
 
       case 'restore':
@@ -330,16 +512,15 @@ function Navigator({
             currency={route.currency}
             expense={route.expense}
             userId={route.userId}
+            withFriend={route.withFriend}
             onBack={() => {
               guard();
-              if (route.from === 'history') setRoute({ name: 'history', groupId: route.groupId });
-              else backToGroup(route.groupId);
+              setRoute(route.from ?? groupRoute(route.groupId));
             }}
             // Already on the group: AppData shows the change at once and sends it behind.
             onAdded={() => {
               guard();
-              if (route.from === 'history') setRoute({ name: 'history', groupId: route.groupId });
-              else backToGroup(route.groupId);
+              setRoute(route.from ?? groupRoute(route.groupId));
             }}
           />
         );
@@ -383,19 +564,25 @@ function Navigator({
             currency={route.currency}
             userId={route.userId}
             draft={route.draft}
+            withFriend={route.withFriend}
             onBack={() => {
               guard();
-              backToGroup(route.groupId);
+              setRoute(route.from ?? groupRoute(route.groupId));
             }}
             onAdded={() => {
               guard();
-              backToGroup(route.groupId);
+              setRoute(route.from ?? groupRoute(route.groupId));
             }}
           />
         );
 
       case 'activity':
-        return <ActivityScreen onOpenGroup={(groupId) => setRoute({ name: 'group', groupId, from: 'activity' })} />;
+        return (
+          <ActivityScreen
+            onOpenGroup={(groupId) => setRoute({ name: 'group', groupId, from: route })}
+            onOpenFriend={(id) => setRoute({ name: 'friend', id, from: route })}
+          />
+        );
 
       case 'faq':
         return <FaqScreen ways={route.ways} onBack={() => setRoute({ name: 'account' })} />;
@@ -426,23 +613,44 @@ function Navigator({
     }
   })();
 
-  // The bar is on the tabs themselves, not on what's opened from them. It floats over the screen,
-  // so the screen is told how much of its bottom the bar covers, and keeps its last row clear.
-  const tab = tabOf(route);
   return (
     // What the admin site has to say to everyone using the app, once they're in it: waiting while
     // the launch's own question about getting paid is up, or may yet come up, so the two never
-    // stack and nothing goes up only to be taken down for it.
-    <MessageHost held={getPaid.asking || getPaid.deciding}>
+    // stack and nothing goes up only to be taken down for it. The same for the tour of friends.
+    <MessageHost held={getPaid.asking || getPaid.deciding || tour.holding}>
       {siriAvailable && <SiriBridge opens={siriOpens} />}
-      <View style={{ flex: 1 }}>
+      {/* Under the tour it's out of a screen reader's reach, and nothing in it is drawn over the tour. */}
+      <View style={{ flex: 1 }} collapsable={false} importantForAccessibility={tour.up ? 'no-hide-descendants' : 'auto'}>
         <View style={{ flex: 1 }} pointerEvents={guarded ? 'none' : 'auto'}>
           <AboveBottomBar bottom={tab ? barSpace : undefined}>{body}</AboveBottomBar>
         </View>
 
+        <Sheet visible={picking} onClose={() => setPicking(false)}>
+          {picking && (
+            <FriendPicker
+              onPick={(who) => {
+                setPicking(false);
+                setRoute({ name: 'friendExpense', who, from: { name: 'friends' } });
+              }}
+              onClose={() => setPicking(false)}
+            />
+          )}
+        </Sheet>
+
         <Sheet visible={settling !== null} onClose={() => setSettling(null)}>
-          {settling && (
+          {settling && 'friend' in settling && (
+            <SettleWithFriend
+              friend={settling.friend}
+              onClose={(note) => {
+                setSettling(null);
+                refresh();
+                if (note) say(note);
+              }}
+            />
+          )}
+          {settling && 'debt' in settling && (
             <SettleUpSheet
+              key={siriAsked}
               debt={settling.debt}
               members={settling.members}
               groupName={settling.groupName}
@@ -461,11 +669,13 @@ function Navigator({
               entry={viewing.entry}
               members={viewing.members}
               currency={viewing.currency}
+              whole={viewing.whole}
               edit={viewing.edit}
               onEdit={({ expense, groupName, userId }) => {
                 const { groupId, members, currency } = viewing;
                 setViewing(null);
-                setRoute({ name: 'editExpense', groupId, groupName, members, currency, expense, userId, from: 'history' });
+                const from: Route = { name: 'history', groupId };
+                setRoute({ name: 'editExpense', groupId, groupName, members, currency, expense, userId, from });
               }}
               onClose={() => setViewing(null)}
             />
@@ -479,6 +689,7 @@ function Navigator({
         {/* Over the bar where there is one, so it never hides them; at the bottom, clear of the home indicator, where there isn't. */}
         {tab ? (
           <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: barSpace }}>
+            {tab === 'friends' && !IOS && <AddButton target={tour.addTarget} onPress={addWithFriend} />}
             <OfflineBanner />
             <UpdateBanner />
           </View>
@@ -486,20 +697,34 @@ function Navigator({
           <BannersBelow inset={insets.bottom} />
         )}
         <Notices />
-        {tab && <TabBar tabs={TABS} current={tab} onSelect={(key) => setRoute(TAB_ROUTES[key])} />}
+        <Toast text={said} bottom={150} />
+        {tab && (
+          <TabBar
+            tabs={TABS.map((t) => (t.key === 'friends' ? { ...t, target: tour.tabTarget } : t))}
+            current={tab}
+            onSelect={(key) => setRoute(TAB_ROUTES[key])}
+          />
+        )}
       </View>
+      {tour.marks}
     </MessageHost>
   );
 }
 
-type TabKey = 'groups' | 'activity' | 'account' | 'guest';
+/** The tab the app opens on: the groups, or for someone who only splits with a friend or two, in no group, the friends. */
+type Home = 'groups' | 'friends';
+const homeOf = (view: SyncView | null): Home | undefined =>
+  view ? (ordinaryGroups(view).length === 0 && shownGroups(view).length > 0 ? 'friends' : 'groups') : undefined;
+
+type TabKey = 'groups' | 'friends' | 'activity' | 'account' | 'guest';
 
 /**
- * Groups, Activity and Account. In demo mode, also a Guest link tab, so a judge can jump
+ * Friends, Groups, Activity and Account. In demo mode, also a Guest link tab, so a judge can jump
  * straight to the guest page without a second device. It opens the seeded
  * `demo` link and Flat 4B fixtures, which only the mock has.
  */
 const TABS: ReadonlyArray<TabItem<TabKey>> = [
+  { key: 'friends', label: 'Friends', icon: 'friends' },
   { key: 'groups', label: 'Groups', icon: 'groups' },
   { key: 'activity', label: 'Activity', icon: 'activity' },
   { key: 'account', label: 'Account', icon: 'account' },
@@ -508,6 +733,7 @@ const TABS: ReadonlyArray<TabItem<TabKey>> = [
 
 const TAB_ROUTES: Record<TabKey, Route> = {
   groups: { name: 'groups' },
+  friends: { name: 'friends' },
   activity: { name: 'activity' },
   account: { name: 'account' },
   guest: { name: 'guest', token: 'demo' },
@@ -517,6 +743,7 @@ const TAB_ROUTES: Record<TabKey, Route> = {
 function tabOf(route: Route): TabKey | null {
   switch (route.name) {
     case 'groups':
+    case 'friends':
     case 'activity':
       return route.name;
     case 'account':
@@ -546,6 +773,22 @@ function BannersBelow({ inset }: { inset: number }) {
 }
 
 /**
+ * A group, unless it's only what's between the user and a friend (Group.pair).
+ * That's a group to whatever opens one by its id, a link, joining or Siri, but
+ * it has no page of its own: the friend's is where it is, so the app goes
+ * there instead, without drawing this first.
+ */
+function GroupOrFriend({ groupId, onFriend, children }: { groupId: string; onFriend: () => void; children: React.ReactNode }) {
+  const pair = useGroupSnapshot(groupId)?.group.pair;
+  const go = useRef(onFriend);
+  go.current = onFriend;
+  useLayoutEffect(() => {
+    if (pair) go.current();
+  }, [pair]);
+  return pair ? null : children;
+}
+
+/**
  * A change of the user's that the server refused, said wherever they are,
  * with the group it was in: by the time the server answers, they may have
  * moved on from the screen they made it on. The expense shows as the server
@@ -559,8 +802,9 @@ function Notices() {
   useEffect(() => {
     const notice = notices[0];
     if (!notice) return;
-    const name = view?.groups.find((g) => g.group.id === notice.groupId)?.group.name;
-    show(`Couldn’t save that${name ? ` in ${name}` : ''}: ${notice.text}`);
+    const pair = view?.groups.find((g) => g.group.id === notice.groupId)?.group.pair;
+    const name = placeName(view, notice.groupId);
+    show(`Couldn’t save that${name ? ` ${pair ? 'with' : 'in'} ${name}` : ''}: ${notice.text}`, true);
     appData.dismiss(notice.id);
   }, [notices, view, appData, show]);
   return <Toast text={text} bottom={150} />;
@@ -624,28 +868,42 @@ function SharedGroup({
 }
 
 /**
- * How many backs it takes to reach the groups list, for the browser's back button to walk.
- * The guest page has no way back in the app, so the browser's leaves from there.
+ * How many backs it takes to reach the tab the app opens on, for the browser's back button to walk:
+ * one more than wherever back goes from here. `groupRoute` is the group a screen of its own goes back
+ * to. The guest page has no way back in the app, so the browser's leaves from there.
  */
-function depthOf(route: Route): number {
+function depthOf(route: Route, home: Home, groupRoute: (groupId: string) => Route): number {
+  const over = (back: Route) => depthOf(back, home, groupRoute) + 1;
   switch (route.name) {
-    case 'groups':
     case 'guest':
       return 0;
-    case 'editExpense':
-      // From History it's a step further in: groups, the group, its history.
-      return route.from === 'history' ? 3 : 2;
-    case 'addExpense':
-    case 'groupSettings':
-    case 'history':
-    case 'faq':
-      return 2;
+    case 'groups':
+    case 'friends':
+      return route.name === home ? 0 : 1;
+    case 'activity':
+      return 1;
     case 'account':
       return route.page ? 2 : 1;
+    case 'faq':
+      return 2;
+    case 'newGroup':
+    case 'join':
+    case 'shared':
+      return over({ name: 'groups' });
+    case 'group':
+      return over(route.from ?? { name: 'groups' });
+    case 'friend':
+      return over(route.from ?? { name: 'friends' });
+    case 'friendExpense':
+      return over(route.from);
+    case 'addExpense':
+    case 'editExpense':
+      return over(route.from ?? groupRoute(route.groupId));
+    case 'groupSettings':
+    case 'history':
+      return over(groupRoute(route.groupId));
     case 'restore':
-      return 3;
-    default:
-      return 1;
+      return over({ name: 'groupSettings', groupId: route.groupId });
   }
 }
 

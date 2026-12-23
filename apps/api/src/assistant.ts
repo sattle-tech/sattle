@@ -13,6 +13,11 @@
  * Anything that fits one group is done without a question: the person can
  * undo it, and is told exactly what was done, and where, so they know.
  *
+ * What the speaker shares with one person outside every group (Group.pair)
+ * is a place for a spend with that person, and what's owed in it counts. But
+ * it isn't a group to them: it's never listed as one or named, and nobody
+ * else can be added to it.
+ *
  * Every answer is a sentence to say (`say`). The conversation keeps no state
  * here: the client asks again with what it was asked for added (an amount,
  * a groupId, newGroup, confirmed). English only, as Siri hears it.
@@ -24,10 +29,14 @@
 
 import {
   SattleError,
+  accountOn,
   formatAmount,
+  friendName,
   isBitcoin,
   isHeldBy,
+  pairFor,
   resolveParts,
+  sameName,
   settledByMarking,
   type Debt,
   type Expense,
@@ -38,6 +47,7 @@ import {
 
 import type { Ctx } from './context';
 import { transaction } from './db';
+import { friendsOf, letIn } from './friends';
 import { checkExpenseOwner } from './groupRules';
 import { newId, nowIso, type Repo } from './repo';
 import { checkNoPaymentUnderWay, checkSettlement, debtsOf, newSettlement } from './settlementRules';
@@ -49,6 +59,8 @@ export interface GroupChoice {
   name: string;
   /** Who would be added to it for this: the names said that aren't in it. */
   adds: string[];
+  /** It's what they share with one person, outside every group (Group.pair). */
+  pair?: true;
 }
 
 export type AssistantAnswer =
@@ -249,7 +261,7 @@ export interface SpendWords {
 /**
  * Reads a spend as heard. `groupNames` are the speaker's groups, so a group
  * named in it ("to Flat 4B") is picked out before anything else: its name
- * may hold a number, or a word like "with".
+ * may hold a number, or a word like "with". An "&" in one is heard as "and".
  */
 export function readSpend(text: string, groupNames: string[] = []): SpendWords {
   let s = ` ${text.replace(/\s+/g, ' ')} `;
@@ -261,7 +273,8 @@ export function readSpend(text: string, groupNames: string[] = []): SpendWords {
 
   let group: string | undefined;
   for (const name of [...groupNames].sort((a, b) => b.length - a.length)) {
-    if (take(new RegExp(String.raw`\s(?:in|to|into|on|under)\s+(?:the\s+)?${escape(name)}(?:\s+group)?(?=[\s,.!?])`, 'i'))) {
+    const said = escape(name).replace(/ & /g, ' (?:&|and) ');
+    if (take(new RegExp(String.raw`\s(?:in|to|into|on|under)\s+(?:the\s+)?${said}(?:\s+group)?(?=[\s,.!?])`, 'i'))) {
       group = name;
       break;
     }
@@ -482,11 +495,67 @@ function fitOf(repo: Repo, group: Group, userId: string, names: string[]): Fit {
   return { group, me, others, found, missing, unsure };
 }
 
-/** The default group first, then as GET /groups lists them: newest first. */
+/**
+ * The default group first, then as GET /groups lists them: newest first.
+ * What they share with one person (Group.pair) is among them, unless they've
+ * put it out of their sight.
+ */
 export function groupsOf(repo: Repo, userId: string): Group[] {
-  const all = repo.groupsForUser(userId);
+  const { hidden } = repo.friendPrefs(userId);
+  const all = repo.groupsForUser(userId).filter((g) => !hidden.includes(g.id));
   const d = repo.defaultGroupOf(userId);
   return d ? [...all.filter((g) => g.id === d), ...all.filter((g) => g.id !== d)] : all;
+}
+
+/** Only what the speaker would call a group: what they can name, choose as their default, or add someone to. */
+export const withoutPairs = (groups: Group[]) => groups.filter((g) => !g.pair);
+
+/** Who the speaker shares it with, for what's between two people (Group.pair). */
+const otherIn = (repo: Repo, g: Group, userId: string) => repo.members(g.id).find((m) => !isHeldBy(m, userId))!.displayName;
+
+/** The same, told from another of the speaker's friends who goes by that name, by a group that one isn't in. */
+function whoIn(repo: Repo, g: Group, userId: string): string {
+  const name = otherIn(repo, g, userId);
+  const { groups, friends } = friendsOf(repo, userId);
+  const friend = friends.find((ms) => ms.some((m) => m.groupId === g.id))!;
+  const alike = friends.filter((f) => f !== friend && sameName(friendName(f), name)).flat();
+  if (alike.length === 0) return name;
+  const from = groups.find(({ group: x }) => !x.pair && friend.some((m) => m.groupId === x.id) && !alike.some((m) => m.groupId === x.id));
+  return from ? `${name} from ${from.group.name}` : name;
+}
+
+/** Where a debt or a payment is, at a sentence's end: " in Goa trip". */
+export const inSaid = (g: Group) => (g.pair ? ' outside any group' : ` in ${g.name}`);
+
+/**
+ * One of several places something could go: as a choice to tap, and as it's said in a question. No two can be called
+ * the same, since an iPhone finds the one that was tapped by its name (choose, SattleIntents.swift).
+ */
+function choiceOf(repo: Repo, g: Group, userId: string, among: Group[], adds: string[] = []): GroupChoice & { said: string } {
+  if (!g.pair) return { id: g.id, name: g.name, adds, said: g.name };
+  const who = whoIn(repo, g, userId);
+  // Two people keep each currency they share apart, so with two of those it takes saying which.
+  const kept = among.some((x) => x.pair && x.currency !== g.currency && whoIn(repo, x, userId) === who) ? `, in ${CURRENCY_NAMES[g.currency] ?? g.currency}` : '';
+  return { id: g.id, name: `Just you and ${who}${kept}`, adds, pair: true, said: `just between you and ${who}${kept}` };
+}
+
+/**
+ * These, with what the speaker shares with one friend alone in one currency there once. There can be two of those,
+ * when each of the two started one (README), and a spend goes in the one their page would put it in (pairFor).
+ */
+function oncePerFriend(repo: Repo, userId: string, places: Group[]): Group[] {
+  if (places.filter((g) => g.pair).length < 2) return places;
+  const { groups, friends } = friendsOf(repo, userId);
+  const groupOf = new Map(groups.map(({ group }) => [group.id, group]));
+  const accountOf = accountOn(groups, userId);
+  return places.filter((g) => {
+    if (!g.pair) return true;
+    // Without what isn't among these: the user can have hidden it.
+    const friend = friends
+      .find((ms) => ms.some((m) => m.groupId === g.id))!
+      .filter((m) => !groupOf.get(m.groupId)!.pair || places.some((x) => x.id === m.groupId));
+    return pairFor(friend, friendName(friend), g.currency, (id) => groupOf.get(id), accountOf).there!.groupId === g.id;
+  });
 }
 
 const groupNamed = (groups: Group[], name: string | undefined) =>
@@ -528,14 +597,19 @@ const toMinor = (amount: number, currency: string) => Math.round(amount * (isBit
 
 export const CURRENCY_NAMES: Record<string, string> = { INR: 'rupees', USD: 'dollars', BTC: 'sats' };
 
-/** "Split between you, Priya and Aman", or "between all 5 of you", and what each pays when it comes out even. */
-function splitSaid(expense: Expense, members: Member[], me: Member, currency: string, everyone: boolean): string {
+/**
+ * "Split between you, Priya and Aman", or "between all 5 of you", and what
+ * each pays when it comes out even. In a `pair` the two of them have been
+ * named already.
+ */
+function splitSaid(expense: Expense, members: Member[], me: Member, { currency, pair }: Group, everyone: boolean): string {
   const ids = expense.parts.map((p) => p.memberId);
   const names = ids.map((id) => (id === me.id ? 'you' : members.find((m) => m.id === id)!.displayName));
   const each = expense.parts.every((p) => p.amount === expense.parts[0].amount)
     ? `, ${formatAmount(expense.parts[0].amount, currency)} each`
     : '';
   if (ids.length === 1) return names[0] === 'you' ? ', all yours' : `, all on ${names[0]}`;
+  if (pair) return each;
   if (everyone && ids.length > 3) return `, split between all ${ids.length} of you${each}`;
   const ordered = names.includes('you') ? ['you', ...names.filter((n) => n !== 'you')] : names;
   return `, split between ${andList(ordered)}${each}`;
@@ -564,6 +638,8 @@ export function namesAtEnd(description: string, known: string[]): { description:
 export function addSpend(ctx: Pick<Ctx, 'db' | 'repo' | 'wallets'>, userId: string, ask: SpendAsk): AssistantAnswer {
   const { db, repo } = ctx;
   const groups = groupsOf(repo, userId);
+  const real = withoutPairs(groups);
+  // What's between two people too: an app from before it shows that as a group, "Om & Aman", and it can be said by that.
   const heard = readSpend(ask.text ?? '', groups.map((g) => g.name));
   const amount = ask.amount ?? heard.amount;
   const known = groups.flatMap((g) => repo.members(g.id).filter((m) => !isHeldBy(m, userId)).map((m) => m.displayName));
@@ -586,7 +662,7 @@ export function addSpend(ctx: Pick<Ctx, 'db' | 'repo' | 'wallets'>, userId: stri
     if (!anywhere) {
       return {
         kind: 'unclear',
-        say: `I couldn’t find ${heard.payer} in any of your groups. Say “add ${heard.payer} to ${groups[0].name}” first, then the spend.`,
+        say: `I couldn’t find ${heard.payer} in any of your groups.${real[0] ? ` Say “add ${heard.payer} to ${real[0].name}” first, then the spend.` : ' Add the spend in Sattle.'}`,
       };
     }
   }
@@ -600,26 +676,24 @@ export function addSpend(ctx: Pick<Ctx, 'db' | 'repo' | 'wallets'>, userId: stri
   } else if (ask.groupId) {
     fit = fitOf(repo, chosenGroup(groups, ask.groupId), userId, people);
   } else if (heard.group) {
-    fit = fitOf(repo, groupNamed(groups, heard.group)!, userId, people);
+    fit = fitOf(repo, (groupNamed(real, heard.group) ?? groupNamed(groups, heard.group))!, userId, people);
   } else if (people.length) {
     const fits = groups.map((g) => fitOf(repo, g, userId, people));
-    const whole = fits.filter((f) => f.missing.length === 0 && f.unsure.length === 0);
+    const all = fits.filter((f) => f.missing.length === 0 && f.unsure.length === 0);
+    // What two people share is kept apart for each currency, so one that was said leaves only that.
+    const said = all.filter((f) => f.group.pair && f.group.currency === heard.currency);
+    const fitting = said.length ? all.filter((f) => !f.group.pair || said.includes(f)) : all;
+    const once = oncePerFriend(repo, userId, fitting.map((f) => f.group));
+    const whole = fitting.filter((f) => once.includes(f.group));
     const anyUnsure = fits.filter((f) => f.missing.length === 0 && f.unsure.length > 0);
     const defaultId = repo.defaultGroupOf(userId);
     if (whole.length === 1) fit = whole[0];
     else if (whole.length > 1) {
       fit = whole.find((f) => f.group.id === defaultId);
-      if (!fit) {
-        return {
-          kind: 'choose_group',
-          reason: 'several',
-          options: whole.map((f) => ({ id: f.group.id, name: f.group.name, adds: [] })),
-          say: `${andList(people)} ${people.length === 1 ? 'is' : 'are'} in ${andList(whole.map((f) => f.group.name))}. Which group?`,
-        };
-      }
+      if (!fit) return whichPlace(repo, userId, whole.map((f) => f.group), people);
     } else if (anyUnsure.length === 1) fit = anyUnsure[0];
     else {
-      if (groups.length === 0) making = groupNameFor(people);
+      if (real.length === 0) making = groupNameFor(people);
       else {
         const newGroup = groupNameFor(people);
         const someIn = fits.some((f) => f.missing.length < people.length);
@@ -627,7 +701,7 @@ export function addSpend(ctx: Pick<Ctx, 'db' | 'repo' | 'wallets'>, userId: stri
         return {
           kind: 'choose_group',
           reason: 'none',
-          options: fits.map((f) => ({ id: f.group.id, name: f.group.name, adds: f.missing })),
+          options: fits.filter((f) => !f.group.pair).map((f) => ({ id: f.group.id, name: f.group.name, adds: f.missing })),
           newGroup,
           say: `${andList(people)} ${isnt} in any of your groups. Which group should I add ${people.length === 1 ? people[0] : 'them'} to, or should I make a new group?`,
         };
@@ -637,28 +711,37 @@ export function addSpend(ctx: Pick<Ctx, 'db' | 'repo' | 'wallets'>, userId: stri
     const defaultId = repo.defaultGroupOf(userId);
     // Nobody to split with was named. Whoever paid, or is left out, says which group as well as they would.
     const pointers = [...(heard.payer ? [heard.payer] : []), ...except];
+    // "Everyone" is a group's: what's between two people isn't split that way.
     const pointed = pointers.length
-      ? groups.filter((x) => {
+      ? oncePerFriend(repo, userId, (except.length ? real : groups).filter((x) => {
           const others = repo.members(x.id).filter((m) => !isHeldBy(m, userId));
           return pointers.every((n) => membersNamed(n, others).length > 0);
-        })
+        }))
       : [];
-    const among = pointed.length ? pointed : groups;
+    const among = pointed.length ? pointed : real;
     const g = among.find((x) => x.id === defaultId) ?? (among.length === 1 ? among[0] : undefined);
     if (!g) {
-      if (groups.length === 0) {
+      if (among.length === 0) {
         return { kind: 'unclear', say: 'You’re not in a group yet. Say who it’s split with, and I’ll make one.' };
       }
+      if (pointed.length) return whichPlace(repo, userId, among, pointers);
       return {
         kind: 'choose_group',
-        reason: pointed.length ? 'several' : 'no_default',
+        reason: 'no_default',
         options: among.map((x) => ({ id: x.id, name: x.name, adds: [] })),
-        say: pointed.length
-          ? `${andList(pointers)} ${pointers.length === 1 ? 'is' : 'are'} in ${andList(among.map((x) => x.name))}. Which group?`
-          : `Which group: ${orList(groups.map((x) => x.name))}? You can pick a default group in Sattle, so I don’t have to ask.`,
+        say: `Which group: ${orList(among.map((x) => x.name))}? You can pick a default group in Sattle, so I don’t have to ask.`,
       };
     }
     fit = fitOf(repo, g, userId, []);
+  }
+
+  // Nobody else can be in what's between two people (Group.pair). Only a client that sends its id gets here with a third.
+  if (fit?.group.pair) {
+    const [other] = fit.others;
+    const third = [...fit.missing, ...[...(heard.payer ? [heard.payer] : []), ...except].filter((n) => membersNamed(n, [other]).length === 0)];
+    if (third.length) {
+      return { kind: 'unclear', say: `That’s just between you and ${other.displayName}, so ${andList(third)} can’t be in it. Name a group for it.` };
+    }
   }
 
   if (fit?.unsure.length) {
@@ -686,7 +769,7 @@ export function addSpend(ctx: Pick<Ctx, 'db' | 'repo' | 'wallets'>, userId: stri
 
   const currency = fit?.group.currency ?? ask.currency ?? mostUsedCurrency(groups);
   if (heard.currency && heard.currency !== currency && !ask.amount) {
-    const where = fit ? fit.group.name : 'That group';
+    const where = !fit ? 'That group' : fit.group.pair ? `What’s between you and ${fit.others[0].displayName}` : fit.group.name;
     return { kind: 'unclear', say: `${where} is kept in ${CURRENCY_NAMES[currency] ?? currency}. Say the amount in ${CURRENCY_NAMES[currency] ?? currency}.` };
   }
   const minor = toMinor(amount, currency);
@@ -740,6 +823,7 @@ export function addSpend(ctx: Pick<Ctx, 'db' | 'repo' | 'wallets'>, userId: stri
     } else {
       group = fit!.group;
       me = fit!.me;
+      if (group.pair) letFriendIn(ctx, userId, group);
       const added = adding.map((displayName) => {
         const m = repo.appendMember({ id: newId('m'), groupId: group.id, displayName: displayName.slice(0, 40), status: 'ghost' });
         repo.noteGroupChange(group.id, me.id, { kind: 'member_added', name: m.displayName });
@@ -778,13 +862,42 @@ export function addSpend(ctx: Pick<Ctx, 'db' | 'repo' | 'wallets'>, userId: stri
 
   const members = repo.members(done.group.id);
   const paid = payer ? `, paid by ${payer.displayName}` : '';
-  const split = splitSaid(done.expense, members, done.me, done.group.currency, (everyone || people.length === 0) && out.length === 0);
+  const split = splitSaid(done.expense, members, done.me, done.group, (everyone || people.length === 0) && out.length === 0);
+  const where = done.group.pair ? `, just between you and ${whoIn(repo, done.group, userId)}` : ` to ${done.group.name}`;
   const say = making
     ? `Made a new group, ${done.group.name}, and added ${money} for ${description}${paid}${split}.`
     : done.added.length
       ? `Added ${andList(done.added)} to ${done.group.name}, and ${money} for ${description}${paid}${split}.`
-      : `Added ${money} for ${description} to ${done.group.name}${paid}${split}.`;
+      : `Added ${money} for ${description}${where}${paid}${split}.`;
   return { kind: 'done', say, groupId: done.group.id, expenseId: done.expense.id };
+}
+
+/** As adding in the app does (POST /pairs): a friend who has joined since is let into what the two of them share. */
+function letFriendIn(ctx: Pick<Ctx, 'repo' | 'wallets'>, userId: string, pair: Group) {
+  const { groups, friends } = friendsOf(ctx.repo, userId);
+  const friend = friends.find((ms) => ms.some((m) => m.groupId === pair.id))!;
+  const groupOf = (id: string) => groups.find(({ group }) => group.id === id)!.group;
+  const accountOf = accountOn(groups, userId);
+  const { from } = pairFor(friend, friendName(friend), pair.currency, groupOf, accountOf);
+  letIn(ctx, userId, friend, from, friend.find((m) => m.groupId === pair.id), groupOf, accountOf);
+}
+
+/**
+ * Which of the places those named are in: "Priya is in Goa trip and Flat 4B.
+ * Which group?", or "Is that in Goa trip or just between you and Priya?"
+ */
+function whichPlace(repo: Repo, userId: string, places: Group[], named: string[]): AssistantAnswer {
+  const real = withoutPairs(places);
+  const choices = [...real, ...places.filter((g) => g.pair)].map((g) => choiceOf(repo, g, userId, places));
+  return {
+    kind: 'choose_group',
+    reason: 'several',
+    options: choices.map(({ said: _, ...choice }) => choice),
+    say:
+      real.length < places.length
+        ? `Is that ${real.length ? 'in ' : ''}${orList(choices.map((x) => x.said))}?`
+        : `${andList(named)} ${named.length === 1 ? 'is' : 'are'} in ${andList(places.map((g) => g.name))}. Which group?`,
+  };
 }
 
 /** The currency most of the speaker's groups are kept in; rupees when they have none. */
@@ -822,7 +935,7 @@ export function makeGroup(
  */
 export function undoLastSpend(ctx: Pick<Ctx, 'db' | 'repo'>, userId: string, ask: { expenseId?: string; confirmed?: boolean }): AssistantAnswer {
   const { db, repo } = ctx;
-  const groups = repo.groupsForUser(userId);
+  const groups = groupsOf(repo, userId);
   let last: { e: Expense; g: Group } | undefined;
   for (const g of groups) {
     const me = repo.memberForUser(g.id, userId);
@@ -836,15 +949,15 @@ export function undoLastSpend(ctx: Pick<Ctx, 'db' | 'repo'>, userId: string, ask
     return { kind: 'unclear', say: ask.expenseId ? 'That spend is already gone.' : 'You haven’t added a spend I can take back.' };
   }
   const { e, g } = last;
-  const what = `${formatAmount(e.amount, g.currency)} for ${e.description}`;
+  const what = `${formatAmount(e.amount, g.currency)} for ${e.description}${g.pair ? ` with ${otherIn(repo, g, userId)}` : ` from ${g.name}`}`;
   if (!ask.confirmed || !ask.expenseId) {
-    return { kind: 'confirm', say: `Remove ${what} from ${g.name}?`, expenseId: e.id };
+    return { kind: 'confirm', say: `Remove ${what}?`, expenseId: e.id };
   }
   transaction(db, () => {
     checkExpenseOwner(repo, e, userId);
     repo.deleteExpense(e, repo.memberForUser(g.id, userId)!.id);
   });
-  return { kind: 'done', say: `Removed ${what} from ${g.name}.`, groupId: g.id, expenseId: e.id };
+  return { kind: 'done', say: `Removed ${what}.`, groupId: g.id, expenseId: e.id };
 }
 
 // ─── Balances ─────────────────────────────────────────────────────────────
@@ -872,7 +985,7 @@ export function myDebts(repo: Repo, userId: string, groups: Group[]): MyDebt[] {
 
 export const sentenceOf = (d: MyDebt, where = true) => {
   const money = formatAmount(d.debt.amount, d.group.currency);
-  const there = where ? ` in ${d.group.name}` : '';
+  const there = where ? inSaid(d.group) : '';
   return d.owedToMe ? `${d.other.displayName} owes you ${money}${there}` : `You owe ${d.other.displayName} ${money}${there}`;
 };
 
@@ -904,16 +1017,16 @@ export function balance(
   if (ask.with?.trim()) {
     const name = ask.with.trim();
     const known = scope.some((s) => membersNamed(name, repo.members(s.id).filter((m) => !isHeldBy(m, userId))).length > 0);
-    if (!known) return { kind: 'unclear', say: `I couldn’t find ${name} in ${g ? g.name : 'any of your groups'}.` };
+    if (!known) return { kind: 'unclear', say: `I couldn’t find ${name} ${g?.pair ? 'there' : `in ${g ? g.name : 'any of your groups'}`}.` };
     const ds = all.filter((d) => membersNamed(name, [d.other]).length > 0);
-    if (ds.length === 0) return { kind: 'done', say: `You and ${name} are settled up${g ? ` in ${g.name}` : ''}.`, ...where, youOwe: false };
+    if (ds.length === 0) return { kind: 'done', say: `You and ${name} are settled up${g ? inSaid(g) : ''}.`, ...where, youOwe: false };
     return { kind: 'done', say: `${ds.map((d) => sentenceOf(d)).join('. ')}.`, ...where, youOwe: ds.some((d) => !d.owedToMe) };
   }
 
   if (ask.side && all.length > 0) {
     const mine = all.filter((d) => d.owedToMe === (ask.side === 'owed'));
     const rest = all.filter((d) => d.owedToMe !== (ask.side === 'owed'));
-    const there = g ? ` in ${g.name}` : '';
+    const there = g ? inSaid(g) : '';
     if (mine.length === 0) {
       const other = ask.side === 'owe' ? `You’re owed ${totals(rest)}` : `You owe ${totals(rest)}`;
       return { kind: 'done', say: `${ask.side === 'owe' ? 'You don’t owe anyone' : 'Nobody owes you anything'}${there}. ${other}.`, ...where };
@@ -930,15 +1043,19 @@ export function balance(
     };
   }
 
-  if (all.length === 0) return g ? { kind: 'done', say: `You’re settled up in ${g.name}.`, groupId: g.id } : { kind: 'done', say: 'You’re all settled up.' };
+  if (all.length === 0) {
+    if (!g) return { kind: 'done', say: 'You’re all settled up.' };
+    return { kind: 'done', say: `You${g.pair ? ` and ${otherIn(repo, g, userId)} are` : '’re'} settled up${inSaid(g)}.`, groupId: g.id };
+  }
   const owed = all.filter((d) => d.owedToMe);
   const owe = all.filter((d) => !d.owedToMe);
   const sum = [owed.length ? `you’re owed ${totals(owed)}` : '', owe.length ? `you owe ${totals(owe)}` : ''].filter(Boolean).join(', and ');
   if (g) {
+    const here = g.pair ? `Between you and ${otherIn(repo, g, userId)}` : `In ${g.name}`;
     return {
       kind: 'done',
-      say: `In ${g.name}: ${all.map((d) => sentenceOf(d, false)).join('. ')}.`,
-      head: `In ${g.name}, ${sum}.`,
+      say: `${here}: ${all.map((d) => sentenceOf(d, false)).join('. ')}.`,
+      head: `${here}, ${sum}.`,
       more: linesOf(all, false),
       groupId: g.id,
     };
@@ -1034,7 +1151,7 @@ export function settle(ctx: Pick<Ctx, 'db' | 'repo'>, userId: string, ask: Settl
     const known = groups.some((g) => membersNamed(person, repo.members(g.id).filter((m) => !isHeldBy(m, userId))).length > 0);
     if (!known) return { kind: 'unclear', say: `I couldn’t find ${person} in any of your groups.` };
     const which = direction === 'they_paid' ? `${person} doesn’t owe you anything` : direction === 'i_paid' ? `You don’t owe ${person} anything` : `You and ${person} are settled up`;
-    return { kind: 'done', say: `${which}${ask.groupId ? ` in ${inGroups[0].name}` : ''}.` };
+    return { kind: 'done', say: `${which}${ask.groupId ? inSaid(inGroups[0]) : ''}.` };
   }
   // Two people of that name in one group: say which by their whole name.
   const sameGroup = ds.find((d, i) => ds.findIndex((x) => x.group.id === d.group.id) !== i);
@@ -1047,11 +1164,17 @@ export function settle(ctx: Pick<Ctx, 'db' | 'repo'>, userId: string, ask: Settl
     const defaultId = repo.defaultGroupOf(userId);
     const inDefault = ds.find((x) => x.group.id === defaultId);
     if (!inDefault) {
+      const places = ds.map((x) => x.group);
       return {
         kind: 'choose_group',
         reason: 'several',
-        options: ds.map((x) => ({ id: x.group.id, name: x.group.name, adds: [] })),
-        say: `${ds.map((x) => sentenceOf(x)).join('. ')}. Which group?`,
+        options: ds.map((x) => {
+          const { said: _, ...choice } = choiceOf(repo, x.group, userId, places);
+          // One friend's two in one currency: by what's owed in each, as it was just said.
+          const twin = ds.some((y) => y !== x && x.group.pair && choiceOf(repo, y.group, userId, places).name === choice.name);
+          return twin ? { ...choice, name: `${choice.name}: ${x.owedToMe ? 'owes you' : 'you owe'} ${formatAmount(x.debt.amount, x.group.currency)}` } : choice;
+        }),
+        say: `${ds.map((x) => sentenceOf(x)).join('. ')}. ${places.some((g) => g.pair) ? 'Which one?' : 'Which group?'}`,
       };
     }
     d = inDefault;
@@ -1075,16 +1198,17 @@ export function settle(ctx: Pick<Ctx, 'db' | 'repo'>, userId: string, ask: Settl
   const money = formatAmount(minor, currency);
   const left = d.debt.amount - minor;
   const whoPaid = d.owedToMe ? `${d.other.displayName} paid you ${money}` : `you paid ${d.other.displayName} ${money}`;
+  const there = d.group.pair ? inSaid(d.group) : ' there';
   const after =
     left > 0
       ? d.owedToMe
-        ? ` ${d.other.displayName} still owes you ${formatAmount(left, currency)} there.`
-        : ` You still owe ${d.other.displayName} ${formatAmount(left, currency)} there.`
-      : ` You’re settled up with ${d.other.displayName} there.`;
+        ? ` ${d.other.displayName} still owes you ${formatAmount(left, currency)}${there}.`
+        : ` You still owe ${d.other.displayName} ${formatAmount(left, currency)}${there}.`
+      : ` You’re settled up with ${d.other.displayName}${there}.`;
   const marking = settledByMarking(currency) ? '' : ' You can undo it in Sattle.';
   return {
     kind: 'done',
-    say: `Marked in ${d.group.name}: ${whoPaid}.${after}${marking}`,
+    say: `Marked${d.group.pair ? '' : ` in ${d.group.name}`}: ${whoPaid}.${after}${marking}`,
     groupId: d.group.id,
     settlementId: s.id,
   };

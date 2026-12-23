@@ -101,7 +101,8 @@ export function payLinkRoutes({ db, repo, payments, wallets }: Ctx) {
     return {
       payerName: repo.member(link.fromMemberId)!.displayName,
       payeeName: payee.displayName,
-      reason: g.name,
+      // Between two friends, their names are all there is to say, and the page has said them.
+      reason: g.pair ? '' : g.name,
       amount: link.amount,
       currency: g.currency,
       payable: payableIn(payments, g, payee),

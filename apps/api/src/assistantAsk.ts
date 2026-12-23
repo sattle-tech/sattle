@@ -52,6 +52,7 @@ import {
   startGroup,
   undoLastSpend,
   unjoin,
+  withoutPairs,
   type AssistantAnswer,
 } from './assistant';
 import {
@@ -75,6 +76,7 @@ import {
 } from './assistantInfo';
 import type { Ctx } from './context';
 import { transaction } from './db';
+import { checkNotPair } from './groupRules';
 import { newId } from './repo';
 
 // ─── What comes in, and what goes back ────────────────────────────────────
@@ -158,6 +160,8 @@ const Carry = z.object({
   /** The question that's out. */
   pending: z.enum(['ask', 'choose_group', 'confirm']),
   field: z.enum(['amount', 'description', 'person', 'request', 'name', 'people']).optional(),
+  /** With choose_group: the choice that's only between two people, which has no name to say it by. */
+  pair: z.string().max(80).optional(),
   body: Body,
 });
 
@@ -169,8 +173,9 @@ interface State {
 }
 
 interface Known {
+  /** The speaker's groups, without what they share with one person (Group.pair): that isn't one to them. */
   groups: Group[];
-  /** Everyone else in those groups. */
+  /** Everyone else in those groups, and whoever they share something with outside them. */
   members: Member[];
 }
 
@@ -833,7 +838,8 @@ function memberTask(state: State, env: Env): AssistantAnswer {
   const b = state.body;
   const people = b.people ?? [];
   if (known.groups.length === 0) return { kind: 'done', say: 'You’re not in a group yet. Say “make a group” to start one.' };
-  const g = b.groupId ? chosenGroup(known.groups, b.groupId) : known.groups.length === 1 ? known.groups[0] : undefined;
+  const g = b.groupId ? chosenGroup(groupsOf(repo, userId), b.groupId) : known.groups.length === 1 ? known.groups[0] : undefined;
+  if (g) checkNotPair(g);
   if (people.length === 0) return { kind: 'ask', field: 'person', say: g && known.groups.length > 1 ? `Who should I add to ${g.name}?` : 'Who should I add?' };
   if (!g) {
     return {
@@ -910,16 +916,21 @@ function run(state: State, env: Env): AssistantAnswer {
   }
 }
 
+/** "Just us", "between me and Aman", "outside any group": choosing what's only between two people. */
+const JUST_US = /\b(?:just|only|between|us|two|outside|personal|no group)\b/;
+
 const hintOf = (task: Task): Hint | undefined => (task === 'spend' || task === 'settle' || task === 'group' ? task : undefined);
 
 /** An answer that asks something, with the state to hand back. */
 function hand(state: State, answer: Exclude<AssistantAnswer, { kind: 'done' | 'unclear' | 'open' }>): Asked {
+  const pairs = answer.kind === 'choose_group' ? answer.options.filter((o) => o.pair) : [];
   const carry: z.infer<typeof Carry> = {
     task: state.task,
     ...(state.hint ? { hint: state.hint } : {}),
     tries: state.tries,
     pending: answer.kind,
     ...(answer.kind === 'ask' ? { field: answer.field } : {}),
+    ...(pairs.length === 1 ? { pair: pairs[0].id } : {}),
     body: state.body,
   };
   return { ...answer, carry: JSON.stringify(carry) };
@@ -1135,10 +1146,12 @@ function resume(c: z.infer<typeof Carry>, req: AskRequest, env: Env): Asked {
     if (req.newGroup) state.body.newGroup = true;
     else if (req.groupId) state.body.groupId = req.groupId;
     else {
-      // Said, where the client can't show a list: a group's name.
-      const g = req.text ? groupIn(fold(clean(req.text)), env.known)?.group : undefined;
-      if (!g) return NOTHING;
-      state.body.groupId = g.id;
+      // Said, where the client can't show a list: a group's name, or that it's just the two of them.
+      const said = fold(clean(req.text ?? ''));
+      const justUs = c.pair && (JUST_US.test(said) || personIn(said, env.known.members)) ? c.pair : undefined;
+      const id = groupIn(said, env.known)?.group.id ?? justUs;
+      if (!id) return NOTHING;
+      state.body.groupId = id;
     }
     return step(state, env);
   }
@@ -1247,7 +1260,7 @@ export function ask(ctx: Pick<Ctx, 'db' | 'repo' | 'wallets'>, userId: string, r
     tz: zoneOr(req.tz),
     now,
     canOpen: req.canOpen === true,
-    known: { groups, members: groups.flatMap((g) => repo.members(g.id).filter((m) => !isHeldBy(m, userId))) },
+    known: { groups: withoutPairs(groups), members: groups.flatMap((g) => repo.members(g.id).filter((m) => !isHeldBy(m, userId))) },
     given: {},
   };
 

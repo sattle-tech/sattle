@@ -22,14 +22,19 @@ import {
   isSettledUp,
   canReceive,
   canUndo,
+  friendName,
   groupDebts,
   isInProgress,
   fixtures,
+  matchFriends,
+  pairFor,
+  pairName,
   parseLightningAddress,
   parseUpiId,
   parseUpiReference,
   resolveParts,
   sameExpense,
+  sameName,
   settledByMarking,
   settledOutsideLink,
   toGuestSettlement,
@@ -40,29 +45,36 @@ import {
   type Expense,
   type ExpenseChange,
   type ExpenseInput,
+  type FriendPrefs,
   type Group,
   type GroupGuestView,
   type GroupChange,
   type GroupLink,
   type GroupLogEntry,
+  type GroupSnapshot,
   type GuestView,
   type JoinView,
   type JoinAs,
   type JoinRequest,
   type LedgerBackup,
   type Member,
+  type OpenPairInput,
+  type OpenedPair,
   type PayLink,
   type PendingJoin,
   type ReceiveAddress,
   type ReportUpiPaymentInput,
   type Settlement,
+  type SettleTogetherInput,
   type SyncAnswer,
   type SyncView,
   type UpiOnGroupLink,
   type UpiPayee,
   type UpiProfile,
+  type UpiReceipt,
   type User,
   type WalletConnection,
+  type WhoIAm,
 } from '@sattle/core';
 import type { SattleClient } from './SattleClient';
 
@@ -110,6 +122,14 @@ export class MockClient implements SattleClient {
   private defaultGroupId: string | null = null;
   /** member id → what that person chose for that one group, which wins. Absent while the group follows the other. */
   private upiOnLinkChoices: Record<string, boolean> = {};
+  /** What the user is called. Theirs from the fixtures, until they turn out to be somebody else (beSomeoneElse). */
+  private myName = fixtures.currentUser.displayName;
+  /** Who is one person, as the user has said (FriendPrefs.people) or as is kept without them (kept), and the pairs they've hidden. */
+  private people: string[][] = [];
+  private kept: string[][] = [];
+  private hiddenPairs: string[] = [];
+  /** A pair's member id → who they are in the group it was made from, as the server's made_from_member_id. */
+  private madeFrom: Record<string, string> = {};
   /**
    * Requests to join, as the server keeps them. One is waiting in Goa trip,
    * from someone asking to be Aman, so the demo shows letting someone in.
@@ -210,6 +230,10 @@ export class MockClient implements SattleClient {
     }
   }
 
+  private me(): User {
+    return { ...fixtures.currentUser, displayName: this.myName };
+  }
+
   /** The member the user is in the group, on whichever device. */
   private myMember(groupId: string) {
     return this.members.find((m) => m.groupId === groupId && isHeldBy(m, fixtures.currentUser.id));
@@ -251,25 +275,31 @@ export class MockClient implements SattleClient {
   sync(version?: string, only?: readonly string[]) {
     return this.call((): SyncAnswer => {
       const view: SyncView = {
-        user: fixtures.currentUser,
+        user: this.me(),
         groups: this.groups
           .filter((g) => this.myMember(g.id) && (!only || only.includes(g.id)))
-          .map((group) => ({
-            group,
-            members: this.membersOf(group.id),
-            expenses: this.expenses.filter((e) => e.groupId === group.id),
-            settlements: this.settlements.filter((st) => st.groupId === group.id),
-            pendingJoins: this.pendingJoinsOf(group.id),
-            log: this.groupLog.filter((l) => l.groupId === group.id),
-            changes: this.expenseChanges.filter((c) => c.groupId === group.id).map(({ groupId: _, ...c }) => c),
-          })),
+          .map((group) => this.snapshotOf(group)),
         joinRequests: this.myJoinRequests(),
         upiProfile: this.upiProfile(),
         defaultGroupId: this.liveDefaultGroup(),
+        friends: this.friendPrefs(),
       };
       const now = versionOf(view);
       return now === version ? { version: now, unchanged: true } : { version: now, ...view };
     });
+  }
+
+  /** One group, whole, as sync has it. */
+  private snapshotOf(group: Group): GroupSnapshot {
+    return {
+      group,
+      members: this.membersOf(group.id),
+      expenses: this.expenses.filter((e) => e.groupId === group.id),
+      settlements: this.settlements.filter((st) => st.groupId === group.id),
+      pendingJoins: this.pendingJoinsOf(group.id),
+      log: this.groupLog.filter((l) => l.groupId === group.id),
+      changes: this.expenseChanges.filter((c) => c.groupId === group.id).map(({ groupId: _, ...c }) => c),
+    };
   }
 
   async getPaymentMode() {
@@ -277,7 +307,7 @@ export class MockClient implements SattleClient {
   }
 
   getCurrentUser() {
-    return this.call(() => fixtures.currentUser);
+    return this.call(() => this.me());
   }
 
   /** Only the groups the user is in, like the server: leaving one takes it off the list. */
@@ -306,7 +336,7 @@ export class MockClient implements SattleClient {
         createdAt: this.now(),
         simplifyDebts: input.simplifyDebts ?? true,
       };
-      const me = fixtures.currentUser;
+      const me = this.me();
       const add = (m: Omit<Member, 'id' | 'groupId'>) => {
         const member: Member = { id: this.id('m'), groupId: group.id, ...m };
         this.members.push(member);
@@ -324,6 +354,7 @@ export class MockClient implements SattleClient {
   addMember(groupId: string, displayName: string, idempotencyKey?: string) {
     return this.call(() => {
       const g = this.findGroup(groupId);
+      this.checkNotPair(g);
       const name = displayName.trim();
       if (!name) throw new SattleError('invalid_input', 'Give them a name.');
       const member: Member = { id: this.id('m'), groupId, displayName: name, status: 'ghost' };
@@ -550,11 +581,14 @@ export class MockClient implements SattleClient {
     return this.call(() => {
       const s = this.findSettlement(settlementId);
       this.findGroup(s.groupId);
-      if (s.status === 'undone') return s;
-      if (s.status !== 'manually_confirmed') {
+      const already = s.status === 'undone';
+      const may = canUndo({ ...s, status: 'manually_confirmed' }, this.membersOf(s.groupId), fixtures.currentUser.id);
+      // With more settled along with it, whatever of that stands still goes.
+      if (already && !(s.batchId && may)) return s;
+      if (!already && s.status !== 'manually_confirmed') {
         throw new SattleError('conflict', 'A payment over Lightning can’t be undone. The money has already moved.');
       }
-      if (!canUndo(s, this.membersOf(s.groupId), fixtures.currentUser.id)) {
+      if (!may) {
         const name = (id: string) => this.members.find((m) => m.id === id)!.displayName;
         const recorder =
           s.recordedByMemberId && s.recordedByMemberId !== s.fromMemberId && s.recordedByMemberId !== s.toMemberId
@@ -562,8 +596,12 @@ export class MockClient implements SattleClient {
             : '';
         throw new SattleError('invalid_input', `Only ${name(s.fromMemberId)} or ${name(s.toMemberId)}${recorder} can undo this.`);
       }
-      s.status = 'undone';
-      s.undone = { byMemberId: this.myMember(s.groupId)!.id, at: this.now() };
+      // One of several settled together was one payment, so they all go, but for any that aren't the user's to undo.
+      for (const each of s.batchId ? this.settlements.filter((x) => x.batchId === s.batchId) : [s]) {
+        if (!canUndo(each, this.membersOf(each.groupId), fixtures.currentUser.id)) continue;
+        each.status = 'undone';
+        each.undone = { byMemberId: this.myMember(each.groupId)!.id, at: this.now() };
+      }
       return s;
     }, idempotencyKey);
   }
@@ -595,7 +633,7 @@ export class MockClient implements SattleClient {
     return {
       payerName: member(link.fromMemberId).displayName,
       payeeName: payee.displayName,
-      reason: g.name,
+      reason: g.pair ? '' : g.name,
       amount: link.amount,
       currency: g.currency,
       payable: this.payableIn(g, payee),
@@ -760,6 +798,7 @@ export class MockClient implements SattleClient {
             name: m.displayName,
             ...(m.claimedByUserId ? { joined: true as const } : {}),
           })),
+        ...(g.pair ? { pair: true as const } : {}),
       };
     });
   }
@@ -786,25 +825,19 @@ export class MockClient implements SattleClient {
       const g = this.findGroup(link.groupId);
       const members = this.members.filter((m) => m.groupId === g.id);
       if (members.some((m) => isHeldBy(m, me.id))) {
-        throw new SattleError('conflict', 'You’re already in this group.');
+        throw new SattleError('conflict', g.pair ? 'You’ve already joined.' : 'You’re already in this group.');
       }
       if (g.approveJoins) throw new SattleError('conflict', `Someone in ${g.name} has to let you in. Ask to join instead.`);
       let member: Member;
       let arriving = true;
       if ('displayName' in as) {
         const displayName = as.displayName.trim();
-        const same = (m: Member) => m.displayName.trim().toLowerCase() === displayName.toLowerCase();
-        const waiting = members.find((m) => !m.claimedByUserId && same(m));
+        this.checkCanBeNew(g, members);
+        const waiting = members.find((m) => !m.claimedByUserId && sameName(m.displayName, displayName));
         if (waiting) {
           throw new SattleError('conflict', `${waiting.displayName} is already in this group. Pick that name to join as them.`);
         }
-        const taken = members.find((m) => m.claimedByUserId && same(m));
-        if (taken) {
-          throw new SattleError(
-            'conflict',
-            `${taken.displayName} has already joined. If that’s you, pick ${taken.displayName} on the list. Otherwise give a name that tells you apart.`
-          );
-        }
+        this.checkNameIsFree(members, displayName);
         member = { id: this.id('m'), groupId: g.id, displayName, status: 'joined', claimedByUserId: me.id };
         this.members.push(member);
         g.memberIds.push(member.id);
@@ -818,8 +851,27 @@ export class MockClient implements SattleClient {
       this.joinRequests = this.joinRequests.filter((x) => !(x.groupId === g.id && x.userId === me.id));
       // As the server: someone already in, on another device, isn't someone joining.
       if (arriving) this.noteGroupChange(g.id, { kind: 'joined', name: member.displayName }, member.id);
+      this.comeBackAs(member);
       return member;
     }, idempotencyKey);
+  }
+
+  /** As the server's whoIs: what's between two people has nobody new in it. */
+  private checkCanBeNew(g: Group, members: Member[]) {
+    if (g.pair) {
+      throw new SattleError('conflict', `This is just between ${members.map((m) => m.displayName).join(' and ')}. Pick which of them you are.`);
+    }
+  }
+
+  /** As the server's: a new member under a name someone has joined as could be them again, or somebody else. */
+  private checkNameIsFree(members: Member[], displayName: string) {
+    const taken = members.find((m) => m.claimedByUserId && sameName(m.displayName, displayName));
+    if (taken) {
+      throw new SattleError(
+        'conflict',
+        `${taken.displayName} has already joined. If that’s you, pick ${taken.displayName} on the list. Otherwise give a name that tells you apart.`
+      );
+    }
   }
 
   /**
@@ -855,7 +907,8 @@ export class MockClient implements SattleClient {
       let displayName: string;
       if ('displayName' in as) {
         displayName = as.displayName.trim();
-        const waiting = members.find((m) => !m.claimedByUserId && m.displayName.trim().toLowerCase() === displayName.toLowerCase());
+        this.checkCanBeNew(g, members);
+        const waiting = members.find((m) => !m.claimedByUserId && sameName(m.displayName, displayName));
         if (waiting) {
           throw new SattleError('conflict', `${waiting.displayName} is already in this group. Pick that name to join as them.`);
         }
@@ -964,6 +1017,316 @@ export class MockClient implements SattleClient {
     }, idempotencyKey);
   }
 
+  // -- friends --------------------------------------------------------------
+  // The same rules as the server's routes/friends.ts, and PUT /groups/:id/me
+  // in its joining.ts. Everything is checked before anything changes: there's
+  // nothing here to take half of it back with.
+
+  /** What's between two friends is theirs: nobody is added to it, or taken out. */
+  private checkNotPair(g: Group) {
+    if (g.pair) throw new SattleError('invalid_input', 'This is just between the two of you. Make a group to add someone.');
+  }
+
+  /** Every group the user is in, with everyone in it. */
+  private myGroups() {
+    return this.groups.filter((g) => this.myMember(g.id)).map((group) => ({ group, members: this.membersOf(group.id) }));
+  }
+
+  /** Everyone in them put together into people, as the app does it. */
+  private friends() {
+    const { people, kept } = this.friendPrefs();
+    return matchFriends(this.myGroups(), fixtures.currentUser.id, people, kept);
+  }
+
+  private friendPrefs(): FriendPrefs {
+    const mine = this.myGroups();
+    const others = new Set(mine.flatMap(({ members }) => members.filter((m) => !isHeldBy(m, fixtures.currentUser.id)).map((m) => m.id)));
+    const seen = (lists: string[][]) => lists.map((ids) => ids.filter((id) => others.has(id))).filter((ids) => ids.length > 0);
+    return {
+      people: seen(this.people),
+      kept: seen(this.kept),
+      hidden: this.hiddenPairs.filter((id) => mine.some(({ group }) => group.id === id)),
+    };
+  }
+
+  /**
+   * These members are one person. Each comes out of whoever it was before,
+   * and brings along who that was in groups the user has left. `kept`: the
+   * user hasn't said so (FriendPrefs.kept).
+   */
+  private putFriend(ids: string[], kept = false) {
+    const prefs = this.friendPrefs();
+    const seen = [...prefs.people, ...prefs.kept].flat();
+    const was = [...this.people, ...this.kept].filter((list) => list.some((id) => ids.includes(id))).flat();
+    const now = [...ids, ...was.filter((id) => !seen.includes(id) && !ids.includes(id))];
+    this.forgetFriends(now);
+    (kept ? this.kept : this.people).push(now);
+  }
+
+  /** Nothing is down any more about who these members are. */
+  private forgetFriends(gone: readonly string[]) {
+    const without = (lists: string[][]) => lists.map((ids) => ids.filter((id) => !gone.includes(id))).filter((ids) => ids.length > 0);
+    this.people = without(this.people);
+    this.kept = without(this.kept);
+  }
+
+  setFriends(people: string[][], idempotencyKey?: string) {
+    return this.call((): FriendPrefs => {
+      const listed = new Set<string>();
+      for (const ids of people) {
+        const groups = new Set<string>();
+        for (const id of ids) {
+          const member = this.members.find((m) => m.id === id);
+          const me = member && this.myMember(member.groupId);
+          if (!member || !me || me.id === member.id) throw notAFriend();
+          if (listed.has(id)) throw new SattleError('invalid_input', `${member.displayName} is listed twice.`);
+          if (groups.has(member.groupId)) throw new SattleError('conflict', 'Two people in one group can’t be the same person.');
+          listed.add(id);
+          groups.add(member.groupId);
+        }
+      }
+      for (const ids of people) this.putFriend(ids);
+      return this.friendPrefs();
+    }, idempotencyKey);
+  }
+
+  openPair(input: OpenPairInput, idempotencyKey?: string) {
+    return this.call((): OpenedPair => {
+      const currency = input.currency.trim().toUpperCase();
+      const pair = 'name' in input ? this.pairNamed(currency, input.name.trim(), input.someoneElse) : this.pairWith(currency, input.memberId);
+      return { pair: this.snapshotOf(pair), friends: this.friendPrefs() };
+    }, idempotencyKey);
+  }
+
+  private pairNamed(currency: string, name: string, someoneElse = false): Group {
+    const alike = someoneElse ? this.friends().filter((members) => sameName(friendName(members), name)) : [];
+    const pair = this.makePair(currency, name);
+    // With two of that name already, whether those are one person is still to be said.
+    if (alike.length === 1) this.putFriend(alike[0]!.map((m) => m.id));
+    if (alike.length > 0) this.putFriend([pair.memberIds[1]!]);
+    return pair;
+  }
+
+  private pairWith(currency: string, memberId: string): Group {
+    const friend = this.friends().find((members) => members.some((m) => m.id === memberId));
+    if (!friend) throw notAFriend();
+    const { displayName: name } = friend.find((m) => m.id === memberId)!;
+    // Nobody here but the user is ever on a second device.
+    const { there, from } = pairFor(friend, name, currency, (id) => this.findGroup(id), (m) => m.claimedByUserId);
+    // They've joined since some of it was made, so they're let into it.
+    for (const m of friend) {
+      if (this.findGroup(m.groupId).pair && (m === there || !this.hiddenPairs.includes(m.groupId))) this.letIn(m, friend, from);
+    }
+    if (!there) return this.makePair(currency, { from, friend });
+    this.hiddenPairs = this.hiddenPairs.filter((id) => id !== there.groupId);
+    return this.findGroup(there.groupId);
+  }
+
+  private letIn(m: Member, friend: readonly Member[], from: Member) {
+    const who = friend.find((x) => x.id === this.madeFrom[m.id] && x.claimedByUserId) ?? from;
+    if (m.claimedByUserId || !who.claimedByUserId) return;
+    const { displayName, claimedByUserId } = who;
+    const theirs = this.members.find((x) => x.id === m.id)!;
+    Object.assign(theirs, { status: 'joined', claimedByUserId, displayName });
+    delete theirs.lightningAddress; // as admit: the user typed it, not them
+    this.madeFrom[m.id] = this.madeFromIn(who) ?? who.id;
+    const group = this.findGroup(m.groupId);
+    const [maker, other] = group.memberIds.map((id) => this.members.find((x) => x.id === id)!);
+    group.name = pairName(maker.displayName, other.displayName);
+  }
+
+  /** As the server's: a pair made from another one is made from whoever that was. */
+  private madeFromIn = (m: Member) => (this.findGroup(m.groupId).pair ? this.madeFrom[m.id] : m.id);
+
+  /** A new group of two, with a name alone, or a friend: `from` is who they are in a group the user is in too. */
+  private makePair(currency: string, who: string | { from: Member; friend: readonly Member[] }): Group {
+    const me = fixtures.currentUser.id;
+    const from = typeof who === 'string' ? undefined : who.from;
+    const theirs = typeof who === 'string' ? who : who.from.displayName;
+    const mine = from && this.myMember(from.groupId);
+    const myName = mine?.displayName ?? this.myName;
+    const [my, their] = [this.id('m'), this.id('m')];
+    const group: Group = {
+      id: this.id('g'),
+      name: pairName(myName, theirs),
+      currency,
+      memberIds: [my, their],
+      approveJoins: false,
+      createdAt: this.now(),
+      simplifyDebts: false,
+      createdByMemberId: my,
+      pair: true,
+    };
+    const account = from?.claimedByUserId;
+    this.groups.unshift(group);
+    this.members.push(
+      { id: my, groupId: group.id, displayName: myName, status: this.wallet.connected ? 'nwc_linked' : 'joined', claimedByUserId: me },
+      {
+        id: their,
+        groupId: group.id,
+        displayName: theirs,
+        status: account ? 'joined' : 'ghost',
+        ...(account ? { claimedByUserId: account } : from?.lightningAddress ? { lightningAddress: from.lightningAddress } : {}),
+      }
+    );
+    if (typeof who !== 'string' && from && mine) {
+      const was = this.madeFromIn(mine);
+      if (was) this.madeFrom[my] = was;
+      this.madeFrom[their] = this.madeFromIn(from) ?? from.id;
+      const { people, kept } = this.friendPrefs();
+      const about = (ids: string[]) => who.friend.some((m) => ids.includes(m.id));
+      const said = people.find(about);
+      const down = said ?? kept.find(about);
+      if (down || !account) this.putFriend([...(down ?? [from.id]), their], !said);
+    }
+    return group;
+  }
+
+  hidePair(groupId: string, hidden: boolean, idempotencyKey?: string) {
+    return this.call((): FriendPrefs => {
+      const g = this.findGroup(groupId);
+      if (!g.pair) throw new SattleError('invalid_input', 'Only what’s between you and one friend can be hidden.');
+      this.hiddenPairs = [...this.hiddenPairs.filter((id) => id !== g.id), ...(hidden ? [g.id] : [])];
+      return this.friendPrefs();
+    }, idempotencyKey);
+  }
+
+  settleTogether(input: SettleTogetherInput, idempotencyKey?: string) {
+    return this.call((): Settlement[] => {
+      const upi = input.upi && this.readReceipt(input.upi);
+      const oneFriend = () => new SattleError('invalid_input', 'These have to be between you and one other person.');
+      const changed = () => new SattleError('conflict', 'What you owe each other has changed. Close this and try again.');
+      const all = input.debts.map((debt) => {
+        const me = this.myMember(debt.groupId);
+        if (!me && input.debts.length > 1) throw changed();
+        const g = this.findGroup(debt.groupId);
+        if (!me) throw new SattleError('not_found', 'That group doesn’t exist.');
+        const paying = debt.fromMemberId === me.id;
+        if (!paying && debt.toMemberId !== me.id) throw oneFriend();
+        return { debt, g, me, paying, other: paying ? debt.toMemberId : debt.fromMemberId };
+      });
+      if (new Set(all.map((x) => x.g.id)).size < all.length) {
+        throw new SattleError('invalid_input', 'Two people owe each other one amount in a group, not two.');
+      }
+      if (new Set(all.map((x) => x.g.currency)).size > 1) throw new SattleError('invalid_input', 'Settle one currency at a time.');
+      if (!this.friends().some((members) => all.every((x) => members.some((m) => m.id === x.other)))) throw oneFriend();
+      for (const { debt, g } of all) {
+        const owed = this.debtsOf(g.id).find((d) => d.fromMemberId === debt.fromMemberId && d.toMemberId === debt.toMemberId);
+        if (all.length > 1 && !(owed && debt.amount <= owed.amount)) throw changed();
+        if (!owed) throw new SattleError('conflict', 'Nothing is owed here any more.');
+        if (debt.amount > owed.amount) throw new SattleError('conflict', 'That’s more than is owed. Refresh and try again.');
+        this.checkNoPaymentUnderWay(g.id, debt);
+      }
+      if (upi) {
+        this.checkRupees(all[0].g.id);
+        if (all.reduce((sum, x) => sum + (x.paying ? x.debt.amount : -x.debt.amount), 0) <= 0) {
+          throw new SattleError('invalid_input', 'You don’t owe them anything overall, so there’s nothing to pay.');
+        }
+        const payees = all.filter((x) => x.paying).map((x) => this.members.find((m) => m.id === x.other)!);
+        if (!payees.some((m) => this.takesUpi(m))) {
+          throw new SattleError('member_cannot_receive', `${payees[0].displayName} hasn’t added a UPI ID.`);
+        }
+      }
+      const batchId = this.id('b');
+      return all.map(({ debt, g, me, paying }) => {
+        const byUpi = Boolean(upi) && paying;
+        const s: Settlement = {
+          id: this.id('s'),
+          groupId: g.id,
+          fromMemberId: debt.fromMemberId,
+          toMemberId: debt.toMemberId,
+          amount: debt.amount,
+          currency: g.currency,
+          rail: byUpi ? 'upi' : 'manual',
+          status: 'manually_confirmed',
+          note: byUpi ? 'Paid by UPI' : 'Settled outside the app',
+          recordedByMemberId: me.id,
+          ...(byUpi ? { upi } : {}),
+          ...(all.length > 1 ? { batchId, batchOf: all.length } : {}),
+          createdAt: this.now(),
+          updatedAt: this.now(),
+        };
+        this.settlements.push(s);
+        return s;
+      });
+    }, idempotencyKey);
+  }
+
+  beSomeoneElse(groupId: string, who: WhoIAm, idempotencyKey?: string) {
+    return this.call((): Member => {
+      const g = this.findGroup(groupId);
+      const me = fixtures.currentUser.id;
+      const was = this.myMember(g.id);
+      if (!was) throw new SattleError('not_found', 'That group doesn’t exist.');
+      const members = this.members.filter((m) => m.groupId === g.id);
+      let now: Member | undefined;
+      if ('memberId' in who) {
+        now = members.find((m) => m.id === who.memberId);
+        if (!now) throw new SattleError('not_found', 'That person is no longer in this group.');
+        if (now === was) return was;
+        if (now.claimedByUserId && accountsOf(was).length === 1) this.checkNotPair(g);
+      } else {
+        this.checkNotPair(g);
+        if (sameName(was.displayName, who.displayName)) {
+          throw new SattleError('conflict', `You’re ${was.displayName} now. Give a name that tells the two of you apart.`);
+        }
+        const listed = members.find((m) => !m.claimedByUserId && sameName(m.displayName, who.displayName));
+        if (listed) throw new SattleError('conflict', `${listed.displayName} is already in this group. Pick that name instead.`);
+        this.checkNameIsFree(members, who.displayName);
+      }
+      if (g.createdByMemberId === was.id && was.claimedByUserId === me) {
+        throw new SattleError('invalid_input', `You made this, as ${was.displayName}, so that’s who you are in it.`);
+      }
+      if (this.settlements.some((s) => s.groupId === g.id && isInProgress(s) && (s.fromMemberId === was.id || s.toMemberId === was.id))) {
+        throw new SattleError('conflict', `A payment ${was.displayName} is part of is still in progress. Wait for it to finish.`);
+      }
+
+      this.removeAccount(was);
+      if (now) this.admit(now, me);
+      else {
+        now = { id: this.id('m'), groupId: g.id, displayName: (who as { displayName: string }).displayName.trim(), status: 'joined', claimedByUserId: me };
+        this.members.push(now);
+        g.memberIds.push(now.id);
+      }
+      this.moveOutOfPairs(was, now);
+      if (sameName(this.myName, was.displayName)) this.myName = now.displayName;
+      if (!was.claimedByUserId) this.noteGroupChange(g.id, { kind: 'left', name: was.displayName }, was.id);
+      else {
+        // What the user set as them goes too. A UPI ID that was turned off on the link stays off.
+        delete was.lightningAddress;
+        if (this.upiOnLinkChoices[was.id]) delete this.upiOnLinkChoices[was.id];
+      }
+      this.noteGroupChange(g.id, { kind: 'joined', name: now.displayName }, now.id);
+      return now;
+    }, idempotencyKey);
+  }
+
+  /** As the server's: what the user made as another of this group's people, before leaving it, was made under the wrong name. */
+  private comeBackAs(now: Member) {
+    for (const was of this.members.filter((m) => m.groupId === now.groupId && m !== now)) {
+      const madeAsThem = this.members.some((m) => this.madeFrom[m.id] === was.id && isHeldBy(m, fixtures.currentUser.id));
+      if (madeAsThem) this.moveOutOfPairs(was, now);
+    }
+  }
+
+  /**
+   * As the server's: what the user shares with a friend stays theirs, under
+   * the right name. The server also takes them out of what somebody else
+   * made to share with `was`; nobody else makes anything in here.
+   */
+  private moveOutOfPairs(was: Member, now: Member) {
+    for (const g of this.groups.filter((x) => x.pair)) {
+      const mine = this.myMember(g.id);
+      if (!mine) continue;
+      const from = this.madeFrom[mine.id];
+      if (from ? from !== was.id : !sameName(mine.displayName, was.displayName)) continue;
+      const other = this.members.find((m) => m.groupId === g.id && m !== mine);
+      mine.displayName = now.displayName;
+      if (other) g.name = pairName(now.displayName, other.displayName);
+      if (from) this.madeFrom[mine.id] = now.id;
+    }
+  }
+
   // -- group links ----------------------------------------------------------
 
   private findGroupLink(token: string) {
@@ -1040,6 +1403,7 @@ export class MockClient implements SattleClient {
           ...(this.upiOnLink(g.id, member(d.toMemberId)) ? { upi: true } : {}),
           ...(member(d.toMemberId).claimedByUserId ? { markable: true as const } : {}),
         })),
+        ...(g.pair ? { pair: true as const } : {}),
       };
     });
   }
@@ -1256,6 +1620,7 @@ export class MockClient implements SattleClient {
     return this.call(() => {
       const g = this.findGroup(groupId);
       if (g.approveJoins === on) return g;
+      this.checkNotPair(g);
       g.approveJoins = on;
       this.noteGroupChange(groupId, { kind: 'approve_joins', on });
       return g;
@@ -1283,6 +1648,8 @@ export class MockClient implements SattleClient {
         throw new SattleError('conflict', 'There’s still money owed in this group. Settle up first.');
       }
       this.groups = this.groups.filter((x) => x !== g);
+      this.forgetFriends(g.memberIds);
+      this.hiddenPairs = this.hiddenPairs.filter((id) => id !== g.id);
       this.members = this.members.filter((x) => !mine(x));
       this.expenses = this.expenses.filter((x) => !mine(x));
       this.expenseChanges = this.expenseChanges.filter((x) => !mine(x));
@@ -1299,6 +1666,7 @@ export class MockClient implements SattleClient {
       const g = this.findGroup(groupId);
       const member = this.members.find((m) => m.id === memberId && m.groupId === groupId);
       if (!member) throw new SattleError('not_found', 'That member isn’t in this group.');
+      this.checkNotPair(g);
       if (member.claimedByUserId) {
         throw new SattleError('invalid_input', `${member.displayName} has joined. Only they can leave.`);
       }
@@ -1309,6 +1677,7 @@ export class MockClient implements SattleClient {
         throw new SattleError('conflict', `${member.displayName} is part of this group’s expenses or payments, so they can’t be removed.`);
       }
       this.members = this.members.filter((m) => m !== member);
+      this.forgetFriends([memberId]);
       g.memberIds = g.memberIds.filter((id) => id !== memberId);
       this.noteGroupChange(groupId, { kind: 'member_removed', name: member.displayName });
       for (const x of this.joinRequests) {
@@ -1322,6 +1691,9 @@ export class MockClient implements SattleClient {
       const g = this.findGroup(groupId);
       const me = this.myMember(g.id);
       if (!me) throw new SattleError('not_found', 'That group doesn’t exist.');
+      if (g.pair && accountsOf(me).length === 1) {
+        throw new SattleError('invalid_input', 'This is just between the two of you, so it can’t be left. The latest Sattle can hide it.');
+      }
       // One account for each device anyone has joined from.
       const accounts = this.members.filter((m) => m.groupId === g.id).reduce((n, m) => n + accountsOf(m).length, 0);
       if (accounts === 1) {
@@ -1340,23 +1712,31 @@ export class MockClient implements SattleClient {
             : 'You’re still owed money in this group. Settle up before you leave.'
         );
       }
-      if (rest.length > 0) {
-        me.claimedByUserId = rest[0];
-        if (rest.length > 1) me.alsoHeldBy = rest.slice(1);
-        else delete me.alsoHeldBy;
-        // The others are the demo's made-up people, with no wallet of their own here.
-        if (me.status === 'nwc_linked') me.status = 'joined';
-        return;
-      }
-      delete me.claimedByUserId;
-      me.status = 'ghost';
-      // Having made the group isn't handed back with the name: whoever picks it next didn't make it.
-      if (g.createdByMemberId === me.id) delete g.createdByMemberId;
+      this.removeAccount(me);
       // Only now are they gone: one device of several leaving isn't the person leaving.
-      this.noteGroupChange(g.id, { kind: 'left', name: me.displayName }, me.id);
-      // What they chose about this group's link was theirs, so it goes with them.
-      delete this.upiOnLinkChoices[me.id];
+      if (rest.length === 0) this.noteGroupChange(g.id, { kind: 'left', name: me.displayName }, me.id);
     }, idempotencyKey);
+  }
+
+  /** Takes the user off a member of theirs: it's their other devices' then, the oldest first, or a ghost again. */
+  private removeAccount(me: Member) {
+    const rest = accountsOf(me).filter((a) => a !== fixtures.currentUser.id);
+    if (rest.length > 0) {
+      me.claimedByUserId = rest[0];
+      if (rest.length > 1) me.alsoHeldBy = rest.slice(1);
+      else delete me.alsoHeldBy;
+      // The others are the demo's made-up people, with no wallet of their own here.
+      if (me.status === 'nwc_linked') me.status = 'joined';
+      return;
+    }
+    delete me.claimedByUserId;
+    me.status = 'ghost';
+    // Having made the group isn't handed back with the name: whoever picks it next didn't make it.
+    const g = this.findGroup(me.groupId);
+    if (g.createdByMemberId === me.id) delete g.createdByMemberId;
+    // What they chose about this group's link, and where they were paid, was theirs, so it goes with them.
+    delete this.upiOnLinkChoices[me.id];
+    delete me.lightningAddress;
   }
 
   // -- wallet connection ----------------------------------------------------
@@ -1503,6 +1883,9 @@ export class MockClient implements SattleClient {
       if (groupId !== null && (!this.groups.some((g) => g.id === groupId) || !this.myMember(groupId))) {
         throw new SattleError('not_found', 'That group doesn’t exist.');
       }
+      if (groupId !== null && this.findGroup(groupId).pair) {
+        throw new SattleError('invalid_input', 'Only a group can be your default, not what’s between you and one friend.');
+      }
       this.defaultGroupId = groupId;
       return { groupId };
     });
@@ -1547,18 +1930,8 @@ export class MockClient implements SattleClient {
       if (!this.takesUpi(payee)) {
         throw new SattleError('member_cannot_receive', `${payee.displayName} hasn’t added a UPI ID.`);
       }
-      // Typed in by the payer, where no app reported, if they gave one. Checked before anything moves.
-      let reference: string | undefined;
-      if (input.reference?.trim()) {
-        const parsed = parseUpiReference(input.reference);
-        if (!parsed.ok) throw new SattleError('invalid_input', parsed.reason);
-        reference = parsed.reference;
-      }
-      // Only what was given: an id the app left out isn't kept as an empty one.
-      const given = (id?: string) => id?.trim() || undefined;
-      const [txnId, approvalRef, txnRef] = [given(input.txnId), given(input.approvalRef), given(input.txnRef)];
-      // Metadata, as on the server: cut to length, never a reason to refuse.
-      const paidWith = given(input.paidWith)?.slice(0, 64);
+      // Checked before anything moves.
+      const upi = this.readReceipt(input);
       const s: Settlement = {
         id: this.id('s'),
         groupId: g.id,
@@ -1570,20 +1943,36 @@ export class MockClient implements SattleClient {
         status: 'manually_confirmed',
         note: 'Paid by UPI',
         recordedByMemberId: input.fromMemberId,
-        upi: {
-          ...(txnId && { txnId }),
-          ...(approvalRef && { approvalRef }),
-          ...(txnRef && { txnRef }),
-          ...((input.byPayer || reference) && { byPayer: true as const }),
-          ...(reference && { reference }),
-          ...(paidWith && { paidWith }),
-        },
+        upi,
         createdAt: this.now(),
         updatedAt: this.now(),
       };
       this.settlements.push(s);
       return s;
     }, idempotencyKey);
+  }
+
+  /** As the server's readReceipt: what a UPI app reported, or the payer typed in where none did, if they gave one. */
+  private readReceipt(input: UpiReceipt): UpiReceipt {
+    let reference: string | undefined;
+    if (input.reference?.trim()) {
+      const parsed = parseUpiReference(input.reference);
+      if (!parsed.ok) throw new SattleError('invalid_input', parsed.reason);
+      reference = parsed.reference;
+    }
+    // Only what was given: an id the app left out isn't kept as an empty one.
+    const given = (id?: string) => id?.trim() || undefined;
+    const [txnId, approvalRef, txnRef] = [given(input.txnId), given(input.approvalRef), given(input.txnRef)];
+    // Metadata, as on the server: cut to length, never a reason to refuse.
+    const paidWith = given(input.paidWith)?.slice(0, 64);
+    return {
+      ...(txnId && { txnId }),
+      ...(approvalRef && { approvalRef }),
+      ...(txnRef && { txnRef }),
+      ...((input.byPayer || reference) && { byPayer: true as const }),
+      ...(reference && { reference }),
+      ...(paidWith && { paidWith }),
+    };
   }
 
   disconnectWallet() {
@@ -1606,7 +1995,7 @@ export class MockClient implements SattleClient {
     });
   }
   unlinkNostr(): Promise<User> {
-    return this.call(() => fixtures.currentUser);
+    return this.call(() => this.me());
   }
 
   /** The mock's one user isn't an account: there is no token to replace. */
@@ -1635,6 +2024,8 @@ function versionOf(view: SyncView): string {
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0;
   return `${text.length.toString(36)}-${h.toString(36)}`;
 }
+
+const notAFriend = () => new SattleError('not_found', 'That person isn’t in any of your groups.');
 
 function networkError() {
   return new SattleError('network', 'Couldn’t reach the server. Check your connection and try again.');

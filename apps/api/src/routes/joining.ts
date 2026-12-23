@@ -30,21 +30,36 @@ import { createHash, randomInt } from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
 
-import { SattleError, isHeldBy, type GroupLink, type JoinView, type JoinRequest, type Member, type PendingJoin } from '@sattle/core';
+import {
+  SattleError,
+  accountsOf,
+  isHeldBy,
+  sameName,
+  type GroupLink,
+  type JoinView,
+  type JoinRequest,
+  type Member,
+  type PendingJoin,
+} from '@sattle/core';
 
 import type { AppEnv, Ctx } from '../context';
 import { transaction } from '../db';
+import { comeBackAs, moveOutOfPairs, notThemAfterAll } from '../friends';
+import { checkCanBeSomeoneElse, checkNotPair } from '../groupRules';
 import { parse } from '../http';
 import { idempotency } from '../middleware';
 import { newId, nowIso, type Repo, type StoredJoinRequest } from '../repo';
 
+const Name = z.string().trim().min(1).max(40);
+
 /** The token, and who they are: a `ref` from the join page, or their own name if they weren't on it. */
 const JoinBody = z.union([
   z.object({ token: z.string().min(1), ref: z.string().min(1) }),
-  z.object({ token: z.string().min(1), displayName: z.string().trim().min(1).max(40) }),
+  z.object({ token: z.string().min(1), displayName: Name }),
 ]);
 
-const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+/** Who someone already in the group really is: one of its members, or their own name if they aren't among them. */
+const WhoIAmBody = z.union([z.object({ memberId: z.string().min(1) }), z.object({ displayName: Name })]);
 
 /**
  * What the page sends back to say who someone is. A hash of the link and the
@@ -125,9 +140,14 @@ export function joinRoutes({ db, repo, wallets }: Ctx) {
    *   nobody in the group has that ref      → 404 not_found
    *   that name is a ghost waiting to join  → 409 conflict: they should pick it,
    *                                           not start a second row beside it
+   *   a new name, in what's between two     → 409 conflict: it's theirs alone
+   *   people (Group.pair)
    */
   const whoIs = (link: GroupLink, who: { ref: string } | { displayName: string }, members: Member[]): Who => {
     if ('displayName' in who) {
+      if (repo.group(link.groupId)!.pair) {
+        throw new SattleError('conflict', `This is just between ${members.map((m) => m.displayName).join(' and ')}. Pick which of them you are.`);
+      }
       const waiting = members.find((m) => !m.claimedByUserId && sameName(m.displayName, who.displayName));
       if (waiting) {
         throw new SattleError('conflict', `${waiting.displayName} is already in this group. Pick that name to join as them.`);
@@ -139,9 +159,16 @@ export function joinRoutes({ db, repo, wallets }: Ctx) {
     return { memberId: member.id, displayName: member.displayName };
   };
 
-  /** The status a new account brings: `nwc_linked` if it has a wallet connected, like its other groups, else `joined`. */
-  const statusFor = (userId: string): Exclude<Member['status'], 'ghost'> =>
-    wallets.connection(userId).connected ? 'nwc_linked' : 'joined';
+  /** A new member under a name someone has joined as could be them again, or somebody else, and nobody could tell which. */
+  const checkNameIsFree = (members: Member[], displayName: string) => {
+    const taken = members.find((m) => m.claimedByUserId && sameName(m.displayName, displayName));
+    if (taken) {
+      throw new SattleError(
+        'conflict',
+        `${taken.displayName} has already joined. If that’s you, pick ${taken.displayName} on the list. Otherwise give a name that tells you apart.`
+      );
+    }
+  };
 
   /**
    * Makes them the member they picked, or a new one under the name they
@@ -149,7 +176,7 @@ export function joinRoutes({ db, repo, wallets }: Ctx) {
    * a moment ago, gets them as another device: both are that member.
    */
   const admit = (groupId: string, userId: string, who: Who): Member => {
-    const status = statusFor(userId);
+    const status = wallets.statusFor(userId);
     if (!who.memberId) {
       return repo.appendMember({ id: newId('m'), groupId, displayName: who.displayName, status, claimedByUserId: userId });
     }
@@ -170,6 +197,7 @@ export function joinRoutes({ db, repo, wallets }: Ctx) {
         name: m.displayName,
         ...(m.claimedByUserId ? { joined: true as const } : {}),
       })),
+      ...(group.pair ? { pair: true as const } : {}),
     };
     return c.json(view);
   });
@@ -210,31 +238,93 @@ export function joinRoutes({ db, repo, wallets }: Ctx) {
 
     const member = transaction(db, () => {
       const link = live(token);
-      if (repo.memberForUser(link.groupId, user.id)) {
-        throw new SattleError('conflict', 'You’re already in this group.');
-      }
       const group = repo.group(link.groupId)!;
+      if (repo.memberForUser(group.id, user.id)) {
+        throw new SattleError('conflict', group.pair ? 'You’ve already joined.' : 'You’re already in this group.');
+      }
       if (group.approveJoins) {
         throw new SattleError('conflict', `Someone in ${group.name} has to let you in. Ask to join instead.`);
       }
       const members = repo.members(link.groupId);
       const picked = whoIs(link, who, members);
-      const taken = !picked.memberId && members.find((m) => m.claimedByUserId && sameName(m.displayName, picked.displayName));
-      if (taken) {
-        throw new SattleError(
-          'conflict',
-          `${taken.displayName} has already joined. If that’s you, pick ${taken.displayName} on the list. Otherwise give a name that tells you apart.`
-        );
-      }
+      if (!picked.memberId) checkNameIsFree(members, picked.displayName);
       const asked = repo.joinRequestsOf(user.id).find((x) => x.groupId === link.groupId);
       if (asked) repo.deleteJoinRequest(asked.id);
       // Someone already in, on another device, isn't someone joining: only a new name or a ghost is.
       const arriving = !picked.memberId || !repo.member(picked.memberId)?.claimedByUserId;
       const joined = admit(link.groupId, user.id, picked);
+      comeBackAs(repo, user.id, joined);
       if (arriving) repo.noteGroupChange(link.groupId, joined.id, { kind: 'joined', name: joined.displayName });
       return joined;
     });
     return c.json(member, 201);
+  });
+
+  /**
+   * Authed, anyone in the group. For someone who picked the wrong name when
+   * they joined: from here on they are the member they say, another of the
+   * group's or a new one under their own name, and the Member is returned.
+   * It is leaving and joining again in one, so they're never out of the
+   * group, and it asks for no yes in one that approves joins: they were let
+   * in already. The name they had goes back to how it was before them, with
+   * its history and balance, for whoever it belongs to or any other device
+   * already on it; what they put in under it stays under it. What they set as
+   * that person goes with them (forgetTheirs), what someone shares with that
+   * person alone goes from them (moveOutOfPairs), and an account that took
+   * its own name from the wrong one takes the right one.
+   *
+   * Like the link, it can make them someone who has joined, since that can be
+   * them on another device. The link's way of doing that leaves no trace;
+   * this always does, in the group's log.
+   *   not in the group, or no such member   → 404 not_found
+   *   a payment that name is part of        → 409 conflict
+   *   a name the group already has          → 409 conflict: pick them instead
+   *   they made the group                   → 400 invalid_input
+   *   in what's between two people, a new
+   *   name, or the other one's once joined,
+   *   with nobody else on the user's own    → 400 invalid_input
+   */
+  r.put('/groups/:id/me', once, async (c) => {
+    const user = c.get('user');
+    const who = parse(WhoIAmBody, await c.req.json());
+    const member = transaction(db, () => {
+      const g = repo.groupForUser(c.req.param('id'), user.id);
+      const was = repo.memberForUser(g.id, user.id)!;
+      const members = repo.members(g.id);
+      let to: Who;
+      if ('memberId' in who) {
+        const picked = members.find((m) => m.id === who.memberId);
+        if (!picked) throw new SattleError('not_found', 'That person is no longer in this group.');
+        if (picked.id === was.id) return was;
+        // Between two people, somebody has to go on being each of them.
+        if (picked.claimedByUserId && accountsOf(was).length === 1) checkNotPair(g);
+        to = { memberId: picked.id, displayName: picked.displayName };
+      } else {
+        checkNotPair(g);
+        // Somebody else of the same name, whose place they took: "pick it on the list" is no help, since it's theirs now.
+        if (sameName(was.displayName, who.displayName)) {
+          throw new SattleError('conflict', `You’re ${was.displayName} now. Give a name that tells the two of you apart.`);
+        }
+        const listed = members.find((m) => !m.claimedByUserId && sameName(m.displayName, who.displayName));
+        if (listed) throw new SattleError('conflict', `${listed.displayName} is already in this group. Pick that name instead.`);
+        checkNameIsFree(members, who.displayName);
+        to = { displayName: who.displayName };
+      }
+      checkCanBeSomeoneElse(repo, g, was, user.id);
+
+      repo.removeAccount(was.id, user.id);
+      const now = admit(g.id, user.id, to);
+      moveOutOfPairs(repo, user.id, was, now);
+      notThemAfterAll(repo, user.id, was);
+      // Someone whose first group this was got their account under the name they picked for it.
+      if (sameName(user.displayName, was.displayName)) repo.renameUser(user.id, now.displayName);
+      // As leaving is: another device still on the name means nobody left it.
+      if (repo.member(was.id)!.claimedByUserId) repo.forgetTheirs(was.id);
+      else repo.noteGroupChange(g.id, was.id, { kind: 'left', name: was.displayName });
+      repo.noteGroupChange(g.id, now.id, { kind: 'joined', name: now.displayName });
+      return now;
+    });
+    return c.json(member);
   });
 
   const asSeenByAsker = (req: StoredJoinRequest): JoinRequest => seenByAsker(repo, req);
@@ -341,6 +431,8 @@ export function joinRoutes({ db, repo, wallets }: Ctx) {
       }
       repo.deleteJoinRequest(req.id);
       const admitted = admit(req.groupId, req.userId, { memberId: req.memberId, displayName: req.displayName });
+      // A payment that's holding them back is between them and one other person, who may not be who's letting them in.
+      comeBackAs(repo, req.userId, admitted, () => `${req.displayName} can’t be let in just yet. Try again in a few minutes.`);
       repo.noteGroupChange(req.groupId, repo.memberForUser(req.groupId, user.id)?.id, { kind: 'let_in', name: admitted.displayName });
       return admitted;
     });

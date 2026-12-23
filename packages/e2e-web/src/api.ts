@@ -10,6 +10,7 @@ import type {
   Debt,
   Expense,
   ExpenseInput,
+  FriendPrefs,
   Group,
   GroupLink,
   GuestView,
@@ -18,6 +19,8 @@ import type {
   JoinView,
   JoinRequest,
   Member,
+  OpenPairInput,
+  OpenedPair,
   PendingJoin,
   Settlement,
   UpiProfile,
@@ -223,6 +226,23 @@ export class Api {
   }
   approveJoin(requestId: string) {
     return this.post<Member>(`/join-requests/${requestId}/approve`);
+  }
+
+  // -- friends --------------------------------------------------------------------
+
+  /** What this account has said about who its friends are, and what it has hidden. */
+  friends() {
+    return this.get<FriendPrefs>('/me/friends');
+  }
+  setFriends(people: string[][]) {
+    return this.put<FriendPrefs>('/me/friends', { people });
+  }
+  /** What this account and one friend share outside every group: the one there is, or a new one. */
+  openPair(input: OpenPairInput) {
+    return this.post<OpenedPair>('/pairs', input);
+  }
+  hidePair(groupId: string, hidden: boolean) {
+    return this.put<FriendPrefs>(`/groups/${groupId}/hidden`, { hidden });
   }
 
   // -- ways to be paid ---------------------------------------------------------

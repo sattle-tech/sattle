@@ -51,11 +51,11 @@ export const debtCard = (page: Page, line: string) => ancestor(page.getByText(li
 export const memberRow = (page: Page, nameAsShown: string) => ancestor(page.getByText(nameAsShown, { exact: true }), 2);
 
 /**
- * One of Groups, Activity and Account, from the bar at the bottom. The bar is
- * only on those three, so from anything opened from them (a group, a page
- * under Account) this backs out until it shows.
+ * One of Groups, Friends, Activity and Account, from the bar at the bottom.
+ * The bar is only on those four, so from anything opened from them (a group,
+ * a friend, a page under Account) this backs out until it shows.
  */
-export async function tab(page: Page, name: 'Groups' | 'Activity' | 'Account') {
+export async function tab(page: Page, name: 'Groups' | 'Friends' | 'Activity' | 'Account') {
   const bar = page.getByRole('tablist');
   for (let tries = 0; tries < 5; tries++) {
     const shown = await bar.waitFor({ state: 'visible', timeout: tries === 0 ? 3_000 : 1_500 }).then(

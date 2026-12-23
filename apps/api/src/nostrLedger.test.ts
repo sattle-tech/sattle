@@ -149,6 +149,44 @@ describe('payments that are undone after they were written down', () => {
     expect(ledger.sync()).toBe(0);
   });
 
+  it('says nothing of a payment having been one with others, as what is copied is only this group’s', async () => {
+    markPaid();
+    db.prepare(`UPDATE settlements SET batch_id = 'b-1', batch_of = 2 WHERE id = 's-cash'`).run();
+    expect(createRepo(db).settlement('s-cash')).toMatchObject({ batchId: 'b-1', batchOf: 2 });
+    createRepo(db).undoSettlement('s-cash', 'm-goa-om');
+    const after = await read('g-goa');
+    expect(after.problems).toEqual([]);
+    const copied = after.settlements.find((s) => s.id === 's-cash');
+    expect(copied).toMatchObject({ status: 'undone', amount: 500 });
+    expect(Object.keys(copied!).filter((key) => key.startsWith('batch'))).toEqual([]);
+  });
+
+  it('never publishes what two friends share outside every group: nobody would have the key to it', async () => {
+    await ledger.tick();
+    const published = relay.events.length;
+    // As POST /pairs makes one, with a spend, a change to it, a payment and its undoing: one of everything.
+    const repo = createRepo(db);
+    const now = new Date().toISOString();
+    repo.insertGroup({ ...repo.group('g-goa')!, id: 'g-two', name: 'Yash & Om', pair: true, createdByMemberId: 'm-two-yash' });
+    for (const name of ['Yash', 'Om']) repo.appendMember({ id: `m-two-${name.toLowerCase()}`, groupId: 'g-two', displayName: name, status: 'ghost' });
+    addExpense('g-two', 'e-two', 200);
+    const chaiForTwo = repo.expense('e-two')!;
+    repo.updateExpense({ ...chaiForTwo, description: 'Chai for two' }, chaiForTwo, 'm-two-yash');
+    repo.insertSettlement({
+      id: 's-two', groupId: 'g-two', fromMemberId: 'm-two-om', toMemberId: 'm-two-yash', amount: 100, currency: 'INR',
+      rail: 'manual', status: 'manually_confirmed', createdAt: now, updatedAt: now,
+    });
+    expect(repo.undoSettlement('s-two', 'm-two-om')).toBe(true);
+    expect(ledger.sync()).toBe(0);
+    await ledger.tick();
+    expect(relay.events).toHaveLength(published);
+    expect(ledger.backup('g-two')).toMatchObject({ entries: 0, published: 0 });
+
+    // The groups go on being written down.
+    markPaid();
+    expect(ledger.sync()).toBe(1);
+  });
+
   it('writes down a payment undone before it ever was, as paid and then undone', async () => {
     await ledger.tick();
     markPaid();
