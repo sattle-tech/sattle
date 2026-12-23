@@ -8,7 +8,7 @@
  * wifi will see all three.
  */
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -457,9 +457,10 @@ export function Popup({
   useBack(tapped ? () => onBack?.() : undefined, true);
   const close = useRef(onClose);
   close.current = onClose;
-  useEffect(() => {
-    // Whatever was being typed underneath is put away.
-    Keyboard.dismiss();
+  // Whatever was being typed underneath is put away.
+  useEffect(() => Keyboard.dismiss(), []);
+  // Listening by the time the card is on the screen, for a key pressed as soon as it's seen.
+  useLayoutEffect(() => {
     if (Platform.OS !== 'web') return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') close.current?.();
