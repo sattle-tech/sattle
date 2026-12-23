@@ -4,7 +4,7 @@ import { TIPS, createTips, parseTips, serializeTips, type TipStore } from './tip
 import { readTips, writeTips } from './tipsStore';
 
 /** Every tip seen, as the device keeps it. */
-const ALL_SEEN = '{"scanBill":true,"splitTour":true}';
+const ALL_SEEN = '{"scanBill":true,"scanCamera":true,"splitTour":true}';
 /** As an older version kept it, which had a tip of its own over the form as well. */
 const OLDER = '{"splitIntro":true,"splitTour":true}';
 
@@ -64,6 +64,23 @@ describe('createTips', () => {
     const putOff = createTips(fakeStore('{"splitIntro":true}').store);
     await putOff.read;
     expect(putOff.seen('splitTour')).toBe(false);
+  });
+
+  it('has what’s new to say to a device that had seen every tip before it', async () => {
+    for (const held of ['{"splitTour":true}', OLDER]) {
+      const { store, writes } = fakeStore(held);
+      const tips = createTips(store);
+      await tips.read;
+      expect(tips.seen('splitTour')).toBe(true);
+      expect(tips.seen('scanCamera')).toBe(false);
+      tips.markSeen('scanCamera');
+      // Kept with the rest, so the next launch has nothing to say.
+      await vi.waitFor(() => expect(writes).toHaveLength(1));
+      const next = createTips(fakeStore(writes[0]!).store);
+      await next.read;
+      expect(next.seen('scanCamera')).toBe(true);
+      expect(next.seen('splitTour')).toBe(true);
+    }
   });
 
   it('shows every tip when the device can’t say', async () => {

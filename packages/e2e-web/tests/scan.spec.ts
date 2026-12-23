@@ -1,6 +1,6 @@
 /**
  * Scanning a bill, on a phone that can: the camera on the group's screen, the
- * notice before the first scan, the camera's own screen, what's read onto Split
+ * tip that points at it once, the notice before the first scan, the camera's own screen, what's read onto Split
  * by item, and who had what. The scanner is a stand-in (src/scanner.ts) that hands back the words on
  * a bill as a phone's reader does, so reading them is the app's own.
  *
@@ -9,9 +9,10 @@
 
 import type { Page } from '@playwright/test';
 
-import { accountPage, back, button, expectDisabled, expenseForm, goToGroup, groupHeader, joinAs, openGroup } from '../src/actions';
-import { expect, test, type DeviceOptions, type Person } from '../src/fixtures';
+import { accountPage, back, button, createGroup, expectDisabled, expenseForm, goToGroup, groupHeader, joinAs, makeAccount, openGroup, skipTour } from '../src/actions';
+import { TIPS_SEEN, expect, test, type DeviceOptions, type Person } from '../src/fixtures';
 import { fetched, looks, pictureRead, share, showCode, taken, takePhoto } from '../src/scanner';
+import { startFromWidget } from '../src/widgets';
 
 /** ₹1,000 of food and drink, and 5% on it. */
 const DINNER = `
@@ -169,6 +170,120 @@ test.describe('The camera', () => {
     await expect(item(yash.page, 1)).toHaveValue('2 × Masala Dosa');
     // It had a name already.
     await expect(yash.page.getByText('Taxi · tap who had what', { exact: true })).toBeVisible();
+  });
+});
+
+/** The tip about the camera, by what a screen reader calls it, and the ring it draws around it. */
+const tip = (page: Page) => page.getByRole('dialog', { name: 'Scan a bill', exact: true });
+const spotlight = (page: Page) => page.locator('[data-coach="spotlight"]');
+/** What the device keeps of the tips it has seen. */
+const kept = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('sattle.tips') ?? '{}') as Record<string, boolean>);
+
+test.describe('The tip about the camera', () => {
+  const unseen = { scans: [{ bill: DINNER }], noticed: false, tipped: false };
+
+  test('comes up once for someone who’s had Sattle since before it could scan', async ({ person }) => {
+    const { page } = await scanning(person, unseen);
+    // All that was kept from before: they've been shown the rest.
+    expect(await kept(page)).toEqual(JSON.parse(TIPS_SEEN));
+    await expect(tip(page).getByText('Add an expense by scanning the bill', { exact: true })).toBeVisible();
+    // It's one thing, so there's one way on from it.
+    await expect(tip(page).getByRole('button')).toHaveText(['Got it']);
+    // Around the camera, and not what's beside it.
+    await expect(spotlight(page)).toBeVisible();
+    const [ring, icon] = [(await spotlight(page).boundingBox())!, (await camera(page).boundingBox())!];
+    expect(ring.x + ring.width / 2).toBeCloseTo(icon.x + icon.width / 2, 0);
+    expect(ring.y + ring.height / 2).toBeCloseTo(icon.y + icon.height / 2, 0);
+    expect(ring.width).toBeLessThan(icon.width + 16);
+
+    await tip(page).getByRole('button', { name: 'Got it' }).click();
+    await expect(tip(page)).toHaveCount(0);
+    await expect(groupHeader(page)).toBeVisible();
+    expect(await kept(page)).toEqual({ ...JSON.parse(TIPS_SEEN), scanCamera: true });
+
+    // Not on the way back to the group, nor the next time the app's opened.
+    await back(page);
+    await openGroup(page, 'Trip');
+    await page.waitForTimeout(1000);
+    await expect(tip(page)).toHaveCount(0);
+    await page.reload();
+    await openGroup(page, 'Trip');
+    await page.waitForTimeout(1000);
+    await expect(tip(page)).toHaveCount(0);
+  });
+
+  test('has the camera itself in its spotlight: a tap there is a scan', async ({ person }) => {
+    const { page } = await scanning(person, unseen);
+    await expect(spotlight(page)).toBeVisible();
+    await camera(page).click();
+    await expect(tip(page)).toHaveCount(0);
+    await button(page, 'Continue').click();
+    await takePhoto(page);
+    await expect(item(page, 1)).toHaveValue('2 × Masala Dosa');
+    expect(await kept(page)).toMatchObject({ scanCamera: true, scanBill: true });
+    await back(page);
+    await back(page);
+    await expect(groupHeader(page)).toBeVisible();
+    await page.waitForTimeout(1000);
+    await expect(tip(page)).toHaveCount(0);
+  });
+
+  test('is closed by the back button and by Escape, with the group still there', async ({ person }) => {
+    for (const leave of [(page: Page) => page.goBack(), (page: Page) => page.keyboard.press('Escape')]) {
+      const { page } = await scanning(person, unseen);
+      await expect(spotlight(page)).toBeVisible();
+      await leave(page);
+      await expect(tip(page)).toHaveCount(0);
+      await expect(groupHeader(page)).toBeVisible();
+      expect(await kept(page)).toMatchObject({ scanCamera: true });
+    }
+  });
+
+  test('waits for a group with a camera on it', async ({ person }) => {
+    const { page } = await person('Yash', {
+      scanner: unseen,
+      seed: async (api) => {
+        await api.seedGroup({ name: 'Office lunch', people: ['Dev'], currency: 'USD' });
+        await api.seedGroup({ name: 'Trip', people: ['Bob'] });
+      },
+    });
+    await openGroup(page, 'Office lunch');
+    await page.waitForTimeout(1000);
+    await expect(tip(page)).toHaveCount(0);
+    await back(page);
+    await openGroup(page, 'Trip');
+    await expect(tip(page)).toBeVisible();
+    await expect(spotlight(page)).toBeVisible();
+  });
+
+  test('is on the first group of someone new, and the tour of the form comes after it', async ({ device }) => {
+    const { page } = await device({ toured: false, tips: false, getPaidDone: false, scanner: unseen });
+    await page.goto('/');
+    await makeAccount(page, 'Yash', { toured: false });
+    await skipTour(page);
+    await createGroup(page, { name: 'Trip', people: ['Bob'], simplifyDebts: false });
+    await expect(spotlight(page)).toBeVisible();
+    await tip(page).getByRole('button', { name: 'Got it' }).click();
+    await button(page, 'Add expense').click();
+    await expect(page.getByRole('dialog', { name: 'How splitting works', exact: true })).toBeVisible();
+    await expect(tip(page)).toHaveCount(0);
+  });
+
+  test('isn’t in the way of a scan the widget was tapped for, or needed after it', async ({ person }) => {
+    const { page } = await person('Yash', {
+      scanner: { ...unseen, noticed: true },
+      seed: async (api) => {
+        await api.seedGroup({ name: 'Trip', people: ['Bob'] });
+      },
+    });
+    await startFromWidget(page, 'Scan bill');
+    await expect(shutter(page)).toBeEnabled();
+    await expect(tip(page)).toHaveCount(0);
+    await close(page).click();
+    await expect(groupHeader(page)).toBeVisible();
+    await page.waitForTimeout(1000);
+    await expect(tip(page)).toHaveCount(0);
+    expect(await kept(page)).toMatchObject({ scanCamera: true });
   });
 });
 

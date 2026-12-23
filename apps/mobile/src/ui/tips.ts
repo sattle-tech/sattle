@@ -4,11 +4,17 @@
  *
  *   splitTour    on Add expense: who paid, leaving someone out, and the
  *                other ways to split, in turn.
+ *   scanCamera   on a group kept in rupees, on a phone that can scan: that the
+ *                camera there makes an expense of a bill (GroupDetailScreen).
  *   scanBill     before the first scan of a bill: that it's new, and gets
  *                things wrong (bill/useBillScan.tsx).
  *
+ * Each is kept by itself, and goes by nothing else a device has been shown, so
+ * the tip about something new comes up for people who've had the app all along.
+ *
  * Seen means dealt with: Skip or Got it on the tour, or anything else that
- * ends it once it's up, and Continue on the one before a scan. Someone who
+ * ends it once it's up, and Continue on the one before a scan. The camera's is
+ * seen too once the camera's been used, tip or no tip. Someone who
  * closes the app halfway through gets it again, as with the tour at first
  * launch.
  *
@@ -28,13 +34,13 @@ import { useSyncExternalStore } from 'react';
 
 import { readTips, writeTips } from './tipsStore';
 
-export type Tip = 'splitTour' | 'scanBill';
+export type Tip = 'splitTour' | 'scanCamera' | 'scanBill';
 
 /**
  * Every tip the app has. A new one goes here, and in the browser tests' "seen" (packages/e2e-web/src/fixtures.ts)
- * if it shows in a browser by itself. scanBill doesn't: a browser has no scanner.
+ * if it shows in a browser by itself. The two about scanning don't: a browser has no scanner.
  */
-export const TIPS: readonly Tip[] = ['splitTour', 'scanBill'];
+export const TIPS: readonly Tip[] = ['splitTour', 'scanCamera', 'scanBill'];
 
 /**
  * The names kept as seen, from what was stored. Anything unreadable is
@@ -56,7 +62,7 @@ export function parseTips(raw: string | null): string[] {
     .map(([tip]) => tip);
 }
 
-/** `{"scanBill":true,"splitTour":true}`: each one seen, in name order. */
+/** `{"scanBill":true,"scanCamera":true,"splitTour":true}`: each one seen, in name order. */
 export const serializeTips = (seen: Iterable<string>) =>
   JSON.stringify(Object.fromEntries([...new Set(seen)].sort().map((tip) => [tip, true])));
 

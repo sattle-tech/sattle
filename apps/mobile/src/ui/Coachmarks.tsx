@@ -3,7 +3,7 @@
  * dimmed; the thing itself shows through a hole in the dim, ringed in the
  * accent; and a card says what it's for, with an arrow drawn from the card
  * to the hole, so there's no doubt which thing the words mean. A tour is a
- * few of these in a row, with Skip, Back and Next.
+ * few of these in a row, with Skip, Back and Next. One by itself has Got it.
  *
  * What shows through the hole is the real thing, not a picture of it: a tap
  * in the hole reaches it, so a step can ask for a tap and see it done. A tap
@@ -85,6 +85,8 @@ export interface Coachmark {
    */
   target: React.RefObject<React.ComponentRef<typeof View> | null>;
   title: string;
+  /** A word over the title: "New". */
+  tag?: string;
   body?: string;
   /** Short lines under the body, each led by a word in bold, like the ways to split. */
   lines?: ReadonlyArray<{ lead: string; text: string }>;
@@ -331,7 +333,7 @@ export function Coachmarks({ steps, at, onAt, onEnd, scroller, delay = 0, onShow
   // iOS has no live regions: each step, and what was done in it, is said aloud instead.
   useEffect(() => {
     if (Platform.OS === 'ios' && current) {
-      AccessibilityInfo.announceForAccessibility([step.title, step.body].filter(Boolean).join('. '));
+      AccessibilityInfo.announceForAccessibility([step.tag, step.title, step.body].filter(Boolean).join('. '));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current, index]);
@@ -419,6 +421,7 @@ export function Coachmarks({ steps, at, onAt, onEnd, scroller, delay = 0, onShow
               {index + 1} of {steps.length}
             </Text>
           )}
+          {!!step.tag && <Text style={s.tag}>{step.tag}</Text>}
           <Text style={s.title} accessibilityRole="header">
             {step.title}
           </Text>
@@ -439,7 +442,7 @@ export function Coachmarks({ steps, at, onAt, onEnd, scroller, delay = 0, onShow
             </View>
           )}
           <View style={s.footer}>
-            <Pill label="Skip" variant="soft" accessibilityLabel="Skip the guide" onPress={() => onEnd('skipped')} />
+            {steps.length > 1 && <Pill label="Skip" variant="soft" accessibilityLabel="Skip the guide" onPress={() => onEnd('skipped')} />}
             <View style={{ flex: 1 }} />
             {index > 0 && <Pill label="Back" accessibilityLabel="Previous tip" onPress={() => onAt?.(index - 1)} />}
             {last ? (
@@ -599,6 +602,7 @@ const useStyles = makeStyles((color) => ({
     ...shadow,
   },
   count: { ...type.caption, color: color.inkFaint },
+  tag: { ...type.caption, fontWeight: '600', color: color.accent },
   title: { ...type.heading, color: color.ink },
   body: { ...type.body, color: color.inkMuted },
   lines: { gap: space.xs + 2 },
