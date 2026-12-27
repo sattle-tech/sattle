@@ -137,7 +137,7 @@ Category 5 Part 2 of the US Export Administration Regulations leaves out cryptog
 >
 > Share links (sattle.tech/g/…) open a page in the browser for people without the app, and open the app for people who have it.
 >
-> Reporting a problem: Account, Report a bug. It takes up to five screenshots, which someone picks from their photos, and the reply shows in the app.
+> Reporting a problem: Account, Report a bug. It takes up to four screenshots, which someone picks from their photos, and the reply shows in the app.
 >
 > Account deletion: Account, Delete account.
 

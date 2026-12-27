@@ -1,6 +1,6 @@
 /**
  * Report a bug, and Send feedback, at the bottom of Account: what they want
- * to say, up to five screenshots, and Send. Under it, what they've sent
+ * to say, up to four screenshots, and Send. Under it, what they've sent
  * before and what it was answered (feedback.ts in @sattle/core). An answer
  * also comes up as a popup when the app opens (MessageHost); reading it here
  * counts as having seen it.
@@ -162,8 +162,10 @@ function Form({ kind, onSent }: { kind: FeedbackKind; onSent: () => void }) {
           >
             <View style={[s.picture, s.addTile]}>
               {adding ? <ActivityIndicator color={color.inkMuted} /> : <Glyph name="photo" ink={color.inkMuted} />}
+              {/* In the tile, not beside it, so it and three screenshots are one row on a narrow phone. */}
+              {pictures.length > 0 && <Text style={s.count}>{`${pictures.length} of ${FEEDBACK_LIMITS.pictures}`}</Text>}
             </View>
-            <Text style={s.addText}>{pictures.length === 0 ? 'Add screenshots' : `${pictures.length} of ${FEEDBACK_LIMITS.pictures}`}</Text>
+            {pictures.length === 0 && <Text style={s.addText}>Add screenshots</Text>}
           </Pressable>
         )}
       </View>
@@ -220,8 +222,9 @@ const useStyles = makeStyles((color) => ({
     backgroundColor: color.ink,
   },
   add: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  addTile: { alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderStyle: 'dashed', borderColor: color.lineStrong },
+  addTile: { alignItems: 'center', justifyContent: 'center', gap: 2, borderWidth: 1, borderStyle: 'dashed', borderColor: color.lineStrong },
   addText: { ...type.label, color: color.inkMuted },
+  count: { ...type.caption, color: color.inkMuted },
   thanks: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.sm, paddingTop: space.sm },
   thanksText: { ...type.heading, color: color.ink },
   body: { ...type.body, color: color.ink },

@@ -86,12 +86,12 @@ describe('sending a report', () => {
     }
   });
 
-  it('takes five screenshots, each a JPEG of a size, on their own report, within a day of it', async () => {
+  it('takes four screenshots, each a JPEG of a size, on their own report, within a day of it', async () => {
     const { call, send, riya, account } = await setup();
     const { id } = (await send(riya.token)).body;
     const put = (n: number, body: unknown, token = riya.token) => call('PUT', `/me/feedback/${id}/pictures/${n}`, body, token);
-    expect((await put(4, { jpeg: jpeg() })).status).toBe(200);
-    expect((await put(5, { jpeg: jpeg() })).status).toBe(400);
+    expect((await put(3, { jpeg: jpeg() })).status).toBe(200);
+    expect((await put(4, { jpeg: jpeg() })).status).toBe(400);
     expect((await put(0, { jpeg: Buffer.from('<svg onload="alert(1)"/>').toString('base64') })).status).toBe(400);
     expect((await put(0, { jpeg: 'not base64!' })).status).toBe(400);
     expect((await put(0, { jpeg: jpeg(FEEDBACK_LIMITS.pictureBytes - 4) })).status).toBe(200);

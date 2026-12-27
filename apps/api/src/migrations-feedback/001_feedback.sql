@@ -16,7 +16,7 @@ CREATE TABLE reports (
 );
 CREATE INDEX reports_by_user ON reports (user_id, created_at);
 
--- Screenshots, by where each comes in the report: 0 to 4. Sent again, one replaces itself.
+-- Screenshots, by where each comes in the report: 0 to 3. Sent again, one replaces itself.
 CREATE TABLE pictures (
   report_id    TEXT NOT NULL REFERENCES reports (id) ON DELETE CASCADE,
   position     INTEGER NOT NULL,

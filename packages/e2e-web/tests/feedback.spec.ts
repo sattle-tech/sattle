@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { FeedbackReport } from '@sattle/core';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 import { accountPage, button, expectDisabled, tab } from '../src/actions';
 import type { Api } from '../src/api';
@@ -42,7 +42,7 @@ test('a bug, with screenshots, is sent and listed, and the admin site has it all
   await page.getByPlaceholder('What went wrong?').fill('Save does nothing');
   await addScreenshots(page, 2);
   await expect(shots(page)).toHaveCount(2);
-  await expect(page.getByText('2 of 5', { exact: true })).toBeVisible();
+  await expect(page.getByText('2 of 4', { exact: true })).toBeVisible();
   await button(page, 'Send').click();
   await expect(page.getByText('Sent. Thank you.')).toBeVisible();
   await expect(page.getByText('Save does nothing', { exact: true })).toBeVisible();
@@ -61,17 +61,22 @@ test('a bug, with screenshots, is sent and listed, and the admin site has it all
   await expect(page.getByText('Save does nothing', { exact: true })).toHaveCount(0);
 });
 
-test('takes five screenshots and no more, and one can be taken off again', async ({ person }) => {
+test('takes four screenshots and no more, in one row, and one can be taken off again', async ({ person }) => {
   const { page } = await person('Yash');
+  await page.setViewportSize({ width: 360, height: 780 });
   await accountPage(page, 'Send feedback');
-  await addScreenshots(page, 7);
-  await expect(shots(page)).toHaveCount(5);
-  await expect(page.getByText('Only 5 screenshots fit.')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Add screenshots', exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Remove screenshot 2', exact: true }).click();
+  await addScreenshots(page, 6);
   await expect(shots(page)).toHaveCount(4);
+  await expect(page.getByText('Only 4 screenshots fit.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add screenshots', exact: true })).toHaveCount(0);
+  const top = async (at: Locator) => Math.round((await at.boundingBox())!.y);
+  const row = await top(shots(page).first());
+  expect(await top(shots(page).last())).toBe(row);
+  await page.getByRole('button', { name: 'Remove screenshot 2', exact: true }).click();
+  await expect(shots(page)).toHaveCount(3);
+  expect(await top(page.getByRole('button', { name: 'Add screenshots', exact: true }))).toBe(row);
   await addScreenshots(page, 1);
-  await expect(shots(page)).toHaveCount(5);
+  await expect(shots(page)).toHaveCount(4);
 });
 
 test('a screenshot that didn’t get through is sent again with Send, as the same report', async ({ api, person }) => {

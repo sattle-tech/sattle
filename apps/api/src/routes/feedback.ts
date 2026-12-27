@@ -88,7 +88,7 @@ export function feedbackRoutes(
   });
 
   /**
-   * One of its screenshots, by where it comes: 0 to 4. Sending the same one
+   * One of its screenshots, by where it comes: 0 to 3. Sending the same one
    * again replaces it, so a retry after a lost answer adds nothing.
    *   past everyone's FEEDBACK_DAILY_PICTURE_BYTES → 429 conflict
    */

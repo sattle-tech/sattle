@@ -1,6 +1,6 @@
 /**
  * Bugs and feedback, sent from Account. Someone writes what happened, adds up
- * to five screenshots, and it's kept by the API in a database of its own
+ * to four screenshots, and it's kept by the API in a database of its own
  * (feedback.db) for the admin site, which can answer. The answer goes to that
  * person alone: as a popup the next time their app opens, the way the admin
  * site's messages do (messages.ts), and under what they sent, from then on.
@@ -14,7 +14,7 @@ export type FeedbackKind = (typeof FEEDBACK_KINDS)[number];
 export const FEEDBACK_LIMITS = {
   text: 2000,
   /** Screenshots on one report. */
-  pictures: 5,
+  pictures: 4,
   /** Each, as the JPEG the app makes of it. In base64, with the JSON around it, that stays under 1 MB. */
   pictureBytes: 700 * 1024,
   reply: 1000,
