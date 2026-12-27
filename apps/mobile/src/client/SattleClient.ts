@@ -17,6 +17,8 @@ import type {
   Debt,
   Expense,
   ExpenseInput,
+  Feedback,
+  FeedbackInput,
   Group,
   GroupGuestView,
   GroupLink,
@@ -384,6 +386,17 @@ export interface SattleClient {
   linkNostr(event: unknown): Promise<User>;
   /** Unlinks the account's Nostr key. Answers the User. */
   unlinkNostr(): Promise<User>;
+
+  /**
+   * Sends a bug or feedback, then its screenshots (JPEGs in base64), in
+   * order. Throws if any of it didn't get there. Pass the same
+   * `idempotencyKey` to try again: it's still one report.
+   */
+  sendFeedback(input: FeedbackInput, pictures: readonly string[], idempotencyKey?: string): Promise<void>;
+  /** What this account has sent, newest first, with what each was answered. */
+  getFeedback(): Promise<Feedback[]>;
+  /** They've read a reply to them, so it isn't put up again. */
+  sawReply(replyId: string): Promise<void>;
 }
 
 export function newIdempotencyKey(): string {

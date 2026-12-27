@@ -12,6 +12,11 @@
  * server, beyond the usage record's "message shown", "message tapped" and
  * "message closed".
  *
+ * Someone signed in is also sent the answers to what they've reported
+ * (feedback.ts in @sattle/core), which are for them alone. Those are shown
+ * only fresh from the server and never kept on the device, where the next
+ * account to sign in would find them.
+ *
  * Nothing here imports React Native, so it runs under vitest.
  */
 
@@ -57,23 +62,28 @@ export function parseSaved(raw: string | null): SavedMessages {
 /** Keeps the records of the messages still sent, and of the most recently shown of the rest. */
 export function serializeSaved({ messages, seen }: SavedMessages): string {
   const current = new Set(messages.map((m) => m.id));
+  const forAnyone = messages.filter((m) => !m.replyTo);
   const kept = Object.entries(seen)
     .sort(([a, x], [b, y]) => Number(current.has(b)) - Number(current.has(a)) || (y.lastShownAt ?? 0) - (x.lastShownAt ?? 0))
     .slice(0, SEEN_KEPT);
-  return JSON.stringify({ messages, seen: Object.fromEntries(kept) });
+  return JSON.stringify({ messages: forAnyone, seen: Object.fromEntries(kept) });
 }
 
-/** What the server has for this app now. Throws when it can't be asked. */
+/** What the server has for this app now, and with an account's token, for that account. Throws when it can't be asked. */
 export async function fetchMessages(
   apiUrl: string,
   { platform, version }: Pick<MessageAudience, 'platform' | 'version'>,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  token: string | null = null
 ): Promise<AppMessageView[]> {
   const query = new URLSearchParams({ platform, ...(version ? { version } : {}) });
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
-    const res = await fetchImpl(`${apiUrl}/messages?${query}`, { signal: controller.signal });
+    const res = await fetchImpl(`${apiUrl}/messages?${query}`, {
+      signal: controller.signal,
+      ...(token ? { headers: { authorization: `Bearer ${token}` } } : {}),
+    });
     if (!res.ok) throw new Error(`messages: ${res.status}`);
     const body = (await res.json()) as { messages?: AppMessageView[] };
     return Array.isArray(body.messages) ? body.messages : [];
@@ -104,7 +114,8 @@ export class MessageBook {
 
   /**
    * Asks for the latest list and keeps it. False when the server couldn't be
-   * asked (offline, or it's down): the last list stands.
+   * asked (offline, or it's down): the last list stands, but for replies,
+   * which may be another account's by now.
    */
   async refresh(fetchList: () => Promise<AppMessageView[]>): Promise<boolean> {
     try {
@@ -114,6 +125,7 @@ export class MessageBook {
       this.write();
       return true;
     } catch {
+      this.saved = { ...this.saved, messages: this.saved.messages.filter((m) => !m.replyTo) };
       return false;
     }
   }
@@ -146,6 +158,11 @@ export class MessageBook {
   /** Its action button was tapped. */
   tapped(id: string, now = Date.now()) {
     this.note(id, noteTapped(this.saved.seen[id], now));
+  }
+
+  /** Replies closed here that the server still sends: it wasn't told, or didn't hear. */
+  closedReplies(): string[] {
+    return this.saved.messages.filter((m) => m.replyTo && this.saved.seen[m.id]?.tappedAt !== undefined).map((m) => m.id);
   }
 
   /** What it has done here, for tests and for a message's own screen. */

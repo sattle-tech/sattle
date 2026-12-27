@@ -18,6 +18,7 @@
         "CFBundleDisplayName": "Sattle",
         "LSApplicationQueriesSchemes": ["tez", "gpay", "phonepe", "paytmmp", "credpay", "bhim", "sbiyono", "navipay"],
         "NSCameraUsageDescription": "The app uses the camera to scan a bill and fill in its items and prices for you, or to scan a group's QR code. The photo isn't sent anywhere or kept.",
+        "NSPhotoLibraryUsageDescription": "The app gets only the photos you choose: a bill to read, or screenshots to send with a bug report. It never sees the rest.",
         "CFBundleDocumentTypes": [
           {
             "CFBundleTypeName": "Bill",
@@ -60,6 +61,7 @@
       "./plugins/withIosReleaseSigning",
       "./plugins/withIosWidgets",
       ["expo-secure-store", { "faceIDPermission": false }],
+      ["expo-image-picker", { "microphonePermission": false }],
       ["expo-navigation-bar", { "enforceContrast": false }],
       [
         "expo-build-properties",

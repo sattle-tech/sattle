@@ -40,6 +40,7 @@ import {
   type Expense,
   type ExpenseChange,
   type ExpenseInput,
+  type Feedback,
   type Group,
   type GroupGuestView,
   type GroupChange,
@@ -1621,6 +1622,19 @@ export class MockClient implements SattleClient {
     return this.call(() => {
       throw new SattleError('invalid_input', 'The demo has no account to delete. Reload to start it over.');
     });
+  }
+
+  /** The demo has no server to send it to, so Account doesn't offer it there. */
+  sendFeedback(): Promise<void> {
+    return this.call(() => {
+      throw new SattleError('invalid_input', 'The demo has nobody to send that to.');
+    });
+  }
+  getFeedback(): Promise<Feedback[]> {
+    return this.call(() => []);
+  }
+  sawReply(): Promise<void> {
+    return this.call(() => undefined);
   }
 }
 

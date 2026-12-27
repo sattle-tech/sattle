@@ -37,6 +37,10 @@
  * comes back to the front and every RECALL_CHECK_MS while it's open, since
  * it's the one thing here nobody can get past.
  *
+ * An answer to something they reported (feedback.ts in @sattle/core) comes the
+ * same way, as a popup for them alone, at each open until it's closed. Closing
+ * it tells the server, which is how the admin site knows it was seen.
+ *
  * Shown, tapped and closed go to the usage record ("message shown" and so
  * on, with the message's id), which is how the admin site counts them.
  */
@@ -47,9 +51,10 @@ import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area
 
 import { OPEN_AFTER_AWAY_MS, type AppMessageView } from '@sattle/core';
 
+import { readToken } from '../account/tokenStore';
 import { analytics } from '../analytics/analytics';
 import { appPlatform, appVersion } from '../appInfo';
-import { API_URL, isMock } from '../react/SattleProvider';
+import { API_URL, isMock, useClient } from '../react/SattleProvider';
 import { Button, Glyph, Popup } from '../ui/primitives';
 import { makeStyles, radius, shadow, space, type, useColors } from '../ui/theme';
 import { MessageBook, fetchMessages } from './messages';
@@ -62,7 +67,9 @@ let book: MessageBook | null = null;
 const theBook = () =>
   (book ??= new MessageBook({ read: readMessages, write: writeMessages }, { platform: appPlatform, version: appVersion }));
 
-const askServer = () => fetchMessages(API_URL, { platform: appPlatform, version: appVersion });
+/** As whoever is signed in, for what's been answered to them. A token that can't be read leaves what's for everyone. */
+const askServer = async () =>
+  fetchMessages(API_URL, { platform: appPlatform, version: appVersion }, fetch, await readToken().catch(() => null));
 
 /** One that's up, as the latest list has it, or null once it's no longer sent to this app. */
 const stillUp = (up: AppMessageView | null) => (up ? (theBook().current(up.id) ?? null) : null);
@@ -107,6 +114,7 @@ export const useMessageUp = () => useContext(PopupUp);
 
 export function MessageHost({ children, held = false }: { children: React.ReactNode; held?: boolean }) {
   const insets = useSafeAreaInsets();
+  const client = useClient();
   // What's due, kept while `held`, and on screen otherwise.
   const [popupDue, setPopup] = useState<AppMessageView | null>(null);
   const [bannerDue, setBanner] = useState<AppMessageView | null>(null);
@@ -127,6 +135,7 @@ export function MessageHost({ children, held = false }: { children: React.ReactN
           // another. Unless the admin site has taken it back since, and then what's due takes its place.
           setPopup((up) => stillUp(up) ?? due.popup ?? null);
           setBanner((up) => stillUp(up) ?? due.banner ?? null);
+          for (const id of theBook().closedReplies()) client.sawReply(id).catch(() => {});
         });
     };
     open();
@@ -142,7 +151,7 @@ export function MessageHost({ children, held = false }: { children: React.ReactN
       live = false;
       sub.remove();
     };
-  }, []);
+  }, [client]);
 
   // A popup that can't be closed keeps asking whether it's still meant to be up (see the top).
   const blocking = popupDue && !popupDue.dismissible ? popupDue.id : null;
@@ -188,6 +197,11 @@ export function MessageHost({ children, held = false }: { children: React.ReactN
   };
   const dismiss = (m: AppMessageView, close: () => void) => {
     record('message closed', m);
+    if (m.replyTo) {
+      theBook().tapped(m.id);
+      // Not told now, it's told at the next open.
+      client.sawReply(m.id).catch(() => {});
+    }
     close();
   };
 

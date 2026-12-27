@@ -1,6 +1,6 @@
 /**
  * SQLite via node:sqlite — no native build step, a file on disk for each of
- * three databases:
+ * four databases:
  *
  *   core        sattle.db: accounts, groups, expenses, payments. The one
  *               that can't be lost, and the one backed up.
@@ -12,6 +12,10 @@
  *               going with it.
  *   messages    messages.db: what the admin site has to say to everyone
  *               using the app (messages.ts).
+ *   feedback    feedback.db: the bugs and feedback people send, their
+ *               screenshots, and what they were answered (feedback.ts).
+ *               Not backed up: a few screenshots outweigh everything in
+ *               the core, and every backup is a whole copy.
  *
  * Each one's schema lives in its own folder of NNN_name.sql files, applied in
  * order and recorded in that database's schema_migrations. Add a new file for
@@ -31,7 +35,7 @@ import { carryOverClaims } from './carryOverClaims';
 
 export type Db = DatabaseSync;
 
-export type DbKind = 'core' | 'analytics' | 'messages';
+export type DbKind = 'core' | 'analytics' | 'messages' | 'feedback';
 
 /**
  * What has to happen, in code, just before a migration runs, in the same
@@ -46,6 +50,7 @@ const MIGRATIONS: Record<DbKind, string> = {
   core: fileURLToPath(new URL('./migrations', import.meta.url)),
   analytics: fileURLToPath(new URL('./migrations-analytics', import.meta.url)),
   messages: fileURLToPath(new URL('./migrations-messages', import.meta.url)),
+  feedback: fileURLToPath(new URL('./migrations-feedback', import.meta.url)),
 };
 
 export function openDb(path: string, kind: DbKind = 'core'): Db {

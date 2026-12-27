@@ -60,6 +60,7 @@ export default defineConfig({
         DATABASE_PATH: ':memory:',
         ANALYTICS_DATABASE_PATH: ':memory:',
         MESSAGES_DATABASE_PATH: ':memory:',
+        FEEDBACK_DATABASE_PATH: ':memory:',
         ADMIN_TOKEN,
         SEED: 'false',
         DEMO_USER_ID: '',

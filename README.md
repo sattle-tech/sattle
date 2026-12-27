@@ -61,7 +61,8 @@ npm run db:reset -w @sattle/api   # wipe the API database; it reseeds on next st
 | `DATABASE_PATH` | `data/sattle.db` | SQLite file for accounts, groups, expenses and payments, relative to `apps/api` |
 | `ANALYTICS_DATABASE_PATH` | `data/analytics.db` | SQLite file for how the app is used. See [Usage statistics](#usage-statistics) |
 | `MESSAGES_DATABASE_PATH` | `data/messages.db` | SQLite file for the admin site's messages. See [Messages](#messages) |
-| `ADMIN_TOKEN` | unset | what the admin site sends to `/admin/messages`. Unset, or under 32 characters, and those routes aren't there. `openssl rand -hex 32` |
+| `FEEDBACK_DATABASE_PATH` | `data/feedback.db` | SQLite file for the bugs and feedback people send, with their screenshots. See [Feedback](#feedback) |
+| `ADMIN_TOKEN` | unset | what the admin site sends to `/admin/messages` and `/admin/feedback`. Unset, or under 32 characters, and those routes aren't there. `openssl rand -hex 32` |
 | `SEED` | `false` | `true` loads the demo fixtures into an empty database. Leave unset in production |
 | `DEMO_USER_ID` | `u-yash` | requests without a bearer token act as this user. **Dev only** |
 | `CORS_ORIGIN` | `http://localhost:8081` | comma-separated, `*` when empty |
@@ -92,6 +93,7 @@ packages/core/src/           @sattle/core: pure, no I/O, imported by both app an
   nostrLedger.ts             Reading a group's ledger back from Nostr events with its backup key. Imported as @sattle/core/nostrLedger, so only what reads it pulls in nostr-tools.
   analytics.ts               What the app reports of how it is used: the event and batch shapes, and the limits the server holds a batch to.
   messages.ts                The admin site's messages: who each is for (platforms, versions, times) and how often a device shows it.
+  feedback.ts                Bugs and feedback from the app: the shapes, the limits, and a reply as the message the app puts up.
   fixtures.ts                Seed data covering all three member states.
   ledger.test.ts             Run before touching ledger.ts.
 
@@ -104,16 +106,18 @@ packages/e2e-web/            @sattle/e2e-web: the web app in a browser against t
 apps/api/src/                @sattle/api: Hono + node:sqlite
   server.ts                  Boot, env, and the payment backend choice.
   app.ts                     Assembly: CORS, auth, errors, route modules.
-  routes/                    One module per owner: groups, settlements, payLinks, groupLinks, joining, wallet, ledger, history, upi, analytics, sync, messages.
+  routes/                    One module per owner: groups, settlements, payLinks, groupLinks, joining, wallet, ledger, history, upi, analytics, sync, messages, feedback.
   middleware.ts              Auth (with the public /s/, /g/, /join/, /analytics/ and /messages prefixes), idempotency, and the request log.
   messageStore.ts            The admin site's messages, in messages.db.
+  feedbackStore.ts           Bugs, feedback, their screenshots and the replies, in feedback.db.
   settlementRules.ts         Debt cap and in-progress checks every settle route shares.
   groupRules.ts              Who may change or remove what: expenses, members, groups, accounts.
   repo.ts                    Row ↔ domain mapping. Only domain types leave it.
-  db.ts                      The three databases (sattle.db, analytics.db, messages.db), their migration runner, and seeding.
+  db.ts                      The four databases (sattle.db, analytics.db, messages.db, feedback.db), their migration runner, and seeding.
   migrations/                sattle.db's NNN_name.sql, applied in order. Add files; never edit merged ones.
   migrations-analytics/      analytics.db's, the same way.
   migrations-messages/       messages.db's, the same way.
+  migrations-feedback/       feedback.db's, the same way.
   payments.ts                Payment seam, and SimulatedPayments for dev and demos.
   payments/lightning.ts      Real payments: invoices on the payee's NWC wallet or Lightning address, confirmed by lookup, LUD-21 verify or proof.
   nwc.ts                     NIP-47 client: get_info, make_invoice, lookup_invoice.
@@ -157,6 +161,9 @@ apps/mobile/                 @sattle/mobile: Expo
       words.ts               What Split by item says about it all.
       invite.ts              A group's link in a QR code on the picture.
       typedBill.ts           For the tests: a bill typed out, as the words a phone would find on it.
+    feedback/
+      pictures.ts            Choosing screenshots with the phone's own picker, or the browser's.
+      shrink.ts              Making one small enough to send. The rule, under vitest.
     messages/
       messages.ts            The admin site's messages on this device: asking at each open, the last list for offline, what each has done here. Runs under vitest.
       MessageHost.tsx        Puts them on screen: a popup in the middle, a banner along the top.
@@ -223,6 +230,7 @@ apps/mobile/                 @sattle/mobile: Expo
       InvoicePanel.tsx       The invoice: Open your wallet, a QR code, copying it, and how long it has left.
       UpiPanel.tsx           What to pay over UPI: the ID, a QR code on the web, and the button that opens a UPI app.
       AccountPages.tsx       The pages under Account: UPI ID, Lightning wallet and address, currencies, sign-in key, Nostr, the trust disclosure, deleting.
+      FeedbackPage.tsx       Account, Report a bug and Send feedback: the words, up to five screenshots, and what was sent before with its replies.
       ActivityScreen.tsx     Every group's expenses, their edits and removals, and payments, newest first, with what each did for you.
       TabBar.tsx             Groups, Activity, Account: a floating capsule, Liquid Glass on iPhone, solid on Android and the web.
       FaqScreen.tsx          Behind that FAQ: how getting paid, confirming, UPI, scanning a bill, the links and the account work, for the ways to pay the reader uses.
@@ -230,7 +238,7 @@ apps/mobile/                 @sattle/mobile: Expo
       JoinScreen.tsx         The /join/<token> page: which group it is, who you are, and asking to join.
       GroupGuestScreen.tsx   The /g/<token> page, where the shared link lands: the whole group, read-only, Lightning, UPI and Mark as paid on each debt, and Join.
       GroupSettingsScreen.tsx  Manage: rename the group, simplify its debts or not, its link, its Nostr backup (copy the key, read it back), leave it, delete it.
-      AccountScreen.tsx      Who you're signed in as, and every setting as a row that opens its page: get paid, preferences, sign-in, about.
+      AccountScreen.tsx      Who you're signed in as, and every setting as a row that opens its page: get paid, preferences, sign-in, about, feedback.
       OnboardingScreen.tsx   Once you're in: three screens on how it works, shown once.
       tourStore.ts           Whether this device has been shown them. SecureStore on native, localStorage on web.
       tips.ts                The one-time tips (the split guide, the camera on a group, the notice before the first scan), and which this device has seen.
@@ -642,6 +650,28 @@ The admin site (`sattle-tech/Admin-portal`) can put a message in front of everyo
 
 `/admin/messages` (`GET`, `POST`, `PUT /:id`, `DELETE /:id`) is the admin site's, with `ADMIN_TOKEN` as a bearer token. The site sends it from its server, never a browser. Without `ADMIN_TOKEN`, or with one under 32 characters (the server warns), the routes aren't there. The API is on the open internet, so nginx can also refuse `/admin/` from anywhere but the VM itself: the admin site calls `http://127.0.0.1:3100`.
 
+### Feedback
+
+**Account**, at the bottom, has **Report a bug** and **Send feedback**: what someone wants to say and up to five screenshots (`ui/FeedbackPage.tsx`). The admin site lists them under Feedback, where a report can be answered, marked done or deleted. They're kept in `feedback.db` (`FEEDBACK_DATABASE_PATH`); the shapes and limits are `feedback.ts` in `@sattle/core`.
+
+- **What's sent.** The words, the kind, the platform and app version, and the install and session ids the usage record goes by, so the admin site can link to what they did just before. The words go first and each screenshot after, in a request of its own, so a report still arrives when its screenshots can't.
+- **Screenshots.** Chosen in the phone's own picker, which gives the app those and no others, so there's no permission to ask for. The app makes each a JPEG of at most 700 KB (`feedback/shrink.ts`), which leaves behind where and when a photo was taken. The server takes nothing but a JPEG, and only the admin token reads one back.
+- **A reply** goes to that one person. `GET /messages` puts it ahead of everyone's messages when the request carries their sign-in token, and the app shows it as a popup until they tap **Got it**. It's under the report on the page too, and seeing it there counts. A reply is never saved on the device, and the admin site shows when it was seen.
+- **Limits.** An account can send 20 reports a day. All accounts together can send 100 MB of screenshots a day (`FEEDBACK_DAILY_PICTURE_BYTES`), since the disk is shared with every settlement; past that, reports still arrive, without theirs. A report takes screenshots for 24 hours after it's sent.
+- **Deleting an account** deletes what it sent, screenshots and replies included.
+- **The stores.** The privacy policy says all this, and what the stores are told has to match: [App Privacy](docs/APP_STORE.md#app-privacy) for Apple, and **Photos** and **Other user-generated content** on Play's Data safety form, collected, encrypted in transit, for app functionality, and optional.
+
+`/me/feedback` is the app's: `POST` sends a report, `PUT /:id/pictures/:n` a screenshot, `GET` lists their own, and `POST /replies/:id/seen` says one was read. `/admin/feedback` is the admin site's, with `ADMIN_TOKEN`: `GET`, `GET /:id`, `GET /:id/pictures/:n`, `POST /:id/replies`, `PUT /:id` (`{ done }`) and `DELETE /:id`.
+
+nginx takes 64 KB in a request, which no screenshot fits in, so the API's site on the VM needs a rule for that one route **before this is deployed**, or reports arrive without their screenshots. It goes beside `location /`, with the same `proxy_` lines inside:
+
+```nginx
+location ~ ^/me/feedback/[^/]+/pictures/[0-9]$ {
+    client_max_body_size 1m;
+    # the proxy_pass and proxy_set_header lines from location /
+}
+```
+
 ### Deploying
 
 Both halves run on one Oracle VM behind nginx:
@@ -660,7 +690,7 @@ The server's config lives in `~/sattle/apps/api/.env` on the VM, not in git. For
 
 ### Backups
 
-What can't be lost is one SQLite file, `apps/api/data/sattle.db`: accounts, groups, expenses and payments. `npm run db:backup -w @sattle/api` copies it into `apps/api/data/backups/` with `VACUUM INTO`, which gives a consistent copy while the server keeps running and writing, and the admin site's messages, `messages.db`, beside it. Copies are named `sattle-<time>-<kind>[-<note>].db` and `messages-<time>-<kind>[-<note>].db`, and each name and kind keeps its newest few: 14 `daily`, 20 `deploy`, 10 `manual`. A server with no database yet has nothing to copy, and that isn't an error. `analytics.db` is a log, and isn't copied.
+What can't be lost is one SQLite file, `apps/api/data/sattle.db`: accounts, groups, expenses and payments. `npm run db:backup -w @sattle/api` copies it into `apps/api/data/backups/` with `VACUUM INTO`, which gives a consistent copy while the server keeps running and writing, and the admin site's messages, `messages.db`, beside it. Copies are named `sattle-<time>-<kind>[-<note>].db` and `messages-<time>-<kind>[-<note>].db`, and each name and kind keeps its newest few: 14 `daily`, 20 `deploy`, 10 `manual`. A server with no database yet has nothing to copy, and that isn't an error. `analytics.db` is a log, and isn't copied. Nor is `feedback.db`: every copy is of the whole file, and its screenshots would fill the disk with them.
 
 Migration 030 dropped the old usage log from `sattle.db`. Its pages went to SQLite's free list, which later writes reuse, so the file stays its size until a `VACUUM`. To shrink it, once, with a backup taken first and the server stopped: `sudo systemctl stop sattle && sqlite3 apps/api/data/sattle.db 'VACUUM' && sudo systemctl start sattle`.
 

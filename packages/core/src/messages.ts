@@ -102,7 +102,10 @@ export interface AppMessage extends MessageInput {
 }
 
 /** What the app is sent: everything but the admin site's own name for it. */
-export type AppMessageView = Omit<AppMessage, 'name'>;
+export type AppMessageView = Omit<AppMessage, 'name'> & {
+  /** Set on an answer to something this person reported: the report's id (feedback.ts). Theirs alone, so it's never kept on the device. */
+  replyTo?: string;
+};
 
 export const toMessageView = ({ name: _, ...view }: AppMessage): AppMessageView => view;
 

@@ -1,6 +1,7 @@
 import type { User } from '@sattle/core';
 
 import type { Db } from './db';
+import type { FeedbackStore } from './feedbackStore';
 import type { NostrLedger } from './nostrLedger';
 import type { LnurlClient } from './lnurl';
 import type { NwcApi } from './nwc';
@@ -22,6 +23,8 @@ export interface Ctx {
   db: Db;
   /** analytics.db: how the app is used. Never part of a transaction on `db`, which is another file. */
   analyticsDb: Db;
+  /** feedback.db: what people have reported, and the replies. Another file too, so never part of a transaction on `db`. */
+  feedback: FeedbackStore;
   repo: Repo;
   payments: PaymentBackend;
   wallets: WalletStore;

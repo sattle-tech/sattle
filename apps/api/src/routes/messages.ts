@@ -5,16 +5,13 @@
  * keep from anyone: the app asks for it at every open. It answers with the
  * live messages for the platform and version the app says it is, inside
  * their times (showsFor); how often each shows, and only once someone is in
- * the app, is the app's business.
+ * the app, is the app's business. Someone signed in is also sent what they've
+ * been answered to something they reported and haven't closed yet
+ * (feedback.ts), which nobody else is.
  *
  * /admin/messages is the admin site's: list, make, change and delete them.
- * It needs ADMIN_TOKEN (AppDeps.adminToken), sent as a bearer token by the
- * site's server, never by a browser. Without one set, the routes aren't
- * there at all (404): a server that hasn't been given a token can't have one
- * guessed.
+ * It needs ADMIN_TOKEN (adminOnly in middleware.ts).
  */
-
-import { timingSafeEqual } from 'node:crypto';
 
 import { Hono } from 'hono';
 import { z } from 'zod';
@@ -27,12 +24,13 @@ import {
   SattleError,
   compareVersions,
   parseVersion,
+  replyMessage,
   showsFor,
   toMessageView,
   type MessageInput,
 } from '@sattle/core';
 
-import type { AppEnv } from '../context';
+import type { AppEnv, Ctx } from '../context';
 import { parse } from '../http';
 import type { MessageStore } from '../messageStore';
 
@@ -109,32 +107,24 @@ const Audience = z.object({
   version: z.string().trim().max(MESSAGE_LIMITS.version).optional(),
 });
 
-/** Whether `given` is the admin token, without the time it takes saying how much of it was right. */
-function sameToken(given: string, token: string) {
-  const a = Buffer.from(given);
-  const b = Buffer.from(token);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
-
-export function messageRoutes(messages: MessageStore, { adminToken }: { adminToken?: string }) {
+export function messageRoutes({ repo, feedback }: Pick<Ctx, 'repo' | 'feedback'>, messages: MessageStore) {
   const r = new Hono<AppEnv>();
 
-  /** Public. `{ messages }`: the live ones for this platform and version now, newest first. */
+  /**
+   * Public. `{ messages }`: the live ones for this platform and version now, newest first. With a
+   * bearer token for a live account, the replies waiting for that account come before them. A token
+   * the server doesn't know gets what anyone does.
+   */
   r.get('/messages', (c) => {
     const audience = parse(Audience, { platform: c.req.query('platform'), version: c.req.query('version') || undefined });
     const now = Date.now();
     const shown = messages.all().filter((m) => showsFor(m, { ...audience, now }));
     c.header('Cache-Control', 'no-store');
-    return c.json({ messages: shown.map(toMessageView) });
-  });
-
-  r.use('/admin/*', async (c, next) => {
-    if (!adminToken) throw new SattleError('not_found', 'Not found.');
-    const header = c.req.header('authorization') ?? '';
-    if (!header.startsWith('Bearer ') || !sameToken(header.slice(7), adminToken)) {
-      throw new SattleError('unauthorized', 'That isn’t the admin token.');
-    }
-    await next();
+    // Auth doesn't look on a public route.
+    const header = c.req.header('authorization');
+    const user = header?.startsWith('Bearer ') ? repo.userByToken(header.slice(7)) : undefined;
+    const replies = user ? feedback.unseen(user.id).map(({ report, reply }) => replyMessage(report, reply)) : [];
+    return c.json({ messages: [...replies, ...shown.map(toMessageView)] });
   });
 
   /** Every message, newest first, live or not. */

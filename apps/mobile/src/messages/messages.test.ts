@@ -58,6 +58,24 @@ describe('MessageBook', () => {
     expect(updated.popup).toBeUndefined();
   });
 
+  it('puts a reply up until it’s closed, fresh from the server only, and never keeps it on the device', async () => {
+    const store = memory();
+    const book = new MessageBook(store, { platform: 'android', version: '1.3.0' });
+    const reply = message({ id: 're-1', replyTo: 'fb-1', title: 'About the bug you reported', body: 'Fixed, thank you', frequency: 'until_tapped', versionBelow: undefined });
+    const list = async () => [reply, message({ frequency: 'every_open', priority: -1 })];
+    expect((await book.open(list, NOW)).popup?.id).toBe('re-1');
+    book.shown('re-1', NOW);
+    expect(store.text).not.toContain('Fixed, thank you');
+    // Not closed yet: up again at the next open, but not from memory when the server can't be asked.
+    expect((await book.open(offline, NOW + 1)).popup?.id).toBe('msg-update');
+    expect((await book.open(list, NOW + 2)).popup?.id).toBe('re-1');
+    expect(book.closedReplies()).toEqual([]);
+    book.tapped('re-1', NOW + 3);
+    // Still sent, so the server never heard it was closed: it's told again, and it doesn't come up.
+    expect((await book.open(list, NOW + 4)).popup?.id).toBe('msg-update');
+    expect(book.closedReplies()).toEqual(['re-1']);
+  });
+
   it('keeps a tap, so one meant until tapped stops', async () => {
     const store = memory();
     const book = new MessageBook(store, { platform: 'android', version: '1.3.0' });
@@ -152,6 +170,16 @@ describe('fetchMessages', () => {
     }) as unknown as typeof fetch;
     expect(await fetchMessages('https://api.example', { platform: 'android', version: '1.3.0' }, ok)).toHaveLength(1);
     expect(asked).toBe('https://api.example/messages?platform=android&version=1.3.0');
+
+    // Signed in, it says who's asking, for what's been answered to them. Signed out, it says nothing.
+    const said: (HeadersInit | undefined)[] = [];
+    const heard = (async (_url: string, init?: RequestInit) => {
+      said.push(init?.headers);
+      return new Response('{"messages":[]}', { status: 200 });
+    }) as unknown as typeof fetch;
+    await fetchMessages('https://api.example', { platform: 'web' }, heard, 'token-1');
+    await fetchMessages('https://api.example', { platform: 'web' }, heard, null);
+    expect(said).toEqual([{ authorization: 'Bearer token-1' }, undefined]);
 
     const down = (async () => new Response('{}', { status: 503 })) as unknown as typeof fetch;
     await expect(fetchMessages('https://api.example', { platform: 'web' }, down)).rejects.toThrow('503');

@@ -17,6 +17,8 @@ import {
   type Debt,
   type Expense,
   type ExpenseInput,
+  type Feedback,
+  type FeedbackInput,
   type Group,
   type GroupGuestView,
   type GroupLink,
@@ -71,6 +73,9 @@ class TimedOut extends SattleError {
  * allows it about 20 s (apps/api nwc.ts), so the app waits longer than that.
  */
 const WALLET_TIMEOUT_MS = 40_000;
+
+/** A screenshot is up to a megabyte, going up, which a phone on a poor connection is slow at. */
+const PICTURE_TIMEOUT_MS = 60_000;
 
 /** What a group page sends to pay part of a debt: nothing, for all of it, which is what the server takes it as. */
 const partBody = (amount: number | undefined) => (amount === undefined ? undefined : { amount });
@@ -491,6 +496,20 @@ export class ApiClient implements SattleClient {
 
   async replaceSignInKey(idempotencyKey = newIdempotencyKey()) {
     return (await this.request<{ token: string }>('POST', '/me/token', undefined, idempotencyKey)).token;
+  }
+
+  async sendFeedback(input: FeedbackInput, pictures: readonly string[], idempotencyKey = newIdempotencyKey()) {
+    const { id } = await this.request<{ id: string }>('POST', '/me/feedback', input, idempotencyKey);
+    // One after another: all at once, on a slow connection, none might make it in time.
+    for (const [n, jpeg] of pictures.entries()) {
+      await this.request('PUT', `/me/feedback/${encodeURIComponent(id)}/pictures/${n}`, { jpeg }, undefined, {}, PICTURE_TIMEOUT_MS);
+    }
+  }
+  getFeedback() {
+    return this.request<Feedback[]>('GET', '/me/feedback');
+  }
+  async sawReply(replyId: string) {
+    await this.request('POST', `/me/feedback/replies/${encodeURIComponent(replyId)}/seen`);
   }
 
   /**

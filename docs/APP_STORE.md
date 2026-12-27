@@ -89,16 +89,18 @@ Answers for App Store Connect's App Privacy section, from what the app and serve
 | Financial Info: Payment Info | Your UPI ID, Lightning address and wallet connection | App Functionality |
 | Financial Info: Other Financial Info | Expenses, balances, payments and their invoices and proofs | App Functionality |
 | User Content: Other User Content | Group names and expense descriptions | App Functionality |
+| User Content: Photos or Videos | Screenshots someone adds to a bug report or feedback | App Functionality |
+| User Content: Customer Support | What someone writes in a bug report or feedback, and the replies | App Functionality |
 | Identifiers: User ID | The account and its sign-in key, and a linked Nostr public key | App Functionality |
 | Identifiers: Device ID | The random installation ID the app makes (`analytics/deviceStore`) | Analytics |
 | Usage Data: Product Interaction | Screens shown, buttons pressed, the app opening and going to the background | Analytics |
 | Diagnostics: Other Diagnostic Data | Error messages shown on screen | Analytics |
 
-Not collected: email, phone number, physical address, contacts, location, photos, health, browsing or search history, sensitive info, crash logs, the advertising identifier.
+Not collected: email, phone number, physical address, contacts, location, health, browsing or search history, sensitive info, crash logs, the advertising identifier.
 
 The update check (`src/updates/appStore.ts`) asks Apple's public lookup for the newest version, naming the bundle ID and the phone's region. Paying by UPI asks the same lookup for the UPI apps' icons (`src/upi/launchUpi.ios.ts`), naming every app on the list whichever are installed, so it says nothing about the phone. Both go to Apple and nothing of them reaches Sattle, so they aren't collected data, but the privacy policy names them under section 4.
 
-Scanning a bill uses the camera, or a photo or PDF that's chosen or shared, and iOS's own text reader (`modules/bill-scanner`). All of it happens on the phone and the picture is deleted once it's read, so Photos stays under not collected. What reaches the server is the expense that's saved, as for any other, and in the usage record how the scan went, with nothing that was on the bill.
+Scanning a bill uses the camera, or a photo or PDF that's chosen or shared, and iOS's own text reader (`modules/bill-scanner`). All of it happens on the phone and the picture is deleted once it's read, so a bill adds nothing to Photos or Videos: only the screenshots above are. What reaches the server is the expense that's saved, as for any other, and in the usage record how the scan went, with nothing that was on the bill.
 
 Checking which UPI apps are installed (`canOpenURL`, for the schemes under `LSApplicationQueriesSchemes` in `app.json`) happens on the phone and isn't sent anywhere.
 
@@ -135,6 +137,8 @@ Category 5 Part 2 of the US Export Administration Regulations leaves out cryptog
 >
 > Share links (sattle.tech/g/…) open a page in the browser for people without the app, and open the app for people who have it.
 >
+> Reporting a problem: Account, Report a bug. It takes up to five screenshots, which someone picks from their photos, and the reply shows in the app.
+>
 > Account deletion: Account, Delete account.
 
 ## Things that would get a version turned down
@@ -143,5 +147,6 @@ Category 5 Part 2 of the US Export Administration Regulations leaves out cryptog
 - **A privacy policy behind the app.** New reporting, a new third party, or a new kind of data changes the policy, the table above, and App Store Connect's answers, in the same release.
 - **A wallet in the app.** Guideline 3.1.5 lets an app hold cryptocurrency only when its developer is enrolled as an organization. The planned `BreezWallet` would need that before it ships on iOS.
 - **A feature that calls itself a beta.** Guideline 2.2 turns down betas and tests. The notice before the first scan says that scanning is new and still unstable, and to check what it read. That's a fair warning about a finished feature, but it's the sentence a reviewer would point at, so nothing else should add to it.
+- **The photo library's purpose string.** It names both things a photo can be chosen for, a bill and a bug report's screenshots (`NSPhotoLibraryUsageDescription` in `app.json`). A third use changes it.
 - **The camera's purpose string.** It names both things the camera is for, a bill and a group's QR code (`NSCameraUsageDescription` in `app.json`). A third use changes it.
 - **Purpose strings for what isn't used.** `expo-secure-store` is told not to add a Face ID string (`faceIDPermission: false`), since the app doesn't use Face ID. A new native module may add others; check the built Info.plist.

@@ -12,6 +12,7 @@
  *   Sign-in       the sign-in key, and Nostr for someone who uses bitcoin or
  *                 has a key linked already
  *   About         the FAQ, what you're trusting, the privacy policy
+ *   Feedback      report a bug, or send feedback, and what came back
  *   Delete account, last, on its own
  *
  * Nothing on it is long: what each thing means is on its page, and how it
@@ -113,6 +114,13 @@ export function AccountScreen({ onOpen, onOpenFaq }: AccountScreenProps) {
         {row('trust')}
         <Row label="Privacy policy" external onPress={() => Linking.openURL(`${APP_URL}/privacy`)} />
       </Group>
+
+      {user && !isMock() && (
+        <Group label="Feedback">
+          {row('bug')}
+          {row('feedback')}
+        </Group>
+      )}
 
       {user && (
         <Card style={{ padding: 0 }}>

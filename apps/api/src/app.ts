@@ -17,6 +17,7 @@
  *   routes/analytics.ts    what the app reports of how it is used, kept in analytics.db for the admin site
  *   routes/sync.ts         GET /sync: everything the main screens show, in one answer the app keeps a copy of
  *   routes/messages.ts     the public GET /messages, and the admin site's /admin/messages, in messages.db
+ *   routes/feedback.ts     bugs and feedback from the app (/me/feedback), and the admin site's side (/admin/feedback), in feedback.db
  *   routes/assistant.ts    what Siri asks (/assistant/*, called from the app's Swift intents), and the default group
  */
 
@@ -28,8 +29,9 @@ import { ANALYTICS_HEADERS, SattleError } from '@sattle/core';
 import type { AppEnv, Ctx } from './context';
 import { openDb, type Db } from './db';
 import { STATUS } from './http';
+import { feedbackStore } from './feedbackStore';
 import { messageStore } from './messageStore';
-import { auth, requestLog } from './middleware';
+import { adminOnly, auth, requestLog } from './middleware';
 import { NostrLedger } from './nostrLedger';
 import { NwcClient, type NwcApi } from './nwc';
 import type { PaymentBackend } from './payments';
@@ -39,6 +41,7 @@ import { analyticsRoutes } from './routes/analytics';
 import { assistantRoutes } from './routes/assistant';
 import type { LnurlClient } from './lnurl';
 import { eventRoutes, type EventOptions } from './routes/events';
+import { feedbackRoutes } from './routes/feedback';
 import { groupRoutes } from './routes/groups';
 import { groupLinkRoutes } from './routes/groupLinks';
 import { historyRoutes } from './routes/history';
@@ -59,7 +62,9 @@ export interface AppDeps {
   analyticsDb?: Db;
   /** messages.db. The same. */
   messagesDb?: Db;
-  /** What the admin site sends to /admin/messages. Without it those routes aren't there. */
+  /** feedback.db. The same. */
+  feedbackDb?: Db;
+  /** What the admin site sends to every /admin/ route. Without it those routes aren't there. */
   adminToken?: string;
   payments: (repo: Repo, wallets: WalletStore) => PaymentBackend;
   /** Checks a receive address answers before it's saved; without it, any well-formed address is kept. */
@@ -76,6 +81,8 @@ export interface AppDeps {
   /** What POST /analytics/events keeps in a day, in bytes, in all and from one address; tests lower them. */
   analyticsDailyBytes?: number;
   analyticsAddressDailyBytes?: number;
+  /** Bytes of screenshots taken in over a day, from everyone; tests lower it. */
+  feedbackDailyPictureBytes?: number;
   /**
    * Keep a row in analytics_events for each request the server answers
    * (requestLog in middleware.ts). Off unless asked for (REQUEST_LOG=true):
@@ -95,6 +102,7 @@ export function createApp(deps: AppDeps) {
   const ctx: Ctx = {
     db: deps.db,
     analyticsDb,
+    feedback: feedbackStore(deps.feedbackDb ?? openDb(':memory:', 'feedback')),
     repo,
     wallets,
     nwc,
@@ -140,6 +148,8 @@ export function createApp(deps: AppDeps) {
   // Before auth, so a request turned away is a row too. Who asked is read once the answer is back.
   if (deps.requestLog) app.use('*', requestLog(analyticsDb, repo));
   app.use('*', auth(repo, deps.demoUserId));
+  // Ahead of every route, so none under /admin/ can be added without it: auth lets them all by.
+  app.use('/admin/*', adminOnly(deps.adminToken));
 
   // Public, so the app knows who it can offer to pay before anyone signs in.
   app.get('/health', (c) => c.json({ ok: true, payments: ctx.payments.mode ?? 'simulated' }));
@@ -157,7 +167,8 @@ export function createApp(deps: AppDeps) {
   app.route('/', analyticsRoutes(ctx, { dailyBytes: deps.analyticsDailyBytes, addressDailyBytes: deps.analyticsAddressDailyBytes }));
   app.route('/', syncRoutes(ctx));
   app.route('/', assistantRoutes(ctx));
-  app.route('/', messageRoutes(messageStore(messagesDb), { adminToken: deps.adminToken }));
+  app.route('/', messageRoutes(ctx, messageStore(messagesDb)));
+  app.route('/', feedbackRoutes(ctx, { dailyPictureBytes: deps.feedbackDailyPictureBytes }));
 
   return app;
 }

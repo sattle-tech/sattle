@@ -77,6 +77,8 @@ export type AccountRow =
   | 'Sign-in key'
   | 'Nostr'
   | 'What you’re trusting'
+  | 'Report a bug'
+  | 'Send feedback'
   | 'Delete account'
   | 'FAQ';
 

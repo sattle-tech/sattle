@@ -1,3 +1,5 @@
+import { timingSafeEqual } from 'node:crypto';
+
 import type { MiddlewareHandler } from 'hono';
 import { matchedRoutes } from 'hono/route';
 
@@ -15,7 +17,7 @@ import { newId, nowIso, type Repo } from './repo';
  * POST /join, and asking at POST /join-requests. Making or removing a group link isn't either:
  * /groups/:id/link.
  */
-// /admin/ isn't open to anyone: it checks the admin token itself (routes/messages.ts), not an account's.
+// /admin/ isn't open to anyone: adminOnly below checks the admin token, not an account's.
 const PUBLIC_PREFIXES = ['/health', '/s/', '/g/', '/join/', '/accounts', '/auth/', '/analytics/', '/messages', '/admin/'];
 
 /** Where a sign-in key is replaced. The one route an old key can reach, and only for a replay. */
@@ -42,6 +44,30 @@ export function auth(repo: Repo, demoUserId?: string): MiddlewareHandler<AppEnv>
     }
     if (!user) throw new SattleError('unauthorized', 'Sign in to continue.');
     c.set('user', user);
+    await next();
+  };
+}
+
+/** Whether `given` is the admin token, without the time it takes saying how much of it was right. */
+function sameToken(given: string, token: string) {
+  const a = Buffer.from(given);
+  const b = Buffer.from(token);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/**
+ * For every /admin/ route, which are the admin site's: the admin token
+ * (AppDeps.adminToken), sent as a bearer token by the site's server, never by
+ * a browser. Without one set the routes aren't there at all (404): a server
+ * that hasn't been given a token can't have one guessed.
+ */
+export function adminOnly(adminToken: string | undefined): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    if (!adminToken) throw new SattleError('not_found', 'Not found.');
+    const header = c.req.header('authorization') ?? '';
+    if (!header.startsWith('Bearer ') || !sameToken(header.slice(7), adminToken)) {
+      throw new SattleError('unauthorized', 'That isn’t the admin token.');
+    }
     await next();
   };
 }

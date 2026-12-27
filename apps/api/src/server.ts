@@ -30,9 +30,10 @@ if (problems.length > 0) {
 for (const warning of productionWarnings(env)) console.warn(`WARNING: ${warning}`);
 const port = num(env.PORT, 3000);
 const db = openDb(env.DATABASE_PATH ?? 'data/sattle.db');
-// How the app is used, and what the admin site has to say to everyone: files of their own (db.ts).
+// How the app is used, what the admin site has to say to everyone, and what people report: files of their own (db.ts).
 const analyticsDb = openDb(env.ANALYTICS_DATABASE_PATH ?? 'data/analytics.db', 'analytics');
 const messagesDb = openDb(env.MESSAGES_DATABASE_PATH ?? 'data/messages.db', 'messages');
+const feedbackDb = openDb(env.FEEDBACK_DATABASE_PATH ?? 'data/feedback.db', 'feedback');
 // Demo fixtures are opt-in, so a production database starts empty.
 if (env.SEED === 'true') seedIfEmpty(db);
 
@@ -78,6 +79,7 @@ const app = createApp({
   db,
   analyticsDb,
   messagesDb,
+  feedbackDb,
   adminToken: adminToken(env),
   ledger,
   demoUserId: env.DEMO_USER_ID || undefined,

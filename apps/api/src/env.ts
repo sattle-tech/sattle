@@ -31,7 +31,7 @@ export function productionWarnings(env: Record<string, string | undefined>): str
   // Anywhere, not only in production: a short token is one someone could guess.
   if (env.ADMIN_TOKEN && !adminToken(env)) {
     warnings.push(
-      `ADMIN_TOKEN is shorter than ${ADMIN_TOKEN_MIN} characters, so /admin/messages stays off. Make one with: openssl rand -hex 32`
+      `ADMIN_TOKEN is shorter than ${ADMIN_TOKEN_MIN} characters, so the /admin/ routes stay off. Make one with: openssl rand -hex 32`
     );
   }
   if (env.NODE_ENV !== 'production') return warnings;
@@ -46,7 +46,7 @@ export function productionWarnings(env: Record<string, string | undefined>): str
 export const ADMIN_TOKEN_MIN = 32;
 
 /**
- * What the admin site has to send to /admin/messages, or undefined to leave
+ * What the admin site has to send to the /admin/ routes, or undefined to leave
  * those routes off: unset, or too short to be safe (a warning says so above,
  * rather than a refusal to start that would take the app down over it).
  */
