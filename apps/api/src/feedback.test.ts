@@ -202,6 +202,26 @@ describe('answering one', () => {
   });
 });
 
+describe('the admin site’s list', () => {
+  it('is the newest 500 of what it asks for, so an old open report isn’t lost behind newer done ones', async () => {
+    const { call, send, riya, feedbackDb } = await setup();
+    const { id } = (await send(riya.token, { text: 'old and open' })).body;
+    const insert = feedbackDb.prepare('INSERT INTO reports (id, user_id, kind, text, created_at, done_at) VALUES (?, ?, ?, ?, ?, ?)');
+    for (let n = 0; n < 501; n++) insert.run(`fb-done-${n}`, riya.id, 'bug', `done ${n}`, new Date(Date.now() + 1000 + n).toISOString(), new Date().toISOString());
+    const list = async (query: string) => (await call<FeedbackReport[]>('GET', `/admin/feedback${query}`)).body;
+
+    expect((await list('?done=false')).map((r) => r.id)).toEqual([id]);
+    const done = await list('?done=true');
+    expect(done).toHaveLength(500);
+    expect(done[0]!.text).toBe('done 500');
+    expect(done.every((r) => r.doneAt)).toBe(true);
+    const all = await list('');
+    expect(all).toHaveLength(500);
+    expect(all.some((r) => r.id === id)).toBe(false);
+    expect((await call('GET', '/admin/feedback?done=maybe')).status).toBe(400);
+  });
+});
+
 describe('who can read them', () => {
   it('only the admin token, on every route, and none are there without one set', async () => {
     const { call, send, riya } = await setup();

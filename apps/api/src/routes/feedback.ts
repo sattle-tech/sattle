@@ -62,6 +62,7 @@ const ReportBody = z.object({
 const PictureBody = z.object({ jpeg: z.base64() });
 const ReplyBody = z.object({ text: z.string().trim().min(1).max(FEEDBACK_LIMITS.reply) });
 const DoneBody = z.object({ done: z.boolean() });
+const ListQuery = z.object({ done: z.stringbool({ truthy: ['true'], falsy: ['false'] }).optional() });
 
 /** The bytes every JPEG starts with. What the admin site is given is shown as a picture, so nothing else is taken. */
 const isJpeg = (b: Uint8Array) => b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
@@ -142,8 +143,8 @@ export function feedbackRoutes(
     return report;
   };
 
-  /** Everyone's, newest first. */
-  r.get('/admin/feedback', (c) => c.json(feedback.all().map(forAdmin)));
+  /** Everyone's, the newest 500: all of them, those marked done (`?done=true`), or those not (`?done=false`). */
+  r.get('/admin/feedback', (c) => c.json(feedback.all(parse(ListQuery, { done: c.req.query('done') }).done).map(forAdmin)));
 
   r.get('/admin/feedback/:id', (c) => c.json(forAdmin(found(c.req.param('id')))));
 

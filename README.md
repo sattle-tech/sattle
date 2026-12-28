@@ -663,7 +663,7 @@ The admin site (`sattle-tech/Admin-portal`) can put a message in front of everyo
 - **Deleting an account** deletes what it sent, screenshots and replies included.
 - **The stores.** The privacy policy says all this, and what the stores are told has to match: [App Privacy](docs/APP_STORE.md#app-privacy) for Apple, and **Photos** and **Other user-generated content** on Play's Data safety form, collected, encrypted in transit, for app functionality, and optional.
 
-`/me/feedback` is the app's: `POST` sends a report, `PUT /:id/pictures/:n` a screenshot, `GET` lists their own, and `POST /replies/:id/seen` says one was read. `/admin/feedback` is the admin site's, with `ADMIN_TOKEN`: `GET`, `GET /:id`, `GET /:id/pictures/:n`, `POST /:id/replies`, `PUT /:id` (`{ done }`) and `DELETE /:id`.
+`/me/feedback` is the app's: `POST` sends a report, `PUT /:id/pictures/:n` a screenshot, `GET` lists their own, and `POST /replies/:id/seen` says one was read. `/admin/feedback` is the admin site's, with `ADMIN_TOKEN`: `GET` (the newest 500, or of those marked done or not with `?done=true` or `?done=false`), `GET /:id`, `GET /:id/pictures/:n`, `POST /:id/replies`, `PUT /:id` (`{ done }`) and `DELETE /:id`.
 
 nginx takes 64 KB in a request, which no screenshot fits in, so the API's site on the VM needs a rule for that one route **before this is deployed**, or reports arrive without their screenshots. It goes beside `location /`, with the same `proxy_` lines inside:
 

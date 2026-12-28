@@ -49,6 +49,8 @@ export function feedbackStore(db: Db) {
     ),
     byId: db.prepare(`${report} WHERE r.id = ?`),
     all: db.prepare(`${report} ORDER BY r.created_at DESC LIMIT ${LISTED.all}`),
+    open: db.prepare(`${report} WHERE r.done_at IS NULL ORDER BY r.created_at DESC LIMIT ${LISTED.all}`),
+    done: db.prepare(`${report} WHERE r.done_at IS NOT NULL ORDER BY r.created_at DESC LIMIT ${LISTED.all}`),
     ofUser: db.prepare(`${report} WHERE r.user_id = ? ORDER BY r.created_at DESC LIMIT ${LISTED.mine}`),
     sentSince: db.prepare('SELECT COUNT(*) AS n FROM reports WHERE user_id = ? AND created_at > ?'),
     setDone: db.prepare('UPDATE reports SET done_at = ? WHERE id = ?'),
@@ -111,8 +113,8 @@ export function feedbackStore(db: Db) {
       const r = q.byId.get(id) as ReportRow | undefined;
       return r && toReport(r);
     },
-    /** Newest first, with what each was answered. */
-    all: () => (q.all.all() as ReportRow[]).map(toReport),
+    /** Newest first, with what each was answered. With `done`, only those marked done, or only those not: neither takes the other's room. */
+    all: (done?: boolean) => ((done === undefined ? q.all : done ? q.done : q.open).all() as ReportRow[]).map(toReport),
     /** One person's own, newest first, without what only the admin site needs. */
     ofUser: (userId: string): Feedback[] =>
       (q.ofUser.all(userId) as ReportRow[]).map(toReport).map(({ id, kind, text, pictures, createdAt, replies }) => ({
