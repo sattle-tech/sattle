@@ -62,6 +62,9 @@ function Form({ kind, onSent }: { kind: FeedbackKind; onSent: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
+  // Once their words are in and a screenshot isn't: the report they're on, and the screenshots it was sent with,
+  // in order. `pictures` is then what's left to send.
+  const [report, setReport] = useState<{ id: string; order: string[] } | null>(null);
   useUnsaved(Boolean(text.trim()) || pictures.length > 0);
 
   const room = FEEDBACK_LIMITS.pictures - pictures.length;
@@ -83,35 +86,74 @@ function Form({ kind, onSent }: { kind: FeedbackKind; onSent: () => void }) {
     }
   };
 
+  const done = () => {
+    setText('');
+    setPictures([]);
+    setReport(null);
+    setError(null);
+    setSent(true);
+  };
+
+  const remove = (p: Picture) => {
+    const left = pictures.filter((x) => x.id !== p.id);
+    if (report && left.length === 0) done();
+    else setPictures(left);
+  };
+
+  /**
+   * The words, once, and then the screenshots, one after another: all at once, on a slow connection,
+   * none might make it in time. Trying again once the words are in is for the screenshots that are
+   * left, on the same report, whichever of them they've taken off since.
+   */
   const send = async () => {
-    if (!text.trim() || busy || adding) return;
+    if ((!report && !text.trim()) || busy || adding) return;
     setBusy(true);
     setError(null);
+    let on = report;
+    const arrived = new Set<string>();
     try {
-      const input = { kind, text: text.trim(), platform: appPlatform, appVersion };
-      // The screenshots by name: tried again with the same ones, it's the same report.
-      await keys.run('feedback', { ...input, pictures: pictures.map((p) => p.id) }, (key) =>
-        client.sendFeedback(input, pictures.map((p) => p.jpeg), key)
-      );
-      setText('');
-      setPictures([]);
-      setSent(true);
-      onSent();
+      if (!on) {
+        const input = { kind, text: text.trim(), platform: appPlatform, appVersion };
+        const { id } = await keys.run('feedback', input, (key) => client.sendFeedback(input, key));
+        on = { id, order: pictures.map((p) => p.id) };
+      }
+      for (const p of pictures) {
+        await client.sendScreenshot(on.id, on.order.indexOf(p.id), p.jpeg);
+        arrived.add(p.id);
+      }
+      done();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Couldn’t send that. Try again.');
+      if (on) {
+        setText('');
+        setReport(on);
+        setPictures(pictures.filter((p) => !arrived.has(p.id)));
+      }
     } finally {
       setBusy(false);
+      if (on) onSent();
     }
   };
 
   if (sent) {
     return (
       <Card style={{ gap: space.md }}>
-        <View style={s.thanks} accessibilityRole="alert">
-          <Glyph name="check" ink={color.accent} weight={2.6} />
-          <Text style={s.thanksText}>Sent. Thank you.</Text>
-        </View>
+        <Arrived>Sent. Thank you.</Arrived>
         <Button label="Send another" variant="quiet" onPress={() => setSent(false)} />
+      </Card>
+    );
+  }
+
+  if (report) {
+    return (
+      <Card style={{ gap: space.md }}>
+        <Arrived>What you wrote was sent.</Arrived>
+        <View style={s.pictures}>
+          <Thumbs pictures={pictures} disabled={busy} onRemove={remove} />
+        </View>
+        {error && <Text style={s.error}>{error}</Text>}
+        <Button label={pictures.length === 1 ? 'Send screenshot' : 'Send screenshots'} variant="primary" busy={busy} onPress={send} />
+        <Button label="Skip" variant="quiet" disabled={busy} onPress={done} />
       </Card>
     );
   }
@@ -130,24 +172,7 @@ function Form({ kind, onSent }: { kind: FeedbackKind; onSent: () => void }) {
         multiline
       />
       <View style={s.pictures}>
-        {pictures.map((p, i) => (
-          <View key={p.id}>
-            <Image source={{ uri: pictureUri(p) }} style={s.picture} accessibilityLabel={`Screenshot ${i + 1}`} />
-            <Pressable
-              onPress={() => {
-                analytics.tap('Remove screenshot', { control: 'icon' });
-                setPictures((now) => now.filter((x) => x.id !== p.id));
-              }}
-              disabled={busy}
-              hitSlop={10}
-              style={s.remove}
-              accessibilityRole="button"
-              accessibilityLabel={`Remove screenshot ${i + 1}`}
-            >
-              <Glyph name="close" size={12} weight={3} ink={color.paper} />
-            </Pressable>
-          </View>
-        ))}
+        <Thumbs pictures={pictures} disabled={busy} onRemove={remove} />
         {room > 0 && (
           <Pressable
             onPress={() => {
@@ -173,6 +198,42 @@ function Form({ kind, onSent }: { kind: FeedbackKind; onSent: () => void }) {
       <Button label="Send" variant="primary" busy={busy} disabled={!text.trim() || adding} onPress={send} />
     </Card>
   );
+}
+
+/** What has got through, with a tick. */
+function Arrived({ children }: { children: string }) {
+  const color = useColors();
+  const s = useStyles();
+  return (
+    <View style={s.thanks} accessibilityRole="alert">
+      <Glyph name="check" ink={color.accent} weight={2.6} />
+      <Text style={s.thanksText}>{children}</Text>
+    </View>
+  );
+}
+
+/** The screenshots to send, each with a cross that takes it off. */
+function Thumbs({ pictures, disabled, onRemove }: { pictures: readonly Picture[]; disabled: boolean; onRemove: (p: Picture) => void }) {
+  const color = useColors();
+  const s = useStyles();
+  return pictures.map((p, i) => (
+    <View key={p.id}>
+      <Image source={{ uri: pictureUri(p) }} style={s.picture} accessibilityLabel={`Screenshot ${i + 1}`} />
+      <Pressable
+        onPress={() => {
+          analytics.tap('Remove screenshot', { control: 'icon' });
+          onRemove(p);
+        }}
+        disabled={disabled}
+        hitSlop={10}
+        style={s.remove}
+        accessibilityRole="button"
+        accessibilityLabel={`Remove screenshot ${i + 1}`}
+      >
+        <Glyph name="close" size={12} weight={3} ink={color.paper} />
+      </Pressable>
+    </View>
+  ));
 }
 
 /** One they sent: their words, when, and what came back. */

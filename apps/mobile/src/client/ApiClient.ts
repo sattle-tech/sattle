@@ -498,12 +498,11 @@ export class ApiClient implements SattleClient {
     return (await this.request<{ token: string }>('POST', '/me/token', undefined, idempotencyKey)).token;
   }
 
-  async sendFeedback(input: FeedbackInput, pictures: readonly string[], idempotencyKey = newIdempotencyKey()) {
-    const { id } = await this.request<{ id: string }>('POST', '/me/feedback', input, idempotencyKey);
-    // One after another: all at once, on a slow connection, none might make it in time.
-    for (const [n, jpeg] of pictures.entries()) {
-      await this.request('PUT', `/me/feedback/${encodeURIComponent(id)}/pictures/${n}`, { jpeg }, undefined, {}, PICTURE_TIMEOUT_MS);
-    }
+  sendFeedback(input: FeedbackInput, idempotencyKey = newIdempotencyKey()) {
+    return this.request<{ id: string }>('POST', '/me/feedback', input, idempotencyKey);
+  }
+  async sendScreenshot(reportId: string, place: number, jpeg: string) {
+    await this.request('PUT', `/me/feedback/${encodeURIComponent(reportId)}/pictures/${place}`, { jpeg }, undefined, {}, PICTURE_TIMEOUT_MS);
   }
   getFeedback() {
     return this.request<Feedback[]>('GET', '/me/feedback');

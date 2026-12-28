@@ -34,12 +34,21 @@ import { idempotency } from '../middleware';
 
 const DAY_MS = 86_400_000;
 
+const MB = 1024 * 1024;
+
 /**
- * Bytes of screenshots taken in over 24 hours, from everyone. Anyone can make
- * an account, so a limit for each isn't enough to keep the disk, which the
- * payments are on too, from being filled.
+ * Bytes of screenshots, so they can't fill the disk, which the payments are
+ * on too. Anyone can make an account, so a limit for each isn't enough.
  */
-export const FEEDBACK_DAILY_PICTURE_BYTES = 100 * 1024 * 1024;
+export const FEEDBACK_PICTURE_BYTES = {
+  /** From one account in 24 hours: a day of reports with four ordinary screenshots each, and no more of everyone's share. */
+  accountDay: 15 * MB,
+  /** From everyone in 24 hours. */
+  day: 100 * MB,
+  /** Kept in all. Past it, the oldest on reports marked done make room (FeedbackStore.makeRoom). */
+  total: 1024 * MB,
+};
+export type PictureBytes = typeof FEEDBACK_PICTURE_BYTES;
 
 /** How long after it's sent a report still takes screenshots: long enough to try again, not to change it later. */
 const PICTURES_FOR_MS = DAY_MS;
@@ -59,8 +68,9 @@ const isJpeg = (b: Uint8Array) => b.length > 3 && b[0] === 0xff && b[1] === 0xd8
 
 export function feedbackRoutes(
   { db, repo, feedback }: Ctx,
-  { dailyPictureBytes = FEEDBACK_DAILY_PICTURE_BYTES }: { dailyPictureBytes?: number } = {}
+  { pictureBytes }: { pictureBytes?: Partial<PictureBytes> } = {}
 ) {
+  const most = { ...FEEDBACK_PICTURE_BYTES, ...pictureBytes };
   const r = new Hono<AppEnv>();
   const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
   const gone = () => new SattleError('not_found', 'That report doesn’t exist.');
@@ -90,7 +100,8 @@ export function feedbackRoutes(
   /**
    * One of its screenshots, by where it comes: 0 to 3. Sending the same one
    * again replaces it, so a retry after a lost answer adds nothing.
-   *   past everyone's FEEDBACK_DAILY_PICTURE_BYTES → 429 conflict
+   *   past FEEDBACK_PICTURE_BYTES for the day, this account's or everyone's → 429 conflict
+   *   no room left, and nothing on a report marked done to make some → 429 conflict
    */
   r.put('/me/feedback/:id/pictures/:n{[0-9]}', sized, async (c) => {
     const report = feedback.get(c.req.param('id'));
@@ -100,8 +111,13 @@ export function feedbackRoutes(
     if (report.createdAt < ago(PICTURES_FOR_MS)) throw new SattleError('conflict', 'That report was sent too long ago to add to.');
     const jpeg = Buffer.from(parse(PictureBody, await c.req.json()).jpeg, 'base64');
     if (!isJpeg(jpeg)) throw new SattleError('invalid_input', 'That screenshot isn’t a JPEG.');
-    if (feedback.pictureBytesSince(ago(DAY_MS)) + jpeg.byteLength > dailyPictureBytes) {
-      return c.json({ code: 'conflict', message: 'No more screenshots can be taken today. What you wrote was sent.' }, 429);
+    const today = feedback.pictureBytesSince(ago(DAY_MS));
+    const theirs = feedback.pictureBytesSince(ago(DAY_MS), report.userId);
+    if (theirs + jpeg.byteLength > most.accountDay || today + jpeg.byteLength > most.day) {
+      return c.json({ code: 'conflict', message: 'No more screenshots can be taken today.' }, 429);
+    }
+    if (!feedback.makeRoom(jpeg.byteLength, most.total)) {
+      return c.json({ code: 'conflict', message: 'No more screenshots can be taken right now.' }, 429);
     }
     feedback.putPicture(report.id, n, jpeg);
     return c.json({ ok: true });

@@ -9,6 +9,7 @@
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { launchImageLibraryAsync } from 'expo-image-picker';
 
+import { forgetCopies } from './copies';
 import { shrink, type Size } from './shrink';
 
 export interface Picture {
@@ -55,10 +56,14 @@ export async function choosePictures(room: number): Promise<{ pictures: Picture[
   });
   if (picked.canceled) return { pictures: [], left: 0 };
   const pictures: Picture[] = [];
-  // One at a time: each is held whole in memory while it's drawn.
-  for (const asset of picked.assets.slice(0, room)) {
-    const jpeg = await shrink(asset, (size, quality) => drawn(asset.uri, size, quality)).catch(() => null);
-    if (jpeg) pictures.push({ id: `${Date.now()}-${made++}`, jpeg });
+  try {
+    // One at a time: each is held whole in memory while it's drawn.
+    for (const asset of picked.assets.slice(0, room)) {
+      const jpeg = await shrink(asset, (size, quality) => drawn(asset.uri, size, quality)).catch(() => null);
+      if (jpeg) pictures.push({ id: `${Date.now()}-${made++}`, jpeg });
+    }
+  } finally {
+    forgetCopies(picked.assets.map((a) => a.uri));
   }
   return { pictures, left: picked.assets.length - pictures.length };
 }

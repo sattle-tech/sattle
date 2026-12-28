@@ -5,20 +5,21 @@ import { FEEDBACK_LIMITS, type AppMessageView, type Feedback, type FeedbackRepor
 import { createApp } from './app';
 import { openDb } from './db';
 import { SimulatedPayments } from './payments';
+import type { PictureBytes } from './routes/feedback';
 
 const ADMIN = 'a'.repeat(64);
 
 /** The start of a JPEG, and then `size` bytes of nothing. */
 const jpeg = (size = 40, fill = 0) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(size, fill)]).toString('base64');
 
-async function setup({ adminToken = ADMIN as string | undefined, feedbackDailyPictureBytes = undefined as number | undefined } = {}) {
+async function setup({ adminToken = ADMIN as string | undefined, feedbackPictureBytes = {} as Partial<PictureBytes> } = {}) {
   const db = openDb(':memory:');
   const feedbackDb = openDb(':memory:', 'feedback');
   const app = createApp({
     db,
     feedbackDb,
     adminToken,
-    feedbackDailyPictureBytes,
+    feedbackPictureBytes,
     payments: (repo) => new SimulatedPayments(repo, { stepMs: 1, settleDelayMs: 1, rateFiatPerBtc: 9_000_000, alwaysFail: false }),
   });
   const raw = (method: string, path: string, body?: unknown, token: string | null = ADMIN, more: Record<string, string> = {}) =>
@@ -108,7 +109,7 @@ describe('sending a report', () => {
   });
 
   it('stops at a day’s worth from one account, and a day’s worth of screenshots from everyone', async () => {
-    const { call, send, riya, account } = await setup({ feedbackDailyPictureBytes: 100 });
+    const { call, send, riya, account } = await setup({ feedbackPictureBytes: { day: 100 } });
     let last = '';
     for (let i = 0; i < FEEDBACK_LIMITS.perDay; i++) last = (await send(riya.token)).body.id;
     expect((await send(riya.token)).status).toBe(429);
@@ -117,6 +118,40 @@ describe('sending a report', () => {
     expect(theirs.status).toBe(201);
     expect((await call('PUT', `/me/feedback/${last}/pictures/0`, { jpeg: jpeg(60) }, riya.token)).status).toBe(200);
     expect((await call('PUT', `/me/feedback/${theirs.body.id}/pictures/0`, { jpeg: jpeg(60) }, aman.token)).status).toBe(429);
+  });
+
+  it('gives one account a share of the day’s screenshots, and leaves the rest to others', async () => {
+    const { call, send, riya, account } = await setup({ feedbackPictureBytes: { accountDay: 100 } });
+    const put = async (token: string) => (await call('PUT', `/me/feedback/${(await send(token)).body.id}/pictures/0`, { jpeg: jpeg(60) }, token)).status;
+    expect(await put(riya.token)).toBe(200);
+    expect(await put(riya.token)).toBe(429);
+    expect(await put((await account('Aman')).token)).toBe(200);
+  });
+
+  it('when there’s no room left, takes the oldest screenshots off reports marked done, and never off an open one', async () => {
+    // Each is 64 bytes, so three fit.
+    const { call, send, riya } = await setup({ feedbackPictureBytes: { total: 200 } });
+    const put = async (id: string, n = 0) => (await call('PUT', `/me/feedback/${id}/pictures/${n}`, { jpeg: jpeg(60) }, riya.token)).status;
+    const report = async (text: string) => (await send(riya.token, { text })).body.id;
+    const kept = async () =>
+      Object.fromEntries((await call<FeedbackReport[]>('GET', '/admin/feedback')).body.map((r) => [r.text, r.pictures]));
+    const [open, done] = [await report('open'), await report('done')];
+    expect([await put(open), await put(done, 0), await put(done, 1)]).toEqual([200, 200, 200]);
+
+    // Nothing is done yet, so there's nothing to make room with. The words still arrive.
+    const next = await report('next');
+    expect(await put(next)).toBe(429);
+    expect(await kept()).toEqual({ open: 1, done: 2, next: 0 });
+
+    await call('POST', `/admin/feedback/${done}/replies`, { text: 'Fixed' });
+    await call('PUT', `/admin/feedback/${done}`, { done: true });
+    expect(await put(next)).toBe(200);
+    expect(await kept()).toEqual({ open: 1, done: 1, next: 1 });
+    expect(await put(next, 1)).toBe(200);
+    expect(await kept()).toEqual({ open: 1, done: 0, next: 2 });
+    expect(await put(next, 2)).toBe(429);
+    expect(await kept()).toEqual({ open: 1, done: 0, next: 2 });
+    expect((await call<FeedbackReport>('GET', `/admin/feedback/${done}`)).body).toMatchObject({ text: 'done', replies: [{ text: 'Fixed' }] });
   });
 });
 

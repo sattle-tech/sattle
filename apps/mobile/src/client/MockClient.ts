@@ -1625,10 +1625,13 @@ export class MockClient implements SattleClient {
   }
 
   /** The demo has no server to send it to, so Account doesn't offer it there. */
-  sendFeedback(): Promise<void> {
+  sendFeedback(): Promise<{ id: string }> {
     return this.call(() => {
       throw new SattleError('invalid_input', 'The demo has nobody to send that to.');
     });
+  }
+  sendScreenshot(): Promise<void> {
+    return this.call(() => undefined);
   }
   getFeedback(): Promise<Feedback[]> {
     return this.call(() => []);

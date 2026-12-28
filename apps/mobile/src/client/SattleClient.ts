@@ -387,12 +387,10 @@ export interface SattleClient {
   /** Unlinks the account's Nostr key. Answers the User. */
   unlinkNostr(): Promise<User>;
 
-  /**
-   * Sends a bug or feedback, then its screenshots (JPEGs in base64), in
-   * order. Throws if any of it didn't get there. Pass the same
-   * `idempotencyKey` to try again: it's still one report.
-   */
-  sendFeedback(input: FeedbackInput, pictures: readonly string[], idempotencyKey?: string): Promise<void>;
+  /** Sends a bug or feedback. Its id is where its screenshots go. */
+  sendFeedback(input: FeedbackInput, idempotencyKey?: string): Promise<{ id: string }>;
+  /** One of its screenshots, a JPEG in base64, by its place from 0. The same place again replaces it. */
+  sendScreenshot(reportId: string, place: number, jpeg: string): Promise<void>;
   /** What this account has sent, newest first, with what each was answered. */
   getFeedback(): Promise<Feedback[]>;
   /** They've read a reply to them, so it isn't put up again. */

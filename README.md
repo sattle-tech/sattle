@@ -164,6 +164,7 @@ apps/mobile/                 @sattle/mobile: Expo
     feedback/
       pictures.ts            Choosing screenshots with the phone's own picker, or the browser's.
       shrink.ts              Making one small enough to send. The rule, under vitest.
+      copies.native.ts       Deletes the copies that choosing them leaves in the app's cache.
     messages/
       messages.ts            The admin site's messages on this device: asking at each open, the last list for offline, what each has done here. Runs under vitest.
       MessageHost.tsx        Puts them on screen: a popup in the middle, a banner along the top.
@@ -654,10 +655,11 @@ The admin site (`sattle-tech/Admin-portal`) can put a message in front of everyo
 
 **Account**, at the bottom, has **Report a bug** and **Send feedback**: what someone wants to say and up to four screenshots (`ui/FeedbackPage.tsx`). The admin site lists them under Feedback, where a report can be answered, marked done or deleted. They're kept in `feedback.db` (`FEEDBACK_DATABASE_PATH`); the shapes and limits are `feedback.ts` in `@sattle/core`.
 
-- **What's sent.** The words, the kind, the platform and app version, and the install and session ids the usage record goes by, so the admin site can link to what they did just before. The words go first and each screenshot after, in a request of its own, so a report still arrives when its screenshots can't.
-- **Screenshots.** Chosen in the phone's own picker, which gives the app those and no others, so there's no permission to ask for. The app makes each a JPEG of at most 700 KB (`feedback/shrink.ts`), which leaves behind where and when a photo was taken. The server takes nothing but a JPEG, and only the admin token reads one back.
-- **A reply** goes to that one person. `GET /messages` puts it ahead of everyone's messages when the request carries their sign-in token, and the app shows it as a popup until they tap **Got it**. It's under the report on the page too, and seeing it there counts. A reply is never saved on the device, and the admin site shows when it was seen.
-- **Limits.** An account can send 20 reports a day. All accounts together can send 100 MB of screenshots a day (`FEEDBACK_DAILY_PICTURE_BYTES`), since the disk is shared with every settlement; past that, reports still arrive, without theirs. A report takes screenshots for 24 hours after it's sent.
+- **What's sent.** The words, the kind, the platform and app version, and the install and session ids the usage record goes by, so the admin site can link to what they did just before. The words go first and each screenshot after, in a request of its own, so a report still arrives when its screenshots can't. The page then says so, and Send is for the ones that are left, on the same report.
+- **Screenshots.** Chosen in the phone's own picker, which gives the app those and no others, so there's no permission to ask for. The app makes each a JPEG of at most 700 KB (`feedback/shrink.ts`), which leaves behind where and when a photo was taken, and deletes the copies that picking and shrinking leave in its cache (`feedback/copies.native.ts`). The server takes nothing but a JPEG, and only the admin token reads one back.
+- **A reply** goes to that one person. `GET /messages` sends it too when the request carries their sign-in token, and the app shows it as a popup until they tap **Got it**. It goes before any popup everyone is sent, except one that can't be closed. It's under the report on the page too, and seeing it there counts. A reply is never saved on the device, and the admin site shows when it was seen.
+- **Limits.** An account can send 20 reports a day, and 15 MB of screenshots. All accounts together can send 100 MB of screenshots a day, and 1 GB is kept in all, since the disk is shared with every settlement (`FEEDBACK_PICTURE_BYTES`). Past a day's limit, reports still arrive, without theirs. A report takes screenshots for 24 hours after it's sent.
+- **When the 1 GB is full,** the oldest screenshots on reports marked done are deleted to make room, as few as will do. Their words and replies stay. One on an open report is never deleted for this, so when everything left is open, new reports come without screenshots until some are marked done.
 - **Deleting an account** deletes what it sent, screenshots and replies included.
 - **The stores.** The privacy policy says all this, and what the stores are told has to match: [App Privacy](docs/APP_STORE.md#app-privacy) for Apple, and **Photos** and **Other user-generated content** on Play's Data safety form, collected, encrypted in transit, for app functionality, and optional.
 

@@ -41,7 +41,7 @@ import { analyticsRoutes } from './routes/analytics';
 import { assistantRoutes } from './routes/assistant';
 import type { LnurlClient } from './lnurl';
 import { eventRoutes, type EventOptions } from './routes/events';
-import { feedbackRoutes } from './routes/feedback';
+import { feedbackRoutes, type PictureBytes } from './routes/feedback';
 import { groupRoutes } from './routes/groups';
 import { groupLinkRoutes } from './routes/groupLinks';
 import { historyRoutes } from './routes/history';
@@ -81,8 +81,8 @@ export interface AppDeps {
   /** What POST /analytics/events keeps in a day, in bytes, in all and from one address; tests lower them. */
   analyticsDailyBytes?: number;
   analyticsAddressDailyBytes?: number;
-  /** Bytes of screenshots taken in over a day, from everyone; tests lower it. */
-  feedbackDailyPictureBytes?: number;
+  /** The most bytes of screenshots taken in and kept (FEEDBACK_PICTURE_BYTES); tests lower them. */
+  feedbackPictureBytes?: Partial<PictureBytes>;
   /**
    * Keep a row in analytics_events for each request the server answers
    * (requestLog in middleware.ts). Off unless asked for (REQUEST_LOG=true):
@@ -168,7 +168,7 @@ export function createApp(deps: AppDeps) {
   app.route('/', syncRoutes(ctx));
   app.route('/', assistantRoutes(ctx));
   app.route('/', messageRoutes(ctx, messageStore(messagesDb)));
-  app.route('/', feedbackRoutes(ctx, { dailyPictureBytes: deps.feedbackDailyPictureBytes }));
+  app.route('/', feedbackRoutes(ctx, { pictureBytes: deps.feedbackPictureBytes }));
 
   return app;
 }

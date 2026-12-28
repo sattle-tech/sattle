@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import type { FeedbackReport } from '@sattle/core';
 import type { Locator, Page } from '@playwright/test';
 
-import { accountPage, button, expectDisabled, tab } from '../src/actions';
+import { accountPage, button, confirm, expectDisabled, tab } from '../src/actions';
 import type { Api } from '../src/api';
 import { ADMIN_TOKEN, API_URL } from '../src/env';
 import { expect, test } from '../src/fixtures';
@@ -79,23 +79,66 @@ test('takes four screenshots and no more, in one row, and one can be taken off a
   await expect(shots(page)).toHaveCount(4);
 });
 
-test('a screenshot that didn’t get through is sent again with Send, as the same report', async ({ api, person }) => {
-  const { page, userId } = await person('Yash');
+/** A bug with three screenshots, sent, where the second and third can't get through until `mend`. */
+async function sentWithoutTwo(page: Page) {
   await accountPage(page, 'Report a bug');
   await page.getByPlaceholder('What went wrong?').fill('It lost my place');
-  await addScreenshots(page, 2);
-  await expect(shots(page)).toHaveCount(2);
-  let cut = 0;
-  await page.route('**/me/feedback/*/pictures/1', async (route) => {
-    if (route.request().method() === 'PUT' && cut++ === 0) await route.abort();
+  await addScreenshots(page, 3);
+  await expect(shots(page)).toHaveCount(3);
+  let cut = true;
+  await page.route(/\/me\/feedback\/[^/]+\/pictures\/[12]$/, async (route) => {
+    if (route.request().method() === 'PUT' && cut) await route.abort();
     else await route.continue();
   });
   await button(page, 'Send').click();
+  await expect(page.getByText('What you wrote was sent.')).toBeVisible();
   await expect(page.getByText(/Couldn’t reach the server/)).toBeVisible();
   await expect(shots(page)).toHaveCount(2);
-  await button(page, 'Send').click();
+  // It's listed already, and there's nothing left to type or to send twice.
+  await expect(page.getByText('It lost my place', { exact: true })).toBeVisible();
+  await expect(page.getByPlaceholder('What went wrong?')).toHaveCount(0);
+  return { mend: () => (cut = false) };
+}
+
+test('screenshots that didn’t get through are sent again by themselves, on the same report', async ({ api, person }) => {
+  const { page, userId } = await person('Yash');
+  const { mend } = await sentWithoutTwo(page);
+  // Taking one off is what used to make it a second report.
+  await page.getByRole('button', { name: 'Remove screenshot 1', exact: true }).click();
+  await expect(shots(page)).toHaveCount(1);
+  mend();
+  await button(page, 'Send screenshot').click();
   await expect(page.getByText('Sent. Thank you.')).toBeVisible();
+  await expect(page.getByText(/ · 2 screenshots$/)).toBeVisible();
   expect(await reportsFrom(api, userId)).toMatchObject([{ text: 'It lost my place', pictures: 2 }]);
+});
+
+test('screenshots that can’t get through can be left out', async ({ api, person }) => {
+  const { page, userId } = await person('Yash');
+  await sentWithoutTwo(page);
+  await button(page, 'Skip').click();
+  await expect(page.getByText('Sent. Thank you.')).toBeVisible();
+  await button(page, 'Send another').click();
+  await expect(page.getByPlaceholder('What went wrong?')).toHaveValue('');
+  await expect(shots(page)).toHaveCount(0);
+  await expect(page.getByText(/Couldn’t reach the server/)).toHaveCount(0);
+  expect(await reportsFrom(api, userId)).toMatchObject([{ text: 'It lost my place', pictures: 1 }]);
+});
+
+test('a new sign-in key isn’t the app being opened: an answer waits for the next open', async ({ api, person }) => {
+  const { page, api: mine } = await person('Yash');
+  const { id } = await mine.call<{ id: string }>('POST', '/me/feedback', { kind: 'bug', text: 'Save does nothing' });
+  await accountPage(page, 'Sign-in key');
+  await answer(api, id, 'Fixed. Thank you!');
+  const asked: string[] = [];
+  page.on('request', (r) => new URL(r.url()).pathname === '/messages' && asked.push(r.url()));
+  await confirm(page, 'Replace sign-in key', 'Yes, sign out my other devices');
+  await expect(page.getByText(/^Done\. The old key/)).toBeVisible();
+  await page.waitForTimeout(1000);
+  expect(asked).toEqual([]);
+  await expect(page.getByText('Fixed. Thank you!')).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('alert').getByText('Fixed. Thank you!')).toBeVisible();
 });
 
 test('an answer comes up for them alone when the app opens, until it’s closed, and stays under what they sent', async ({ api, person }) => {

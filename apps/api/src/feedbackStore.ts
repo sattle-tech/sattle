@@ -7,7 +7,7 @@
 
 import type { Feedback, FeedbackInput, FeedbackKind, FeedbackReply, FeedbackReport, MessagePlatform } from '@sattle/core';
 
-import type { Db } from './db';
+import { transaction, type Db } from './db';
 import { newId, nowIso } from './repo';
 
 type ReportRow = {
@@ -60,6 +60,16 @@ export function feedbackStore(db: Db) {
     ),
     picture: db.prepare('SELECT jpeg FROM pictures WHERE report_id = ? ORDER BY position LIMIT 1 OFFSET ?'),
     pictureBytes: db.prepare('SELECT COALESCE(SUM(bytes), 0) AS n FROM pictures WHERE created_at > ?'),
+    pictureBytesOf: db.prepare(
+      `SELECT COALESCE(SUM(p.bytes), 0) AS n FROM pictures p JOIN reports r ON r.id = p.report_id
+       WHERE p.created_at > ? AND r.user_id = ?`
+    ),
+    // rowid settles two taken in the same millisecond.
+    pictureDone: db.prepare(
+      `SELECT p.report_id, p.position, p.bytes FROM pictures p JOIN reports r ON r.id = p.report_id
+       WHERE r.done_at IS NOT NULL ORDER BY p.created_at, p.rowid`
+    ),
+    removePicture: db.prepare('DELETE FROM pictures WHERE report_id = ? AND position = ?'),
     replies: db.prepare('SELECT * FROM replies WHERE report_id = ? ORDER BY created_at'),
     insertReply: db.prepare('INSERT INTO replies (id, report_id, text, created_at) VALUES (?, ?, ?, ?)'),
     unseen: db.prepare(
@@ -124,8 +134,27 @@ export function feedbackStore(db: Db) {
     },
     /** The nth screenshot it has, from 0: one that never arrived leaves no gap. */
     picture: (reportId: string, n: number) => (q.picture.get(reportId, n) as { jpeg: Uint8Array } | undefined)?.jpeg,
-    /** Bytes of screenshots taken in since then, from everyone. */
-    pictureBytesSince: (since: string) => (q.pictureBytes.get(since) as { n: number }).n,
+    /** Bytes of screenshots taken in since then, from everyone or from one account. */
+    pictureBytesSince: (since: string, userId?: string) =>
+      ((userId === undefined ? q.pictureBytes.get(since) : q.pictureBytesOf.get(since, userId)) as { n: number }).n,
+    /**
+     * Makes room for `bytes` more under `most` in all, by removing the oldest screenshots on reports
+     * marked done, as few as will do. The words and the replies stay. False when even all of those
+     * wouldn't be enough, and then none is removed: one on an open report never is.
+     */
+    makeRoom(bytes: number, most: number): boolean {
+      let over = (q.pictureBytes.get('') as { n: number }).n + bytes - most;
+      if (over <= 0) return true;
+      const going: { report_id: string; position: number }[] = [];
+      for (const p of q.pictureDone.all() as { report_id: string; position: number; bytes: number }[]) {
+        going.push(p);
+        over -= p.bytes;
+        if (over <= 0) break;
+      }
+      if (over > 0) return false;
+      transaction(db, () => going.forEach((p) => q.removePicture.run(p.report_id, p.position)));
+      return true;
+    },
 
     reply(reportId: string, text: string) {
       q.insertReply.run(newId('re'), reportId, text, nowIso());

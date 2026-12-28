@@ -115,6 +115,10 @@ export const useMessageUp = () => useContext(PopupUp);
 export function MessageHost({ children, held = false }: { children: React.ReactNode; held?: boolean }) {
   const insets = useSafeAreaInsets();
   const client = useClient();
+  // Read when it's needed, not something an open waits on: a new sign-in key makes a new client with
+  // the same screen still up, and that isn't the app being opened.
+  const clientNow = useRef(client);
+  clientNow.current = client;
   // What's due, kept while `held`, and on screen otherwise.
   const [popupDue, setPopup] = useState<AppMessageView | null>(null);
   const [bannerDue, setBanner] = useState<AppMessageView | null>(null);
@@ -135,7 +139,7 @@ export function MessageHost({ children, held = false }: { children: React.ReactN
           // another. Unless the admin site has taken it back since, and then what's due takes its place.
           setPopup((up) => stillUp(up) ?? due.popup ?? null);
           setBanner((up) => stillUp(up) ?? due.banner ?? null);
-          for (const id of theBook().closedReplies()) client.sawReply(id).catch(() => {});
+          for (const id of theBook().closedReplies()) clientNow.current.sawReply(id).catch(() => {});
         });
     };
     open();
@@ -151,7 +155,7 @@ export function MessageHost({ children, held = false }: { children: React.ReactN
       live = false;
       sub.remove();
     };
-  }, [client]);
+  }, []);
 
   // A popup that can't be closed keeps asking whether it's still meant to be up (see the top).
   const blocking = popupDue && !popupDue.dismissible ? popupDue.id : null;

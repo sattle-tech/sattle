@@ -205,7 +205,10 @@ const firstToShow = (a: AppMessageView, b: AppMessageView) =>
 /**
  * What to show at an open: the first due popup and the first due banner,
  * among those for this app now. One of each at most, so a forced update is
- * never queued behind a notice.
+ * never queued behind a notice. An answer to this person (replyTo) goes
+ * before what everyone is sent, whatever its priority, since a popup shown
+ * at every open would otherwise keep it from ever coming up. Only one that
+ * can't be closed, like a forced update, goes before an answer.
  */
 export function pickMessages(
   messages: readonly AppMessageView[],
@@ -215,7 +218,13 @@ export function pickMessages(
   const due = messages
     .filter((m) => showsFor(m, audience) && isDue(m, seen[m.id], audience))
     .sort(firstToShow);
-  return { popup: due.find((m) => m.style === 'popup'), banner: due.find((m) => m.style === 'banner') };
+  const popups = due.filter((m) => m.style === 'popup');
+  const reply = popups.find((m) => m.replyTo);
+  const forEveryone = popups.find((m) => !m.replyTo);
+  return {
+    popup: reply && forEveryone?.dismissible !== false ? reply : forEveryone,
+    banner: due.find((m) => m.style === 'banner'),
+  };
 }
 
 /** What a device remembers after putting a message on screen. */

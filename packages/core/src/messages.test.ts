@@ -144,6 +144,18 @@ describe('pickMessages', () => {
     expect(picked.popup?.id).toBe('next');
     expect(picked.banner).toBeUndefined();
   });
+
+  it('puts an answer to them before what everyone is sent, but not before one that can’t be closed', () => {
+    const reply = { ...message({ id: 'reply', frequency: 'until_tapped', updatedAt: '2026-12-02T00:00:00.000Z' }), replyTo: 'fb-1' };
+    const notice = message({ id: 'notice', priority: 50, frequency: 'every_open', updatedAt: '2026-12-03T00:00:00.000Z' });
+    const forced = message({ id: 'forced', dismissible: false, updatedAt: '2026-12-01T00:00:00.000Z' });
+    const first = (...sent: AppMessageView[]) => pickMessages(sent, {}, audience).popup?.id;
+    expect(first(notice, reply)).toBe('reply');
+    expect(first(reply, forced)).toBe('forced');
+    // Between messages to everyone, priority still decides.
+    expect(first(notice, forced)).toBe('notice');
+    expect(first(notice)).toBe('notice');
+  });
 });
 
 describe('noteShown', () => {
