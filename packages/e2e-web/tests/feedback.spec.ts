@@ -35,6 +35,16 @@ async function addScreenshots(page: Page, n: number) {
   await (await chooser).setFiles(Array<string>(n).fill(PICTURE));
 }
 
+/** Opens the app again, until it has what it asks for at an open: an answer written after this is for the next one. */
+async function reopen(page: Page) {
+  const at = page.url();
+  // Left first, so what the open before this one asked for can't come in as this one's.
+  await page.goto('about:blank');
+  const asked = page.waitForResponse((r) => new URL(r.url()).pathname === '/messages' && r.request().method() === 'GET');
+  await page.goto(at);
+  await asked;
+}
+
 test('a bug, with screenshots, is sent and listed, and the admin site has it all', async ({ api, person }) => {
   const { page, userId } = await person('Yash');
   await accountPage(page, 'Report a bug');
@@ -128,6 +138,7 @@ test('screenshots that can’t get through can be left out', async ({ api, perso
 test('a new sign-in key isn’t the app being opened: an answer waits for the next open', async ({ api, person }) => {
   const { page, api: mine } = await person('Yash');
   const { id } = await mine.call<{ id: string }>('POST', '/me/feedback', { kind: 'bug', text: 'Save does nothing' });
+  await reopen(page);
   await accountPage(page, 'Sign-in key');
   await answer(api, id, 'Fixed. Thank you!');
   const asked: string[] = [];
@@ -173,6 +184,7 @@ test('an answer comes up for them alone when the app opens, until it’s closed,
 test('an answer read under the report first doesn’t come up as well', async ({ api, person }) => {
   const { page, userId, api: mine } = await person('Yash');
   const { id } = await mine.call<{ id: string }>('POST', '/me/feedback', { kind: 'feedback', text: 'Add dark icons' });
+  await reopen(page);
   await answer(api, id, 'Good idea.');
   await accountPage(page, 'Send feedback');
   await expect(page.getByText('Good idea.')).toBeVisible();
