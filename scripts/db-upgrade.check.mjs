@@ -18,16 +18,17 @@
  *   - every release's groups can still be used: spent in, settled, joined;
  *   - started again, it changes nothing.
  *
- * It's done twice: from the newest release, and from the commit before this
- * one too, since a server fix is deployed without a release.
+ * It's done from the newest release, and from each commit on main since that the
+ * server may have been left at, since a server fix is deployed without a release:
+ * the one before this, and any that changed a migration.
  *
  * CI runs it on main and before every deploy, not on pull requests
  * (.github/workflows/db-upgrade.yml). It takes a clone with its tags. What it can't know is
  * what's in the real database: the data is made up here.
  *
  * Something new that's stored gets a line in `write` and, if /sync doesn't
- * have it, one in `look`. An answer that changed on purpose fails here: leave
- * that part out of `look`.
+ * have it, one in `look`. Releases from before it pass over both. An answer that
+ * changed on purpose fails here: leave that part out of `look`.
  */
 
 import assert from 'node:assert/strict';
@@ -53,10 +54,18 @@ const HEAD = commitOf('HEAD');
 const NEWEST = git('tag', '--merged', 'HEAD', '--list', 'v[0-9]*.[0-9]*.[0-9]*', '--sort=-v:refname')
   .split('\n')
   .find((tag) => tag && commitOf(tag) !== HEAD);
-/** The commit main was at before: this one's parent there, or where a branch left it. */
-const PREVIOUS = (() => {
+/**
+ * Where the server may have been left since, oldest first: the commit main was at before (this
+ * one's parent there, or where a branch left it), and those that changed a migration. A migration
+ * edited after it was deployed is only missed by a database from before the edit.
+ */
+const SINCE = (() => {
+  if (!NEWEST) return [];
   const base = git('merge-base', 'HEAD', 'origin/main');
-  return base === HEAD ? commitOf('HEAD^1') : base;
+  const before = base === HEAD ? commitOf('HEAD^1') : base;
+  const log = (...args) => git('log', '--first-parent', '--reverse', '--format=%H', `${NEWEST}..${before}`, ...args).split('\n').filter(Boolean);
+  const migrated = new Set(log('--', ':(glob)apps/api/src/migrations*/**'));
+  return log().filter((commit) => commit === before || migrated.has(commit));
 })();
 
 const work = mkdtempSync(path.join(tmpdir(), 'sattle-upgrade-'));
@@ -146,6 +155,13 @@ async function start(dir, data) {
       if (status >= 400) throw new Error(`${method} ${route} answered ${status}: ${JSON.stringify(answer)}\n${log}`);
       return answer;
     },
+    /** The same, but nothing from a server that hasn't got that route, and `missing` told which. */
+    async maybe(method, route, token, body, missing = () => {}) {
+      const { status, answer } = await ask(method, route, token, body);
+      if (status < 400) return answer;
+      if (status === 404 && answer?.message === 'No such route.') return void missing(`${method} ${route.replace(/[\w-]{12,}/g, ':id')}`);
+      throw new Error(`${method} ${route} answered ${status}: ${JSON.stringify(answer)}\n${log}`);
+    },
     /** Killed, as a restart does it: whatever is only in the write-ahead log stays there. */
     async stop() {
       child.kill('SIGTERM');
@@ -156,18 +172,13 @@ async function start(dir, data) {
 }
 
 /**
- * What people do with Sattle, through the API of the release that's running.
- * A route it hasn't got yet is passed over and named in `without`.
+ * What people do with Sattle, through the API of the server that's running.
+ * A route it hasn't got is passed over and named in `without`.
  */
 async function write(server, version, currencies) {
   const without = [];
   const { call, ask } = server;
-  const maybe = async (method, route, token, body) => {
-    const { status, answer } = await ask(method, route, token, body);
-    if (status < 400) return answer;
-    if (status === 404 && answer?.message === 'No such route.') return void without.push(`${method} ${route.replace(/[\w-]{12,}/g, ':id')}`);
-    throw new Error(`${version}: ${method} ${route} answered ${status}: ${JSON.stringify(answer)}`);
-  };
+  const maybe = (method, route, token, body) => server.maybe(method, route, token, body, (missing) => without.push(missing));
   const account = async (name) => ({ name, ...(await call('POST', '/accounts', null, { displayName: name })) });
   const asha = await account(`Asha ${version}`);
   const ravi = await account(`Ravi ${version}`);
@@ -260,15 +271,15 @@ async function write(server, version, currencies) {
 }
 
 /** All of it as people see it: each one's app, their groups' pages, and the two pages anyone with a link sees. */
-async function look({ call }, written) {
+async function look({ call, maybe }, written) {
   const seen = {};
   for (const { version, people, groups } of written) {
     for (const { name, token } of people) {
       const { user, groups: theirs, joinRequests, upiProfile, defaultGroupId } = await call('GET', '/sync', token);
       const mine = (seen[name] = { me: await call('GET', '/me', token), user, joinRequests, upiProfile, defaultGroupId, groups: {} });
-      mine.wallet = await call('GET', '/me/wallet', token);
-      mine.receiveAddress = await call('GET', '/me/receive-address', token);
-      mine.feedback = await call('GET', '/me/feedback', token);
+      mine.wallet = await maybe('GET', '/me/wallet', token);
+      mine.receiveAddress = await maybe('GET', '/me/receive-address', token);
+      mine.feedback = await maybe('GET', '/me/feedback', token);
       for (const { group, members, expenses, settlements, log, changes, pendingJoins } of theirs) {
         const at = `/groups/${group.id}`;
         mine.groups[group.name] = {
@@ -288,12 +299,12 @@ async function look({ call }, written) {
   return seen;
 }
 
-/** Everything in `was` is in `is`, the same. What's new beside it is fine. The first differences, by where they are. */
+/** Everything in `was` is in `is`, the same. What's new beside it is fine, and so is what `was` hadn't got yet. The first differences, by where they are. */
 function lost(was, is, at = '', out = []) {
   if (was !== null && typeof was === 'object' && is !== null && typeof is === 'object' && Array.isArray(was) === Array.isArray(is)) {
     if (Array.isArray(was) && was.length !== is.length) out.push(`${at}: ${was.length} of them, now ${is.length}`);
     else for (const key of Object.keys(was)) lost(was[key], is[key], at ? `${at} › ${key}` : key, out);
-  } else if (was !== is) out.push(`${at}: ${JSON.stringify(was)}, now ${JSON.stringify(is)}`);
+  } else if (was !== undefined && was !== is) out.push(`${at}: ${JSON.stringify(was)}, now ${JSON.stringify(is)}`);
   return out;
 }
 const same = (was, is, message) => {
@@ -360,32 +371,39 @@ async function use({ call, ask }, written) {
 }
 
 const code = {};
-const written = [];
-/** The database as the newest release leaves it, and as the commit before this one does after it. */
-const from = {};
+/** The database as each of these left it, what it answered, and who wrote it. */
+const left = {};
+
+/** Runs `ref` on `data`, writes with it, and keeps what it then answers. */
+async function leave(ref, data, written) {
+  const version = ref.length === 40 ? ref.slice(0, 7) : ref;
+  let server = await start(code[ref], data);
+  const last = await write(server, version, currenciesOf(code[ref]));
+  written.push(last);
+  await server.stop();
+  writeByHand(data, last.people);
+  server = await start(code[ref], data);
+  const seen = await look(server, written);
+  await server.stop();
+  left[ref] = { data, seen, written, without: last.without };
+}
 
 before(async () => {
   assert.ok(NEWEST, 'No release is tagged before this commit. Fetch the tags: git fetch --tags');
-  const refs = [...new Set([...OLDER.filter((tag) => commitOf(tag) !== commitOf(NEWEST)), NEWEST])];
-  const previous = PREVIOUS === commitOf(NEWEST) || refs.some((tag) => commitOf(tag) === PREVIOUS) ? null : PREVIOUS;
-  await Promise.all([...refs, previous].filter(Boolean).map(async (ref) => (code[ref] = await checkout(ref))));
+  const older = OLDER.filter((tag) => commitOf(tag) !== commitOf(NEWEST));
+  await Promise.all([...older, NEWEST, ...SINCE].map(async (ref) => (code[ref] = await checkout(ref))));
 
   const data = path.join(work, 'data');
-  for (const ref of [...refs, previous].filter(Boolean)) {
+  const written = [];
+  for (const ref of older) {
     const server = await start(code[ref], data);
-    const last = await write(server, ref === previous ? ref.slice(0, 7) : ref, currenciesOf(code[ref]));
-    written.push(last);
+    written.push(await write(server, ref, currenciesOf(code[ref])));
     await server.stop();
-    if (ref !== NEWEST && ref !== previous) continue;
-
-    writeByHand(data, last.people);
-    const again = await start(code[ref], data);
-    const seen = await look(again, written);
-    await again.stop();
-    const copy = path.join(work, `from-${last.version}`);
-    cpSync(data, copy, { recursive: true });
-    from[ref === NEWEST ? 'newest' : 'previous'] = { version: last.version, data: copy, seen, written: [...written], without: last.without };
   }
+  await leave(NEWEST, data, written);
+  // Each on a copy of its own: the server is only ever left at one of them.
+  for (const i of SINCE.keys()) cpSync(data, path.join(work, `since-${i}`), { recursive: true });
+  await Promise.all(SINCE.map((ref, i) => leave(ref, path.join(work, `since-${i}`), [...written])));
 }, { timeout: 300_000 });
 
 after(() => {
@@ -393,26 +411,25 @@ after(() => {
   rmSync(work, { recursive: true, force: true });
 });
 
-for (const [which, title] of [['newest', 'the newest release'], ['previous', 'the commit before this one']]) {
-  test(`the database of ${title} works with this server`, { timeout: 120_000 }, async (t) => {
-    const was = from[which];
-    if (!was) return t.skip('it’s a release tested already');
-    t.diagnostic(`written by ${was.written.map((w) => w.version).join(', ')}`);
-    // Each release adds to what's written. One that quietly wrote less would leave this testing less.
-    assert.deepEqual(was.without, [], `${was.version} hasn’t got routes this writes through`);
-    assert.ok(was.written.slice(1).every((w) => w.groups.every((g) => g.joined)), 'someone never got into a group');
+for (const ref of [NEWEST, ...SINCE].filter(Boolean)) {
+  test(`the database ${ref === NEWEST ? `${ref} leaves` : `commit ${ref.slice(0, 7)} leaves, had it been deployed,`} works with this server`, { timeout: 120_000 }, async (t) => {
+    const { data, seen, written, without } = left[ref];
+    t.diagnostic(`written by ${written.map((w) => w.version).join(', ')}`);
+    if (without.length) t.diagnostic(`passed over, since it hasn’t got them: ${without.join(', ')}`);
+    // Someone never let into a group would leave this testing less, and saying nothing.
+    assert.ok(written.slice(1).every((w) => w.groups.every((g) => g.joined)), 'someone never got into a group');
 
     let server;
     await t.test('it starts, and answers everything the same', async () => {
-      server = await start(repo, was.data);
-      same(was.seen, await look(server, was.written), 'After the upgrade, this isn’t what it was:');
+      server = await start(repo, data);
+      same(seen, await look(server, written), 'After the upgrade, this isn’t what it was:');
     });
     if (!server) return;
 
     await t.test('its schema is a new database’s, with nothing broken in it', async () => {
-      const fresh = path.join(work, `fresh-${which}`);
+      const fresh = path.join(work, `fresh-${ref}`);
       await (await start(repo, fresh)).stop();
-      const upgraded = inspect(was.data);
+      const upgraded = inspect(data);
       const made = inspect(fresh);
       for (const name of DATABASES) {
         assert.deepEqual(upgraded[name].problems, [], `${name}.db is damaged`);
@@ -421,15 +438,23 @@ for (const [which, title] of [['newest', 'the newest release'], ['previous', 'th
     });
 
     await t.test('started again, it changes nothing', async () => {
-      const seen = await look(server, was.written);
+      const once = await look(server, written);
       await server.stop();
-      server = await start(repo, was.data);
-      assert.deepEqual(await look(server, was.written), seen);
+      server = await start(repo, data);
+      assert.deepEqual(await look(server, written), once);
     });
 
     await t.test('every release’s groups can still be used', async () => {
-      await use(server, was.written);
+      await use(server, written);
     });
     await server.stop();
   });
 }
+
+test('this server has every route this writes through', { timeout: 60_000 }, async () => {
+  // A route renamed or gone would be passed over from now on, and what it stores never tried again.
+  const server = await start(repo, path.join(work, 'this'));
+  const { without } = await write(server, 'this', currenciesOf(repo));
+  await server.stop();
+  assert.deepEqual(without, [], 'Change `write` to what does it now');
+});
