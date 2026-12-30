@@ -1,0 +1,15 @@
+{
+  // Forwards mail for contact@sattle.tech to Gmail. Resend calls it for each email received.
+  // Deploy: npx wrangler deploy
+  // Secrets: npx wrangler secret put RESEND_API_KEY (full access), and RESEND_WEBHOOK_SECRET
+  "name": "sattle-mail-forward",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "vars": {
+    "FORWARD_FROM": "contact@sattle.tech",
+    "FORWARD_TO": "reach.oms2004@gmail.com"
+  }
+}

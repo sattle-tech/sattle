@@ -18,6 +18,9 @@ expo-env.d.ts
 *.key
 *.mobileprovision
 
+# Cloudflare
+.wrangler/
+
 # Metro
 .metro-health-check*
 

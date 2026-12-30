@@ -132,6 +132,8 @@ apps/api/src/                @sattle/api: Hono + node:sqlite
   app.test.ts                Route tests against an in-memory database.
   contract.test.ts           Auth boundary and migrations.
 
+apps/mail-forward/           A Cloudflare Worker that forwards mail to contact@sattle.tech. See Mail to contact@sattle.tech.
+
 apps/mobile/                 @sattle/mobile: Expo
   App.tsx                    Routes /s/<token> to the guest page, /g/<token> to the group page, /join/<token> to joining and /restore to restoring; otherwise the app.
   modules/in-app-updates/    Local Expo module (Kotlin): Google Play in-app updates.
@@ -689,6 +691,19 @@ Both halves run on one Oracle VM behind nginx:
 It needs the `ORACLE_VM_HOST`, `ORACLE_VM_USER` and `ORACLE_VM_SSH_KEY` repository secrets. `EXPO_PUBLIC_API_URL` and `EXPO_PUBLIC_APP_URL` are the two addresses the web and Android builds bake in, each `https://<host>` with no path, read from repository variables, or from secrets of the same name. Variables suit them better: the addresses are public, a secret is masked wherever it appears in a log, and a pull request from a fork gets no secrets at all. No workflow names a host; every build checks for both first and stops without them.
 
 The server's config lives in `~/sattle/apps/api/.env` on the VM, not in git. For a live server, leave `SEED` and `DEMO_USER_ID` unset, so the database starts empty and every request needs a device account's token. Set `PAYMENTS=nwc` so settling up moves real money. The server refuses to start when `NODE_ENV=production`, which the systemd unit sets, if `SEED` or `DEMO_USER_ID` is set, and names the one to remove. Without `PAYMENTS=nwc` it starts but logs a warning, since settling up would move balances and no money. A public demo server that should simulate payments sets `ALLOW_SIMULATED_PAYMENTS=true` to say so. Set `CORS_ORIGIN=https://sattle.tech,https://sattle.axiosiiitl.dev` so only the web app, at either of its addresses, can call the API from a browser. The deploy jobs don't install the systemd units or the nginx sites. After changing the unit, `sudo cp apps/api/deploy/sattle.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl restart sattle` on the VM; after changing a site, copy it into `/etc/nginx/sites-available/` and `sudo nginx -t && sudo systemctl reload nginx`. The unit sandboxes the server so the only place it can write is `apps/api/data/`. If `.env` moves `DATABASE_PATH`, update `ReadWritePaths` to match. Both TLS certificates come from certbot and renew themselves; each covers the new name and the old one, and the command that made it is noted at the top of its site file on the VM. Cloudflare fronts `sattle.tech` and `api.sattle.tech` with its SSL/TLS mode on Full (strict), so it checks the origin's certificate too.
+
+### Mail to contact@sattle.tech
+
+Resend receives it, and `apps/mail-forward`, a Cloudflare Worker, forwards each email to the address in its `wrangler.jsonc`, attachments included. The sender's name and address are in the From name, since only our own domain can send, and a reply goes to them. A subject starting with `[Sender not verified]` is one whose sender failed DMARC. If forwarding fails, Resend calls again later, and the email stays in Resend either way.
+
+No workflow deploys it. After a change, from `apps/mail-forward`:
+
+```sh
+npx wrangler login    # once, with the Cloudflare account it runs on
+npx wrangler deploy
+```
+
+It needs two secrets, set with `npx wrangler secret put <name>`: `RESEND_API_KEY`, a Resend key with full access (reading a received email needs it), and `RESEND_WEBHOOK_SECRET`, the signing secret of the Resend webhook that calls the Worker for `email.received`.
 
 ### Backups
 
