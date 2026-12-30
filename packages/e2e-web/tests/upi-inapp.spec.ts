@@ -35,7 +35,7 @@ async function owingByUpi(api: Parameters<typeof duo>[0], device: Parameters<typ
 
 /** From the Settle up tab, through Pay by UPI to the panel. */
 async function openUpi(a: Who) {
-  await button(debtCard(a.page, 'You pay Priya'), 'Pay').click();
+  await button(debtCard(a.page, 'You pay Priya'), 'Options').click();
   await button(a.page, 'Pay by UPI').click();
   await expect(a.page.getByText('Pay Priya by UPI')).toBeVisible();
 }
@@ -63,8 +63,9 @@ test.describe('the rails, once the payee has a UPI ID', () => {
 
     await intoGroup(a, groupName, 'Settle up');
     const card = debtCard(a.page, 'You pay Priya');
-    await expect(button(card, 'Pay')).toBeVisible();
-    await button(card, 'Pay').click();
+    // Two ways to pay, so the button says there's a choice.
+    await expect(button(card, 'Pay')).toHaveCount(0);
+    await button(card, 'Options').click();
     await expect(a.page.getByText('Pay Priya', { exact: true })).toBeVisible();
 
     const lightning = button(a.page, 'Pay with Lightning');
@@ -311,7 +312,7 @@ test.describe('paying part of it', () => {
   test('asks how much, all of it to start with, and the UPI link and the payment are for the part', async ({ api, device }) => {
     const { a, b, group, groupName } = await owingByUpi(api, device);
     await intoGroup(a, groupName, 'Settle up');
-    await button(debtCard(a.page, 'You pay Priya'), 'Pay').click();
+    await button(debtCard(a.page, 'You pay Priya'), 'Options').click();
     const pay = a.page.locator('[aria-modal="true"]').last();
     await expect(pay.getByRole('radio', { name: 'All of it' })).toBeChecked();
     await expect(pay.getByText('₹300', { exact: true })).toBeVisible();
@@ -391,10 +392,10 @@ test.describe('a payer who uses only rupees', () => {
 
 test.describe('what the members list and the debt say, by who uses what', () => {
   const cases = [
-    { payer: 'both currencies', payee: 'has a UPI ID', state: 'Joined', action: 'Pay' },
+    { payer: 'both currencies', payee: 'has a UPI ID', state: 'Joined', action: 'Options' },
     { payer: 'both currencies', payee: 'has no UPI ID', state: 'Joined', action: 'Pay' },
     { payer: 'rupees only', payee: 'has a UPI ID', state: 'Joined · takes UPI', action: 'Pay' },
-    { payer: 'rupees only', payee: 'has no UPI ID', state: 'Joined', action: 'Options' },
+    { payer: 'rupees only', payee: 'has no UPI ID', state: 'Joined', action: 'Remind' },
   ] as const;
 
   for (const c of cases) {
@@ -410,7 +411,9 @@ test.describe('what the members list and the debt say, by who uses what', () => 
       await groupTab(a.page, 'Settle up');
       const card = debtCard(a.page, 'You pay Priya');
       await expect(button(card, c.action)).toBeVisible();
-      await expect(button(card, c.action === 'Pay' ? 'Options' : 'Pay')).toBeHidden();
+      for (const other of ['Pay', 'Options', 'Remind', 'Invite'].filter((x) => x !== c.action)) {
+        await expect(button(card, other)).toHaveCount(0);
+      }
     });
   }
 });

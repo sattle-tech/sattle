@@ -1,7 +1,7 @@
 /**
  * Settling up inside the app: the Settle up tab, paying someone who has
- * joined over (simulated) Lightning, the blocked sheet and its remedies for
- * someone who hasn't, marking a debt settled from either side or by someone
+ * joined over (simulated) Lightning, someone who hasn't, who has no button to
+ * pay but can be invited or marked settled with, marking a debt settled from either side or by someone
  * else in the group, all of it or part, paying part of a debt, what a payer
  * who uses only rupees is offered, simplifying debts, and a group kept in
  * bitcoin. Pay links have their own file: nothing here sends one, since the
@@ -237,20 +237,22 @@ test.describe('paying someone who has joined, over Lightning', () => {
   });
 });
 
-test.describe('someone who hasn’t joined: the blocked sheet', () => {
+test.describe('someone who hasn’t joined, so can’t be paid yet', () => {
   const seed = { spends: [{ description: 'Villa', amount: 50_000, paidBy: 'Aman', between: ['Yash', 'Aman'] }] };
 
-  test('offers Options, not Pay, and says why', async ({ api, device }) => {
+  test('has no button to pay, says why, and offers Invite, which opens the ways round it', async ({ api, device }) => {
     const yash = await enter(api, device, 'Yash');
     await yash.api.seedGroup({ name: 'Goa trip', people: ['Aman'], ...seed });
     await intoGroup(yash, 'Goa trip', 'Settle up');
     const card = debtCard(yash.page, 'You pay Aman');
     await expect(card.getByText('₹250')).toBeVisible();
-    await expect(button(card, 'Options')).toBeVisible();
-    await expect(button(card, 'Pay')).toBeHidden();
     await expect(card.getByText('Aman hasn’t joined yet.')).toBeVisible();
+    await expect(button(card, 'Options')).toHaveCount(0);
+    await expect(button(card, 'Pay')).toHaveCount(0);
+    await expect(button(card, 'Remind')).toHaveCount(0);
+    await expect(button(card, 'Mark as settled')).toBeVisible();
 
-    await button(card, 'Options').click();
+    await button(card, 'Invite').click();
     await expect(yash.page.getByText('You owe Aman ₹250')).toBeVisible();
     await expect(
       yash.page.getByText(
@@ -259,7 +261,7 @@ test.describe('someone who hasn’t joined: the blocked sheet', () => {
     ).toBeVisible();
     await expect(button(yash.page, 'Add their Lightning address')).toBeVisible();
     await expect(button(yash.page, 'Invite Aman')).toBeVisible();
-    await expect(button(yash.page, 'Mark as settled')).toBeVisible();
+    await expect(button(sheet(yash.page), 'Mark as settled')).toBeVisible();
     await expect(yash.page.getByText(/Paid in cash/)).toHaveCount(0);
     await expect(button(yash.page, 'Close')).toBeVisible();
     await button(yash.page, 'Close').click();
@@ -270,7 +272,7 @@ test.describe('someone who hasn’t joined: the blocked sheet', () => {
     const yash = await enter(api, device, 'Yash');
     const { group } = await yash.api.seedGroup({ name: 'Goa trip', people: ['Aman'], ...seed });
     await intoGroup(yash, 'Goa trip', 'Settle up');
-    await button(debtCard(yash.page, 'You pay Aman'), 'Options').click();
+    await button(debtCard(yash.page, 'You pay Aman'), 'Invite').click();
     await button(yash.page, 'Add their Lightning address').click();
     await expect(yash.page.getByText('Where should this go?')).toBeVisible();
     await expect(yash.page.getByText('Ask Aman for their Lightning address.')).toBeVisible();
@@ -304,7 +306,7 @@ test.describe('someone who hasn’t joined: the blocked sheet', () => {
     await expect(address).toBeVisible();
     await expect(ancestor(address, 2).getByText('Paying an address needs the mobile wallet.')).toBeVisible();
     await expect(ancestor(address, 1)).toHaveCSS('opacity', '0.4');
-    const manual = button(yash.page, 'Mark as settled');
+    const manual = button(sheet(yash.page), 'Mark as settled');
     await expect(manual).toBeVisible();
     await expect(ancestor(manual, 2).getByText(/Paid in cash/)).toHaveCount(0);
     await expect(button(yash.page, 'Pay with Lightning')).toBeHidden();
@@ -326,7 +328,7 @@ test.describe('someone who hasn’t joined: the blocked sheet', () => {
     const yash = await enter(api, device, 'Yash');
     const { group } = await yash.api.seedGroup({ name: 'Goa trip', people: ['Aman'], ...seed });
     await intoGroup(yash, 'Goa trip', 'Settle up');
-    await button(debtCard(yash.page, 'You pay Aman'), 'Options').click();
+    await button(debtCard(yash.page, 'You pay Aman'), 'Invite').click();
     await button(yash.page, 'Invite Aman').click();
     await expect(yash.page.getByText('Copied. Paste it in a chat.')).toBeVisible();
     await expect(button(yash.page, 'Invite Aman again')).toBeVisible();
@@ -340,19 +342,45 @@ test.describe('someone who hasn’t joined: the blocked sheet', () => {
     expect((await yash.api.groupLink(group.id))!.token).toBe(link.token);
   });
 
-  test('the payer marks it settled, since there is nobody else to', async ({ api, device }) => {
+  test('the payer marks it settled on the row, part of it and then the rest', async ({ api, device }) => {
     const yash = await enter(api, device, 'Yash');
     const { group } = await yash.api.seedGroup({ name: 'Goa trip', people: ['Aman'], ...seed });
     await intoGroup(yash, 'Goa trip', 'Settle up');
-    await button(debtCard(yash.page, 'You pay Aman'), 'Options').click();
-    await button(yash.page, 'Mark as settled').click();
+    const card = debtCard(yash.page, 'You pay Aman');
+    await button(card, 'Mark as settled').click();
+    const mark = sheet(yash.page);
+    await expect(mark.getByText('How much did you pay Aman?')).toBeVisible();
+    // It's the user's own debt, so nothing needs saying about the history naming them.
+    await expect(mark.getByText('The group’s history will say you marked it.')).toHaveCount(0);
+    await button(mark, 'Part of it').click();
+    await mark.getByLabel('How much, in rupees').fill('100');
+    await button(mark, 'Mark as settled').click();
+    await expect(card.getByText('₹150', { exact: true })).toBeVisible();
+
+    await button(card, 'Mark as settled').click();
+    await expect(sheet(yash.page).getByText('₹150', { exact: true })).toBeVisible();
+    await button(sheet(yash.page), 'Mark as settled').click();
+    await expect(yash.page.getByText('Everyone’s square. Nothing to pay.', { exact: true })).toBeVisible();
+    const made = await yash.api.settlements(group.id);
+    expect(made.map((s) => [s.rail, s.status, s.amount]).sort()).toEqual([
+      ['manual', 'manually_confirmed', 10_000],
+      ['manual', 'manually_confirmed', 15_000],
+    ]);
+  });
+
+  test('the payer marks it settled from the sheet, since there is nobody else to', async ({ api, device }) => {
+    const yash = await enter(api, device, 'Yash');
+    const { group } = await yash.api.seedGroup({ name: 'Goa trip', people: ['Aman'], ...seed });
+    await intoGroup(yash, 'Goa trip', 'Settle up');
+    await button(debtCard(yash.page, 'You pay Aman'), 'Invite').click();
+    await button(sheet(yash.page), 'Mark as settled').click();
     // It asks how much, starting on all of it. Back goes to the blocked screen.
     await expect(yash.page.getByText('How much did you pay Aman?')).toBeVisible();
     await button(yash.page, 'Back').click();
     await expect(yash.page.getByText('You owe Aman ₹250')).toBeVisible();
-    await button(yash.page, 'Mark as settled').click();
+    await button(sheet(yash.page), 'Mark as settled').click();
     await expect(sheet(yash.page).getByText('₹250', { exact: true })).toBeVisible();
-    await button(yash.page, 'Mark as settled').click();
+    await button(sheet(yash.page), 'Mark as settled').click();
     await expect(yash.page.getByText('Settled', { exact: true })).toBeVisible();
     await expect(yash.page.getByText('₹250 to Aman is settled.')).toBeVisible();
     await expect(yash.page.getByText('Payment proof')).toBeHidden();
@@ -473,16 +501,18 @@ test.describe('a payer who uses only rupees', () => {
     await expect(memberRow(a.page, 'Priya').getByText('Joined', { exact: true })).toBeVisible();
     await groupTab(a.page, 'Settle up');
     const card = debtCard(a.page, 'You pay Priya');
-    await expect(button(card, 'Options')).toBeVisible();
     await expect(card.getByText('Priya hasn’t added a UPI ID yet.')).toBeVisible();
-    await button(card, 'Options').click();
+    await expect(button(card, 'Options')).toHaveCount(0);
+    await expect(button(card, 'Pay')).toHaveCount(0);
+    await expect(button(card, 'Invite')).toHaveCount(0);
+    await button(card, 'Remind').click();
     await expect(
       a.page.getByText(
         "Priya hasn't added a UPI ID yet, so there's nowhere to pay them here. Ask them to add one from Account in Sattle. Or mark it settled if you paid another way."
       )
     ).toBeVisible();
     await expect(button(a.page, 'Add their Lightning address')).toBeHidden();
-    await expect(button(a.page, 'Mark as settled')).toBeVisible();
+    await expect(button(sheet(a.page), 'Mark as settled')).toBeVisible();
     await button(a.page, 'Remind Priya').click();
     await expect(a.page.getByText('Copied. Paste it in a chat.')).toBeVisible();
     await expect(button(a.page, 'Remind Priya again')).toBeVisible();
@@ -501,14 +531,14 @@ test.describe('a payer who uses only rupees', () => {
     await intoGroup(yash, 'Goa trip', 'Settle up');
     const card = debtCard(yash.page, 'You pay Aman');
     await expect(card.getByText('Aman hasn’t joined yet.')).toBeVisible();
-    await button(card, 'Options').click();
+    await button(card, 'Invite').click();
     await expect(
       yash.page.getByText(
         "Aman isn't on Sattle yet, so there's nowhere to pay them. Invite them, and once they add a UPI ID you can pay here. Or mark it settled if you paid another way."
       )
     ).toBeVisible();
     await expect(button(yash.page, 'Invite Aman')).toBeVisible();
-    await expect(button(yash.page, 'Mark as settled')).toBeVisible();
+    await expect(button(sheet(yash.page), 'Mark as settled')).toBeVisible();
     await expect(button(yash.page, 'Add their Lightning address')).toBeHidden();
     await expect(button(yash.page, 'Remind Aman')).toBeHidden();
   });

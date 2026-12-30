@@ -20,12 +20,13 @@
  *    it is simplified into as few payments as there can be once the group
  *    turns that on (it starts off), which is switched under Manage alone. The
  *    card's last line says which of the two this is, and Why these payments?
- *    has what each comes to. The user's own rows act:
- *    Pay on what they owe; Remind, and a payment to confirm (by UPI, or marked
+ *    has what each comes to. The user's own rows act: Pay on what they owe,
+ *    or Options when there is more than one way to pay it; Remind, and a payment to confirm (by UPI, or marked
  *    as paid on the group's link), on what they're owed. Every other row has
  *    Mark as settled, for a debt settled outside the app: anyone in the group
  *    may record that, all of it or part, and the history says who did. The
- *    payer has it in the sheet Pay opens, which asks how much too.
+ *    payer has it in the sheet Pay opens, which asks how much too, or on the
+ *    row when there is no way to pay the person here yet.
  *
  *    Activity is the expenses by day, each with what it meant for the user.
  *    See all opens the full history, which has payments and changes too.
@@ -585,6 +586,9 @@ export function GroupDetailScreen({
                             onPay={() => {
                               if (!held()) onSettle(debt, data.members, data.name, data.currency);
                             }}
+                            onAsk={() => {
+                              if (!held()) onSettle(debt, data.members, data.name, data.currency);
+                            }}
                             onRemind={canBePaid ? () => !held() && setOver({ kind: 'remind', debt }) : undefined}
                             onMark={() => !held() && setOver({ kind: 'mark', debt })}
                           />
@@ -661,7 +665,7 @@ export function GroupDetailScreen({
             // What's owed now, if it changed while the sheet was up. Gone, the server says so.
             debt={data.debts.find((d) => d.id === over.debt.id) ?? over.debt}
             currency={data.currency}
-            fromName={nameOf(over.debt.fromMemberId)}
+            fromName={over.debt.fromMemberId === data.myMemberId ? null : nameOf(over.debt.fromMemberId)}
             toName={over.debt.toMemberId === data.myMemberId ? null : nameOf(over.debt.toMemberId)}
             held={held}
             onSettled={() => {
@@ -855,10 +859,12 @@ function Cover({
 
 /**
  * One debt in Who pays whom. The user's own act: what they owe has Pay, or
- * Options when the person can't be paid here yet, or Settle in a group kept
- * in dollars, where marking it settled is all there is; what they're owed has
- * Remind. Every debt but the user's own has Mark as settled. The user's own
- * has it behind Pay.
+ * Options when there is more than one way to pay the person, or Settle in a
+ * group kept in dollars, where marking it settled is all there is. Someone
+ * who can't be paid here yet has no button, since there is nothing to pay
+ * with: under them is why, with Invite or Remind, and Mark as settled. What
+ * the user is owed has Remind. Mark as settled is under every debt but the
+ * ones with a button to pay: there it is in the sheet the button opens.
  */
 function DebtRow({
   debt,
@@ -867,6 +873,7 @@ function DebtRow({
   mode,
   ways,
   onPay,
+  onAsk,
   onRemind,
   onMark,
 }: {
@@ -876,9 +883,11 @@ function DebtRow({
   mode: PaymentMode;
   ways: PayWays;
   onPay: () => void;
+  /** Invite or Remind, on what the user owes someone who can't be paid here yet: the sheet that says how. */
+  onAsk: () => void;
   /** Absent while the user has nowhere to be paid: the card above says to set that up first. */
   onRemind?: () => void;
-  /** Mark as settled, on any debt but the user's own: it asks how much (MarkSettledSheet). */
+  /** Mark as settled, on any debt the user has no button to pay: it asks how much (MarkSettledSheet). */
   onMark: () => void;
 }) {
   const color = useColors();
@@ -909,12 +918,12 @@ function DebtRow({
         <Text style={[s.debtAmount, { color: mineIn ? color.owed : mineOut ? color.owe : color.ink }]}>
           {formatAmount(debt.amount, data.currency)}
         </Text>
-        {mineOut && (
+        {mineOut && !cannotReceive && (
           <Pill
-            label={cannotReceive ? 'Options' : byMarking ? 'Settle' : 'Pay'}
-            variant={cannotReceive ? 'outline' : 'primary'}
+            label={byMarking ? 'Settle' : takesUpi && takesLightning ? 'Options' : 'Pay'}
+            variant="primary"
             accessibilityLabel={
-              cannotReceive ? `Options for paying ${toName}` : byMarking ? `Settle with ${toName}` : `Pay ${toName}`
+              byMarking ? `Settle with ${toName}` : takesUpi && takesLightning ? `Options for paying ${toName}` : `Pay ${toName}`
             }
             onPress={onPay}
           />
@@ -929,7 +938,24 @@ function DebtRow({
           />
         )}
       </View>
-      {cannotReceive && payee && <Text style={s.rowNote}>{cannotReceiveNote(payee, mode, ways)}</Text>}
+      {cannotReceive && payee && (
+        <View style={[s.under, s.settledUnder]}>
+          <Text style={s.note}>{cannotReceiveNote(payee, mode, ways)}</Text>
+          <View style={s.asks}>
+            <Pressable
+              onPress={onAsk}
+              accessibilityRole="button"
+              accessibilityLabel={payee.claimedByUserId ? `Remind ${toName}` : `Invite ${toName}`}
+              style={s.linkBtn}
+            >
+              <Text style={s.link}>{payee.claimedByUserId ? 'Remind' : 'Invite'}</Text>
+            </Pressable>
+            <Pressable onPress={onMark} accessibilityRole="button" style={s.linkBtn}>
+              <Text style={s.link}>Mark as settled</Text>
+            </Pressable>
+          </View>
+        </View>
+      )}
       {!mineOut && (
         <View style={[s.under, !mineIn && s.settledUnder]}>
           <View style={s.settledRow}>
@@ -1701,7 +1727,7 @@ export function splitSummary(expense: Expense, nameOf: (id: string) => string): 
   }
 }
 
-/** Under a debt you can't pay here yet: why, and what Options offers. */
+/** Under a debt you can't pay here yet: why. */
 function cannotReceiveNote(member: Member, mode: PaymentMode, ways: PayWays): string {
   const name = member.displayName;
   // UPI is the only way they're shown, and this person hasn't given a UPI ID.
@@ -1883,7 +1909,8 @@ function MarkSettledSheet({
 }: {
   debt: Debt;
   currency: string;
-  fromName: string;
+  /** Who owes it; null when that's the user. */
+  fromName: string | null;
   /** Who it's owed to; null when that's the user. */
   toName: string | null;
   /** True, having said so, while the group has changes still to be confirmed. */
@@ -1922,10 +1949,10 @@ function MarkSettledSheet({
 
   return (
     <MarkSettledForm
-      question={toName === null ? `How much did ${fromName} pay you?` : `How much did ${fromName} pay ${toName}?`}
+      question={`How much did ${fromName ?? 'you'} pay ${toName ?? 'you'}?`}
       owed={debt.amount}
       currency={currency}
-      note={toName === null ? undefined : 'The group’s history will say you marked it.'}
+      note={fromName === null || toName === null ? undefined : 'The group’s history will say you marked it.'}
       busy={busy}
       error={failed}
       onSettle={settle}
@@ -2031,7 +2058,8 @@ const useStyles = makeStyles((color) => ({
   // Not on a debt owed to the user: that row has Remind, and the link would lie over the bottom of it.
   settledUnder: { marginTop: -space.md },
   settledRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, flexWrap: 'wrap' },
-  rowNote: { ...type.caption, color: color.inkMuted, marginLeft: space.lg + 32 + space.sm + 2, marginBottom: space.sm },
+  // Up under the note: a link's height is mostly room to tap, and would leave a gap.
+  asks: { flexDirection: 'row', alignItems: 'center', gap: space.lg + 4, flexWrap: 'wrap', marginTop: -space.sm, marginBottom: -space.xs },
   pair: { flexDirection: 'row', gap: space.sm },
 
   // Android's and the web's tabs run the width of the page; an iPhone's keep its margins.

@@ -151,7 +151,7 @@ const UPI_FAQS: Faq[] = [
   {
     question: 'Who sees my UPI ID?',
     answer: [
-      'People in your groups who owe you right now. They are shown it when they choose to pay you. Their app reads it a little earlier, when they open the group or tap Pay, so that paying by UPI opens without a wait, and holds it only while the app is open: it is never saved on their device. Also anyone holding one of your groups’ shared links, when they choose to pay you from it, unless you turn that off: under Account for all your groups, or under a group’s Manage for that one. It isn’t in the member list.',
+      'People in your groups who owe you right now. They are shown it when they choose to pay you. Their app reads it a little earlier, when they open the group or tap Pay or Options, so that paying by UPI opens without a wait, and holds it only while the app is open: it is never saved on their device. Also anyone holding one of your groups’ shared links, when they choose to pay you from it, unless you turn that off: under Account for all your groups, or under a group’s Manage for that one. It isn’t in the member list.',
       'Many UPI IDs are a mobile number, and whoever sees the ID sees the number. Most UPI apps let you add an ID without one, like name@okhdfcbank, and Account warns when the one you type has a number in it.',
     ],
   },
@@ -280,7 +280,7 @@ function groupFaqs({ lightning, upi }: PayWays, nostr: boolean): Faq[] {
     {
       question: 'Who can mark a debt settled by hand?',
       answer: [
-        'Anyone in the group, in the app: the person owed, the person paying, or someone else. Mark as settled records it with no proof asked, and it counts at once. On a debt you owe, it’s in the sheet that Pay, Options or Settle opens. On any other debt it’s under the debt, in the group’s Settle up tab. It asks how much was paid: all of it, unless you say part.',
+        'Anyone in the group, in the app: the person owed, the person paying, or someone else. Mark as settled records it with no proof asked, and it counts at once. On a debt you owe, it’s in the sheet that Pay, Options or Settle opens. On any other debt, and on one you owe someone who can’t be paid in Sattle yet, it’s under the debt, in the group’s Settle up tab. It asks how much was paid: all of it, unless you say part.',
         'Someone paying from the group’s link who paid another way, in cash or by UPI to a phone number, can tap Mark as paid there. It needs nothing set up by the person owed, only that they’ve joined, so they can undo it in the app if it never arrived. It counts at once too.',
         'Either way it shows in the group’s history as settled outside the app, with the name of whoever marked it, or as marked on a shared link.',
       ],
@@ -288,7 +288,7 @@ function groupFaqs({ lightning, upi }: PayWays, nostr: boolean): Faq[] {
     {
       question: 'Can I pay part of what I owe?',
       answer: [
-        'Yes. The sheet that Pay or Settle opens on a debt asks how much, and starts on all of it. Tap Part of it and type what you’re paying now: every way to pay under it is then for that much, and the rest stays owed until it’s paid too. Mark as settled asks the same, for part paid in cash, and so does each way to pay on a group’s shared page.',
+        'Yes. The sheet that Pay, Options or Settle opens on a debt asks how much, and starts on all of it. Tap Part of it and type what you’re paying now: every way to pay under it is then for that much, and the rest stays owed until it’s paid too. Mark as settled asks the same, for part paid in cash, and so does each way to pay on a group’s shared page.',
       ],
     },
     {
