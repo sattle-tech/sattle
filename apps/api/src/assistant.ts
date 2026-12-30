@@ -137,7 +137,7 @@ export function digitsFor(text: string): string {
   return text.replace(NUMBER_RUN, (run, at: number) => {
     const words = run.toLowerCase().split(/[\s-]+/).filter((w) => w !== 'and');
     const sure = words.some((w) => w in TENS || w in SCALES || UNITS[w] > 10);
-    const money = /^\s*(?:rupees?|rs\b|bucks|dollars?|(?:omani\s+)?riy?als?|sats?)/i.test(text.slice(at + run.length));
+    const money = /^\s*(?:rupees?|rs\b|bucks|dollars?|(?:omani\s+)?riy?als?|bai[sz]as?|sats?)/i.test(text.slice(at + run.length));
     if (!sure && !money) return run;
     if (words.every((w) => w === 'a' || w === 'an')) return run;
     let total = 0;
@@ -158,12 +158,25 @@ export function digitsFor(text: string): string {
 }
 
 /**
+ * "500 baisa" → "0.500 rials", "2 rials 500 baisa" → "2.500 rials". People in Oman say small
+ * amounts in baisa, and taken for rials one would be a thousand times too much.
+ */
+const baisaAsRials = (text: string) =>
+  text.replace(
+    /(?:\b(\d[\d,]*)\s*(?:omr|(?:omani\s+)?riy?als?)\s*(?:,\s*|and\s+)?)?\b(\d[\d,]*(?:\.\d+)?)\s*(?:omani\s+)?bai[sz]as?\b/gi,
+    (_, rials: string | undefined, baisa: string) => {
+      const n = (said = '0') => Number(said.replace(/,/g, ''));
+      return `${(n(rials) + n(baisa) / 1_000).toFixed(3)} rials`;
+    }
+  );
+
+/**
  * "2,400", "₹2400", "2.5k", "1 lakh", "15000 sats": the amount in the words,
  * and the words without it. Of several numbers ("2 pizzas 800"), one said
  * with a currency or "k" wins, and otherwise the biggest.
  */
 export function readAmount(said: string): { amount?: number; currency?: SaidCurrency; rest: string } {
-  const text = digitsFor(said);
+  const text = baisaAsRials(digitsFor(said));
   const found = [...text.matchAll(AMOUNT)].map((m) => {
     const whole = Number(m[3].replace(/,/g, ''));
     const value = Number(`${whole}.${m[4] ?? '0'}`) * (m[5] ? MULTIPLIERS[m[5].toLowerCase()] : 1);

@@ -83,6 +83,11 @@ describe('readSpend', () => {
     expect(readSpend('0.765 rials for karak')).toMatchObject({ amount: 0.765, currency: 'OMR', description: 'Karak' });
     expect(readSpend('5 Omani riyals for the taxi')).toMatchObject({ amount: 5, currency: 'OMR', description: 'Taxi' });
     expect(readSpend('OMR 1.250 lunch')).toMatchObject({ amount: 1.25, currency: 'OMR', description: 'Lunch' });
+    // A thousandth of a rial, never a whole one.
+    expect(readSpend('500 baisa for karak')).toMatchObject({ amount: 0.5, currency: 'OMR', description: 'Karak' });
+    expect(readSpend('five hundred baisa for karak with Ali')).toMatchObject({ amount: 0.5, currency: 'OMR', people: ['Ali'] });
+    expect(readSpend('2 rials 500 baisa for lunch')).toMatchObject({ amount: 2.5, currency: 'OMR', description: 'Lunch' });
+    expect(readSpend('two rials and five baisa for water')).toMatchObject({ amount: 2.005, currency: 'OMR', description: 'Water' });
     // "rs" inside a word isn't rupees.
     expect(readSpend('drinks 400')).toMatchObject({ amount: 400, description: 'Drinks' });
   });
