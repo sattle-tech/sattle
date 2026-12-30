@@ -47,6 +47,8 @@ async function rates(page: Page, state = { up: true }) {
 async function paidIn(page: Page, from: string, to: 'Rupees' | 'Dollars' | 'Rials') {
   await page.getByRole('button', { name: `Paid in ${from}. Change`, exact: true }).click();
   await sheet(page).getByRole('radio', { name: to, exact: true }).click();
+  // The amount gets the cursor once the picker has closed. Typing anywhere before then ends up in it.
+  await expect(expenseForm.amount(page)).toBeFocused();
 }
 
 const only = async (who: Person, groupId: string) => (await who.api.expenses(groupId))[0]!;
