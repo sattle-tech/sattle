@@ -238,17 +238,18 @@ export const brandBlue = '#0B57D0';
 /**
  * A group's cover colour: the band behind its name and the tile that stands
  * for it on Home. White text holds at least 6:1 on every one. `light` and
- * `dark` are the shapes drawn on the band.
+ * `dark` are the shapes drawn on the band. `glow` is the same colour for a bar
+ * on a dark card (barFor), where the band's own would hardly show.
  */
 export const covers = [
-  { name: 'blue', bg: '#002D9C', light: '#1440B5', dark: '#00237A' },
-  { name: 'teal', bg: '#0F6B63', light: '#18847A', dark: '#0A5049' },
-  { name: 'plum', bg: '#6B2C75', light: '#82408C', dark: '#511F59' },
-  { name: 'green', bg: '#1F5E3E', light: '#2D7651', dark: '#15462D' },
-  { name: 'red', bg: '#9B2335', light: '#B23A4B', dark: '#7A1828' },
-  { name: 'indigo', bg: '#3D3480', light: '#5148A0', dark: '#2B2462' },
-  { name: 'rust', bg: '#A3470F', light: '#BC5E22', dark: '#82380A' },
-  { name: 'slate', bg: '#2E3A4F', light: '#3F4D66', dark: '#1F283A' },
+  { name: 'blue', bg: '#002D9C', light: '#1440B5', dark: '#00237A', glow: '#7FA2FF' },
+  { name: 'teal', bg: '#0F6B63', light: '#18847A', dark: '#0A5049', glow: '#45B5A8' },
+  { name: 'plum', bg: '#6B2C75', light: '#82408C', dark: '#511F59', glow: '#C58BD1' },
+  { name: 'green', bg: '#1F5E3E', light: '#2D7651', dark: '#15462D', glow: '#55B684' },
+  { name: 'red', bg: '#9B2335', light: '#B23A4B', dark: '#7A1828', glow: '#EA7C8C' },
+  { name: 'indigo', bg: '#3D3480', light: '#5148A0', dark: '#2B2462', glow: '#A096EA' },
+  { name: 'rust', bg: '#A3470F', light: '#BC5E22', dark: '#82380A', glow: '#E5935A' },
+  { name: 'slate', bg: '#2E3A4F', light: '#3F4D66', dark: '#1F283A', glow: '#94A5C2' },
 ] as const;
 
 export type Cover = (typeof covers)[number];
@@ -270,6 +271,9 @@ export function coverFor(name: string): Cover {
   for (const ch of name.trim() || 'Group') h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return covers[h % covers.length]!;
 }
+
+/** The group's colour for the bars in its stats. At least 5:1 on a card and on a bar's track, in both modes. */
+export const barFor = (name: string, mode: 'light' | 'dark'): string => coverFor(name)[mode === 'dark' ? 'glow' : 'bg'];
 
 /**
  * The tints behind people's initials: a wash and the ink on it, for each

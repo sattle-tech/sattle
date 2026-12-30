@@ -223,6 +223,7 @@ apps/mobile/                 @sattle/mobile: Expo
       NewGroupScreen.tsx     A group's name on its own cover, and the people in it. Opens on the link to share.
       SimplifyDebts.tsx      The Simplify debts switch, under Manage.
       GroupDetailScreen.tsx  The group's cover, where you stand, and two tabs: Settle up (who pays whom) and Activity (by day). Add people and Remind sheets.
+      StatsScreen.tsx        A group's stats: what was spent, by whom, when and on what, for all time or a month.
       HistoryScreen.tsx      Everything added, changed, removed and settled, and the sheet one entry opens in.
       AddExpenseScreen.tsx   Amount first, a live split preview, and split equally, by amount, parts, percent or item.
       ItemSplit.tsx          Split by item: the bill line by line, who had each, and what they each come to.
@@ -567,6 +568,20 @@ A group can simplify its debts, as Splitwise does (`Group.simplifyDebts`). It st
 - **Off**: everyone pays back whoever paid for them (`directDebts`). Only what two people owe each other cancels out.
 
 `groupDebts` in `@sattle/core` picks between the two, and everything that asks what is owed goes through it: the group screen, the server's checks on a payment, the group link, deleting a group, and a group read back from its Nostr backup, whose entries carry the setting. `PUT /groups/:id` with `{ simplifyDebts }` changes it, and answers `409 conflict` while a payment is under way, since the debt that payment is for could move.
+
+### Stats
+
+The button beside a group's name, there once something has been spent, opens its stats (`StatsScreen`):
+
+- **What was spent**, on how many expenses and between which days, with what the user paid and what their share was, then the averages by person, by day (by month, past two months) and by expense.
+- **Who spent what**, by what each person paid or by what their share was. Tapping someone has the rest: how many expenses they paid for and were in, what they've settled and got back, and where they stand.
+- **When**, by day, week, month or year, whichever keeps the columns wide enough to tap, and by weekday once there are two weeks and seven expenses to go by.
+- **What it went on**, with expenses of the same name added together, since an expense has no category.
+- **What stands out**: the biggest expense and day, and who pays and adds the most. Then what has been settled and how, and what was paid in other currencies.
+
+A group with expenses in more than one month can be looked at a month at a time. What's still owed isn't shown for a month: that is only ever as of now.
+
+It's all worked out on the phone (`data/stats.ts`), from the expenses and payments `/sync` already brought, so it opens at once, works offline, and always agrees with the balances. Dates are in the phone's own time. The bars are in the group's cover colour, with a lighter one of the same hue in dark mode (`barFor`).
 
 ### History
 

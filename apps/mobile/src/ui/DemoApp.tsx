@@ -45,6 +45,7 @@ import { homeWidgets } from '../widgets/homeWidgets';
 import { askedBy, groupsFor, type Ask } from '../widgets/links';
 import { watchOpened } from '../widgets/opened';
 import { SettleUpSheet } from './SettleUpSheet';
+import { StatsScreen } from './StatsScreen';
 import { OfflineBanner } from './OfflineBanner';
 import { UpdateBanner } from './UpdateBanner';
 import { hasUnsaved } from './unsaved';
@@ -84,6 +85,7 @@ type Route =
     }
   | { name: 'groupSettings'; groupId: string }
   | { name: 'history'; groupId: string }
+  | { name: 'stats'; groupId: string }
   | { name: 'activity' }
   | { name: 'faq'; ways: PayWays }
   /** Without `page`, the list of settings; with one, that setting's page. */
@@ -397,6 +399,7 @@ function Navigator({
             }
             onManage={() => setRoute({ name: 'groupSettings', groupId: route.groupId })}
             onHistory={() => setRoute({ name: 'history', groupId: route.groupId })}
+            onStats={() => setRoute({ name: 'stats', groupId: route.groupId })}
             onOpenWallet={() => setRoute({ name: 'account' })}
             onSettle={(debt, members, groupName, currency) => setSettling({ debt, members, groupName, currency })}
           />
@@ -461,6 +464,9 @@ function Navigator({
             onOpen={(entry, members, currency, edit) => setViewing({ groupId: route.groupId, entry, members, currency, edit })}
           />
         );
+
+      case 'stats':
+        return <StatsScreen groupId={route.groupId} onBack={() => backToGroup(route.groupId)} />;
 
       case 'addExpense':
         return (
@@ -781,6 +787,7 @@ function depthOf(route: Route): number {
     case 'addExpense':
     case 'groupSettings':
     case 'history':
+    case 'stats':
     case 'faq':
       return 2;
     case 'account':

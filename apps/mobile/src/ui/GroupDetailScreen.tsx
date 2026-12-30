@@ -9,6 +9,8 @@
  *    invite as well, Add people, with a count when
  *    someone is waiting to be let in, and ⋯ for Manage. The first time a
  *    device has the camera there, a tip points at it (Coachmarks, tips.ts).
+ *    Beside the name, once something has been spent, the group's stats
+ *    (StatsScreen).
  * 2. Where the user stands: owed, owing or square, and what the group has
  *    spent together next to their share of it. An expense that didn't save
  *    is said here, above the tabs, so it shows on either.
@@ -174,6 +176,8 @@ export interface GroupDetailScreenProps {
   onManage: () => void;
   /** Opens the group's history: every expense added, changed or removed, and every debt settled. */
   onHistory: () => void;
+  /** Opens the group's stats: what was spent, by whom, when and on what. */
+  onStats: () => void;
   /** Opens Account, where the user sets up how they get paid. */
   onOpenWallet: () => void;
   onSettle: (debt: Debt, members: Member[], groupName: string, currency: string) => void;
@@ -216,6 +220,7 @@ export function GroupDetailScreen({
   onEditExpense,
   onManage,
   onHistory,
+  onStats,
   onOpenWallet,
   onSettle,
 }: GroupDetailScreenProps) {
@@ -497,6 +502,7 @@ export function GroupDetailScreen({
           onBack={onBack}
           onPeople={() => setOver({ kind: 'people' })}
           onManage={onManage}
+          onStats={tabbed ? onStats : undefined}
           onLayout={onCoverLayout}
         />
 
@@ -794,6 +800,7 @@ function Cover({
   onBack,
   onPeople,
   onManage,
+  onStats,
   onLayout,
 }: {
   name: string;
@@ -806,6 +813,8 @@ function Cover({
   onBack: () => void;
   onPeople: () => void;
   onManage: () => void;
+  /** Absent until something has been spent. */
+  onStats?: () => void;
   onLayout: (e: LayoutChangeEvent) => void;
 }) {
   const s = useStyles();
@@ -852,6 +861,7 @@ function Cover({
             {line}
           </Text>
         </View>
+        {onStats && <Glyph name="stats" label="Stats" onPress={onStats} ink="#FFFFFF" on={over} weight={2.6} />}
       </View>
     </View>
   );
