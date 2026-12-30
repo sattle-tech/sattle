@@ -15,7 +15,8 @@
  * have set up. Someone who never chose bitcoin isn't given the Lightning
  * questions, nor someone who never chose rupees the UPI ones, and the
  * questions that remain are worded for what they do use. Someone who uses
- * dollars or rials gets how such a group is settled: by marking it, and only that. Nostr goes with
+ * dollars or rials gets how such a group is settled: by marking it, or over Lightning if they use
+ * bitcoin too. Nostr goes with
  * bitcoin (showsNostr): without it, the account answers leave out signing in
  * with a Nostr key and the group's backup on relays. Scanning a bill is there
  * for someone who uses rupees, on a phone that can (scansBills).
@@ -109,6 +110,7 @@ const LIGHTNING_FAQS: Faq[] = [
     question: 'Where does the exchange rate come from?',
     answer: [
       'From CoinGecko. If it doesn’t answer, from Blockchain.com, then Coinbase. If none of them answers, the last rate any of them gave is used. If there has never been one, the payment doesn’t go through, unless the server has been given a fixed rate to fall back on.',
+      'Of the three, only Coinbase prices rials. Without it, the price is worked out from the one in dollars and what a dollar is worth that day.',
       'The rate is locked for 90 seconds when the invoice is made, and the sheet shows the sats before you pay.',
     ],
   },
@@ -222,12 +224,15 @@ const BILL_FAQS: Faq[] = [
   },
 ];
 
-const markedFaqs = (kind: string): Faq[] => [
+const markedFaqs = (kind: string, lightning: boolean): Faq[] => [
   {
     question: `How do I settle up in a ${kind} group?`,
     answer: [
       'Pay the person you owe however you both like: cash, a bank transfer, any payment app. Sattle keeps the count and moves no money. Then tap Settle on the debt, and Mark as settled. The balance moves at once.',
-      `Nothing in a ${kind} group settles by itself, and it’s never paid over Lightning or by UPI. A balance moves only when someone in the group marks a debt settled. Anyone in the group can, the person owed included, and the group’s history says who did.`,
+      lightning
+        ? 'If the person you owe can be paid over Lightning, Settle also has Pay with Lightning. The debt is turned into sats at the bitcoin price of the moment, and it settles by itself.'
+        : `Nothing in a ${kind} group settles by itself. A balance moves only when someone in the group marks a debt settled.`,
+      'Anyone in the group can mark one, the person owed included, and the group’s history says who did.',
     ],
   },
 ];
@@ -238,6 +243,13 @@ const CONVERSION_FAQS: Faq[] = [
     answer: [
       'Yes. Adding an expense, tap the currency sign beside the amount and pick what it was paid in, from the currencies you use. Type what the receipt says. It’s converted into the group’s currency, and that is what everyone owes.',
       'The rate is the one at the moment you add it, and it’s shown before you save. It’s kept with the expense, so what anyone owes doesn’t move afterwards. Rates come from Coinbase, or from ExchangeRate-API (exchangerate-api.com) when Coinbase can’t be reached. A bank or card may have charged a different one.',
+    ],
+  },
+  {
+    question: 'Can I pay a debt back in another currency?',
+    answer: [
+      'Yes. Where Mark as settled asks how much, tap the currency sign beside the amount and pick what you’re paying in, from the currencies you use. It shows what the debt comes to at today’s rate. Pay that however you like, then mark it settled.',
+      'The debt goes down in the group’s own currency. What was paid and the rate are kept with it, in the group’s History.',
     ],
   },
 ];
@@ -327,7 +339,7 @@ export function FaqScreen({ onBack, ways }: FaqScreenProps) {
     <Screen title="FAQ" onBack={onBack}>
       {ways.lightning && <Section title="Lightning" faqs={LIGHTNING_FAQS} />}
       {ways.upi && <Section title="UPI" faqs={UPI_FAQS} />}
-      {marked && <Section title={currencyNames(uses).filter((o) => settledByMarking(o.value)).map((o) => o.label).join(' and ')} faqs={markedFaqs(marked)} />}
+      {marked && <Section title={currencyNames(uses).filter((o) => settledByMarking(o.value)).map((o) => o.label).join(' and ')} faqs={markedFaqs(marked, ways.lightning)} />}
       {uses.filter((c) => !isBitcoin(c)).length > 1 && <Section title="Paying in another currency" faqs={CONVERSION_FAQS} />}
       {uses.includes('INR') && scansBills('INR') && <Section title="Scanning a bill" faqs={BILL_FAQS} />}
       <Section title="Groups and your account" faqs={groupFaqs(ways, nostr)} />

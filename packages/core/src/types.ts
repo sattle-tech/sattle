@@ -9,9 +9,8 @@
  *   than one device, each an account of its own (members.ts).
  * - Debt is in the group's currency, in its smallest unit: paise for a group
  *   kept in rupees, cents for dollars, baisa for rials, sats for one kept in
- *   bitcoin (currency.ts). A rupee debt becomes sats only inside a Quote,
- *   pinned at quote time. A dollar or rial debt never does: it is only marked
- *   settled.
+ *   bitcoin (currency.ts). A debt in any of the others becomes sats only
+ *   inside a Quote, pinned at quote time.
  */
 
 /** `INR`, `USD`, `OMR`, or `BTC` for a group counted in sats. */
@@ -104,7 +103,8 @@ export interface ExpensePartInput {
 /**
  * What was paid, when that wasn't in the group's currency: a dinner in Muscat, in a group kept in
  * rupees. The expense's own amount is this converted (convertForeign), and is what everyone owes.
- * This is kept beside it, to check against the receipt.
+ * This is kept beside it, to check against the receipt. A debt marked settled that was paid in
+ * another currency keeps it too (payInstead).
  */
 export interface ForeignAmount {
   /** One of foreignCurrenciesFor the group's. */
@@ -293,6 +293,8 @@ export interface Settlement {
   /** Proof of payment. Present once confirmed over Lightning. */
   preimage?: string;
   note?: string;
+  /** Marked settled, and paid in another currency than the group's: what was paid, and the rate. */
+  original?: ForeignAmount;
   failureReason?: string;
   /**
    * Whose word settled it, when it was settled on someone's word: whoever
@@ -330,6 +332,9 @@ export interface CreateSettlementInput {
   amount: number;
   rail: Rail;
 }
+
+/** Marking a debt settled. `original` when it was paid in another currency than the group's. */
+export type MarkSettledInput = Omit<CreateSettlementInput, 'rail'> & Pick<Settlement, 'note' | 'original'>;
 
 // -- history ---------------------------------------------------------------
 //

@@ -128,7 +128,7 @@ apps/api/src/                @sattle/api: Hono + node:sqlite
   safeFetch.ts               Every request to a typed address: https only, no private IPs, no redirects, capped.
   proof.ts                   Checks a preimage against the payment hash.
   rates.ts                   Live BTC price from CoinGecko, Blockchain.com or Coinbase, cached 30s.
-  fx.ts                      The day's exchange rates from Coinbase or ExchangeRate-API, for an expense paid in another currency. Cached 10 min.
+  fx.ts                      The day's exchange rates from Coinbase or ExchangeRate-API, for an expense or a debt paid in another currency. Cached 10 min.
   backup.ts                  Backups of sattle.db and messages.db: before every deploy, daily, or by hand.
   nostrLedger.ts             The ledger on Nostr: signing, encrypting and publishing entries. Reading them back is in core.
   scripts/ledgerVerify.ts    Rebuilds a group's balances from relays alone.
@@ -323,7 +323,7 @@ The app opens on what it has, as Splitwise does, and catches up behind it. Nothi
 
 **Members are not users.** A `Member` is a row in a group with a `status` of `ghost`, `joined`, or `nwc_linked`. Ghosts have never installed anything. They can pay by scanning, but they can't receive until someone adds their Lightning address. Until then `createSettlement` throws `member_cannot_receive`. Retrofitting this is miserable, which is why it is in the type from line one.
 
-**Debt is in the group's currency, in whole units of its smallest part.** `amount` is always minor units: paise in a group kept in rupees, cents in one kept in dollars, baisa (a thousandth) in one kept in Omani rials, sats in one kept in bitcoin. A group has one currency from the day it is made, chosen from the ones its maker uses, and it never changes. A rupee debt becomes sats only inside a `Quote`, pinned at quote time with a 90-second TTL. A sats debt is paid as it stands: its quote names no rate, and the server never looks one up. A dollar or rial debt is never paid in the app at all, so it never meets a rate either: it is marked settled (see [Dollars and rials](#dollars-and-rials)). An expense [paid in another currency](#paying-in-another-currency) is converted once, as it's added, and is owed in the group's from then on.
+**Debt is in the group's currency, in whole units of its smallest part.** `amount` is always minor units: paise in a group kept in rupees, cents in one kept in dollars, baisa (a thousandth) in one kept in Omani rials, sats in one kept in bitcoin. A group has one currency from the day it is made, chosen from the ones its maker uses, and it never changes. A rupee debt becomes sats only inside a `Quote`, pinned at quote time with a 90-second TTL. A sats debt is paid as it stands: its quote names no rate, and the server never looks one up. So does a dollar or rial debt, when it isn't just marked settled (see [Dollars and rials](#dollars-and-rials)). An expense [paid in another currency](#paying-in-another-currency) is converted once, as it's added, and is owed in the group's from then on.
 
 **The ledger moves on preimage, never on optimism.** `computeBalances` only counts settlements in `confirmed` or `manually_confirmed`. The mock enforces the same rule, so you cannot accidentally build a screen that assumes otherwise.
 
@@ -386,11 +386,13 @@ Three things are never hidden, because hiding them would strand someone:
 - **UPI, in a group kept in rupees, for someone who uses neither rupees nor bitcoin** (dollars alone, say). Without it they would have no way to pay there. **Set up getting paid** turns rupees on for them the same way (`turnsOnToGetPaid`).
 - **Anything already set up.** A connected wallet, a Lightning address or a UPI ID stays under Account until its owner removes it, even with that currency turned off. Other people can still pay them that way, so they have to be able to see it and take it away.
 
-The last currency can't be turned off. The choice is kept on the device (`prefs/currencyStore`) and never sent to the server, which is why it changes what is shown and not what is allowed: the server still takes UPI for a rupee group and Lightning for any group but a dollar or rial one, whoever asks.
+The last currency can't be turned off. The choice is kept on the device (`prefs/currencyStore`) and never sent to the server, which is why it changes what is shown and not what is allowed: the server still takes UPI for a rupee group and Lightning for any group, whoever asks.
 
 ### Dollars and rials
 
-A group kept in dollars or Omani rials is only counted: Sattle moves neither, so nothing in it settles by itself. `settledByMarking` in `@sattle/core` names the currencies that work this way, and everything follows it. `payWays` shows neither Lightning nor UPI in such a group, whatever someone uses, and `resolveSettlementOptions` offers **Mark as settled** alone and blocks nobody, since there is nothing for the person owed to set up. On the group screen what the user owes has **Settle**, whose sheet says to pay however they like and has that one button; it records the debt as settled at once, with whoever marked it in the history. The server refuses a Lightning payment in one (`POST /groups/:id/settlements`, `400`), and neither the group's link nor a pay link offers one (`payableIn`): the group's page has only **Mark as paid**, which the person owed confirms in the app. Nobody who uses only these is asked for a UPI ID or a Lightning address, at first launch or after.
+Sattle moves neither dollars nor Omani rials, so in a group kept in one, **Mark as settled** is an ordinary way to settle and not a fallback. `settledByMarking` in `@sattle/core` names the currencies that work this way. `resolveSettlementOptions` blocks nobody there, since the person owed needn't set anything up. On the group screen what the user owes has **Settle**, whose sheet has that button; it records the debt as settled at once, with whoever marked it in the history. Nobody who uses only these is asked for a UPI ID or a Lightning address, at first launch or after.
+
+Someone who also uses bitcoin has **Pay with Lightning** above it, when the person owed can be paid that way, and so does the group's page. The debt becomes sats in a `Quote`, as a rupee one does. Only Coinbase prices bitcoin in rials, so when it can't be had `rates.ts` multiplies the price in dollars by what a dollar is worth (`perDollar`).
 
 A rial has three decimals: 1,000 baisa, so amounts are typed, split and shown to the baisa ("OMR 0.330"). `minorDigits` says how many a currency has, and nothing else should assume two. Apps from before rials do, and would show OMR 0.330 as OMR 3.30, so joining says the app's version, and the server turns away one that doesn't say (`409`, "Update Sattle to join it") from a group with more than two (`checkCanCount` in `routes/joining.ts`).
 
@@ -399,6 +401,8 @@ A rial has three decimals: 1,000 baisa, so amounts are typed, split and shown to
 On Add expense, the sign beside the amount is a button for someone who uses more than one currency: it says what the bill was paid in. The amount is typed in that, with what it comes to in the group's currency and the rate under it, and that is what is split and owed. The expense keeps what was paid and the rate (`Expense.original`, migration 034), which the group and its history show. Reopened, it keeps the rate it was added at. Bitcoin isn't one to pay in, and a bill split by item is in the group's own.
 
 `GET /rates/convert?from=OMR&to=INR` is the rate, in the smallest unit of `to` for one whole `from`. `fx.ts` reads both off one table of what a dollar is worth, from Coinbase, or ExchangeRate-API when that's down, so each pair agrees with the way back. A table is used for ten minutes, or up to a day when neither source answers (never for sats). With no rate the expense isn't saved. The server checks that the amount is what was paid at the rate given (`foreignAmountProblem`).
+
+A debt can be paid back in another currency too, where **Mark as settled** asks how much: the same sign says which, and the debt is shown and typed in that. The money moves outside Sattle, as always with marking. What is settled is in the group's currency, and the settlement keeps what was paid and the rate (`Settlement.original`, migration 035), which its history shows. The conversion goes the other way round from an expense's, from what is owed to what to pay (`payInstead`), and the server allows for either end having been rounded (`foreignPaymentProblem`).
 
 ## The API
 

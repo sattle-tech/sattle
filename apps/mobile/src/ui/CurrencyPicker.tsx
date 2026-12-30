@@ -205,7 +205,7 @@ function Chip({
   );
 }
 
-/** "dollar", "rial" or "dollar or rial": the kinds of group they use that are only marked settled. Null for none. */
+/** "dollar", "rial" or "dollar or rial": the kinds of group they use where marking a debt is an ordinary way to settle it. Null for none. */
 export function markedKind(uses: readonly SupportedCurrency[]): string | null {
   const kinds = [uses.includes('USD') && 'dollar', uses.includes('OMR') && 'rial'].filter(Boolean);
   return kinds.length > 0 ? kinds.join(' or ') : null;
@@ -220,7 +220,7 @@ export function outcome({ uses }: Pick<CurrencyPrefs, 'uses'>): string {
     return [
       'You pick the currency for each new group.',
       rupees && (bitcoin ? 'A rupee group is settled by UPI or over Lightning.' : 'A rupee group is settled by UPI.'),
-      marked && `A ${marked} group is marked settled once you’ve paid each other.`,
+      marked && `A ${marked} group is ${bitcoin ? 'settled over Lightning, or ' : ''}marked settled once you’ve paid each other.`,
       bitcoin && 'A bitcoin group is settled over Lightning.',
     ]
       .filter(Boolean)

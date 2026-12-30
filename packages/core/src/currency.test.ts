@@ -9,6 +9,7 @@ import {
   currencyWord,
   foreignAmountProblem,
   foreignCurrenciesFor,
+  foreignPaymentProblem,
   formatAmount,
   formatConversion,
   formatFiat,
@@ -16,6 +17,7 @@ import {
   isSupportedCurrency,
   minorDigits,
   parseAmount,
+  payInstead,
   settledByMarking,
 } from './currency';
 
@@ -134,7 +136,7 @@ describe('isSupportedCurrency', () => {
 });
 
 describe('settledByMarking', () => {
-  it('is dollars and rials: rupees and bitcoin have ways to pay in the app', () => {
+  it('is dollars and rials: rupees and bitcoin have a way to pay of their own', () => {
     expect(settledByMarking('USD')).toBe(true);
     expect(settledByMarking('OMR')).toBe(true);
     expect(settledByMarking('INR')).toBe(false);
@@ -211,5 +213,55 @@ describe('an expense paid in another currency', () => {
     expect(foreignAmountProblem(2_435_12, ten, 'INR')).toMatch(/doesn’t match/);
     expect(foreignAmountProblem(10_000, ten, 'OMR')).toBe('An expense here can’t be paid in rials.');
     expect(foreignAmountProblem(10_000, { ...ten, currency: 'EUR' }, 'INR')).toBe('An expense here can’t be paid in EUR.');
+  });
+});
+
+describe('a debt paid in another currency', () => {
+  const said = (minor: number, currency: string) => formatAmount(minor, currency).replace(/\u00a0/g, ' ');
+
+  it('comes to what is owed at that rate, whatever decimals either has', () => {
+    const cases: [number, string, string, number, string][] = [
+      [1_545, 'OMR', 'USD', 384.5, '$4.02'],
+      [1_545, 'OMR', 'INR', 4.10659, '₹376.22'],
+      [100_00, 'USD', 'OMR', 260.08, 'OMR 38.450'],
+      [100_00, 'INR', 'OMR', 24_351.1, 'OMR 0.411'],
+      [20_000, 'BTC', 'USD', 2_000, '$10'],
+    ];
+    for (const [owed, group, currency, rate, comesTo] of cases) {
+      const original = payInstead(owed, currency, rate);
+      expect(said(original.amount, currency)).toBe(comesTo);
+      expect(foreignPaymentProblem(owed, original, group)).toBeNull();
+    }
+  });
+
+  it('is never nothing, however little is owed', () => {
+    expect(payInstead(1, 'USD', 384.5).amount).toBe(1);
+    expect(foreignPaymentProblem(1, payInstead(1, 'USD', 384.5), 'OMR')).toBeNull();
+  });
+
+  it('is taken with either end rounded, for all of it or any part', () => {
+    const pairs: [string, string, number][] = [['OMR', 'USD', 384.5], ['OMR', 'INR', 4.10659], ['USD', 'INR', 1.06803], ['INR', 'OMR', 24_351.1], ['INR', 'USD', 9_363]];
+    for (const [group, currency, rate] of pairs) {
+      for (let owed = 1; owed < 200_000; owed = Math.ceil(owed * 1.07) + 1) {
+        const all = payInstead(owed, currency, rate);
+        expect(foreignPaymentProblem(owed, all, group)).toBeNull();
+        for (const amount of [1, Math.floor(all.amount / 3), all.amount - 1]) {
+          if (amount < 1 || amount >= all.amount) continue;
+          const part = { ...all, amount };
+          const settles = convertForeign(part);
+          expect(settles).toBeLessThanOrEqual(owed);
+          if (settles > 0) expect(foreignPaymentProblem(settles, part, group)).toBeNull();
+        }
+      }
+    }
+  });
+
+  it('is refused in the group’s own currency, in sats, and when it isn’t what was owed', () => {
+    const paid = payInstead(1_545, 'USD', 384.5);
+    expect(foreignPaymentProblem(1_545, undefined, 'OMR')).toBeNull();
+    expect(foreignPaymentProblem(1_600, paid, 'OMR')).toMatch(/doesn’t match/);
+    expect(foreignPaymentProblem(1_545, { ...paid, amount: 1 }, 'OMR')).toMatch(/doesn’t match/);
+    expect(foreignPaymentProblem(402, paid, 'USD')).toBe('A debt here can’t be paid in dollars.');
+    expect(foreignPaymentProblem(1_545, { ...paid, currency: 'BTC' }, 'OMR')).toBe('A debt here can’t be paid in sats.');
   });
 });

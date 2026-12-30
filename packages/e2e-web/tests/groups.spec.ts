@@ -103,7 +103,7 @@ test.describe('New group', () => {
     await keptIn(page, 'Dollars');
     await expect(page.getByText('Dollars $', { exact: true })).toBeVisible();
     await expect(
-      page.getByText('Amounts are in dollars. People pay each other however they like and mark it settled. This can’t be changed later.')
+      page.getByText('Amounts are in dollars. People settle up over Lightning, or pay each other however they like and mark it settled. This can’t be changed later.')
     ).toBeVisible();
     await keptIn(page, 'Bitcoin');
     await expect(page.getByText('Bitcoin, in sats', { exact: true })).toBeVisible();

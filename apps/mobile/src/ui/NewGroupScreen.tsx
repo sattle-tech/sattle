@@ -273,7 +273,9 @@ export function NewGroupScreen({ example, forBill, onBack, onCreated }: NewGroup
               {isBitcoin(currency)
                 ? 'Amounts are in sats, and people settle up over Lightning. This can’t be changed later.'
                 : settledByMarking(currency)
-                  ? `Amounts are in ${currencyWord(currency)}. People pay each other however they like and mark it settled. This can’t be changed later.`
+                  ? `Amounts are in ${currencyWord(currency)}. People ${
+                      prefs.uses.includes('BTC') ? 'settle up over Lightning, or ' : ''
+                    }pay each other however they like and mark it settled. This can’t be changed later.`
                   : 'Amounts are in rupees, and people settle up by UPI or over Lightning. This can’t be changed later.'}
             </Text>
           )}

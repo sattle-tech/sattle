@@ -12,6 +12,9 @@
  * With no fixed rate configured (the default), a currency no source has ever
  * priced can't be quoted: better to fail and say so than to make up a price.
  *
+ * Only Coinbase of the three prices rials. When it can't be had, a bitcoin's
+ * price in dollars and what a dollar is worth (`perDollar`) give one.
+ *
  * The sources are global prices, not Indian exchanges, which trade a few
  * percent above them. A quote is only good for 90s anyway (QUOTE_TTL_MS).
  */
@@ -71,6 +74,8 @@ export interface RateOptions {
   /** Fixed rates by currency code, used only when no source has ever answered. None by default. */
   fallback?: Record<string, number>;
   sources?: PriceSource[];
+  /** What a dollar is worth in this currency, whole units of it, for one no source could price. */
+  perDollar?: (code: string) => Promise<number | null>;
   ttlMs?: number;
   timeoutMs?: number;
   fetch?: typeof fetch;
@@ -107,10 +112,20 @@ export function createRateService(opts: RateOptions = {}): RateService {
         failures.push(`${source.name} ${e instanceof Error ? e.message : e}`);
       }
     }
+    const crossed = await throughDollars(code).catch(() => null);
+    if (crossed) return crossed;
     throw new Error(failures.join('; '));
   }
 
-  return {
+  async function throughDollars(code: string): Promise<{ rate: number; provider: string } | null> {
+    if (!opts.perDollar || code === 'USD') return null;
+    const [dollars, worth] = await Promise.all([service.rate('USD'), opts.perDollar(code)]);
+    // An old price in dollars is no better than an old one in this.
+    if (!worth || !dollars.provider || dollars.source === 'stale') return null;
+    return { rate: dollars.rateFiatPerBtc * worth, provider: dollars.provider };
+  }
+
+  const service: RateService = {
     async rate(currency) {
       const code = currency.toUpperCase();
       const cached = last.get(code);
@@ -140,6 +155,7 @@ export function createRateService(opts: RateOptions = {}): RateService {
       }
     },
   };
+  return service;
 }
 
 /** No source could price the currency, and there's no earlier rate to fall back on. */

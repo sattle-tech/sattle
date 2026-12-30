@@ -6,7 +6,7 @@
  * bitcoin is in sats already, so there is nothing to convert.
  */
 
-import { isBitcoin, minorPerTyped } from './currency';
+import { conversionRate, isBitcoin, minorPerTyped } from './currency';
 import { numberFormat } from './formats';
 import type { Currency, Quote, RateSource } from './types';
 
@@ -32,6 +32,19 @@ export function buildQuote(
     rateSource,
     expiresAt: new Date(now + QUOTE_TTL_MS).toISOString(),
   };
+}
+
+/** What a dollar is worth, where nothing real is: the mock client and the simulated backend. */
+const DEMO_PER_USD = { USD: 1, INR: 93.6, OMR: 0.3845 };
+
+/** What one whole unit of `from` is worth in the smallest unit of `to`, there. Given what a bitcoin is in rupees. */
+export const demoConversionRate = (from: string, to: string, rupeesPerBtc: number): number | null =>
+  conversionRate(from, to, { ...DEMO_PER_USD, BTC: DEMO_PER_USD.INR / rupeesPerBtc });
+
+/** What a bitcoin is worth there in `currency`, whole units of it. A currency with no demo price is taken for rupees. */
+export function demoRatePerBtc(currency: Currency, rupeesPerBtc: number): number {
+  const perUsd = (DEMO_PER_USD as Record<string, number>)[currency];
+  return perUsd === undefined ? rupeesPerBtc : (rupeesPerBtc / DEMO_PER_USD.INR) * perUsd;
 }
 
 /**

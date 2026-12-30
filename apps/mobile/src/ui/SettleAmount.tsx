@@ -7,6 +7,11 @@
  * (GroupGuestScreen). Whatever isn't paid stays owed, to be paid later the
  * same way.
  *
+ * Whoever paid in another currency than the group's says so from the sign
+ * beside the amount (PaidIn.tsx), where the debt is only being marked settled:
+ * it's shown and typed in that, at the day's rate, and what it was paid in is
+ * kept with it. What's owed goes down in the group's currency all the same.
+ *
  * A part is more than nothing and no more than is owed. The server holds to
  * the same (checkSettlement), so what it would refuse is said here first.
  */
@@ -14,8 +19,17 @@
 import React, { useState } from 'react';
 import { Text, TextInput, View } from 'react-native';
 
-import { currencySign, formatAmount, isBitcoin, parseAmount } from '@sattle/core';
+import {
+  convertForeign,
+  currencySign,
+  formatAmount,
+  isBitcoin,
+  parseAmount,
+  payInstead,
+  type ForeignAmount,
+} from '@sattle/core';
 import { currencyName } from './CurrencyPicker';
+import { Converted, PaidInPicker, PaidInSign, usePaidIn, type PaidIn } from './PaidIn';
 import { Button, Segmented } from './primitives';
 import { makeStyles, space, type, useColors } from './theme';
 
@@ -28,22 +42,44 @@ export interface AmountChoice {
   /** The part, as typed. */
   text: string;
   setText: (text: string) => void;
-  /** What would be paid, or null while the part typed in can't be: nothing yet, or more than is owed. */
+  /** The most that can be typed, in what it's being typed in. Null while there's no rate for that. */
+  most: number | null;
+  /**
+   * What would be settled, in the group's currency, or null while it can't be: nothing typed yet, more
+   * than is owed, or no rate for what it's paid in.
+   */
   amount: number | null;
+  /** What was paid for that, when it's in another currency. */
+  original?: ForeignAmount;
+  /** Left out where what it's paid in isn't asked. */
+  paidIn?: PaidIn;
   /** Back to all of it, with nothing typed. */
   reset: () => void;
 }
 
-export function useAmountChoice(owed: number, currency: string): AmountChoice {
+export function useAmountChoice(owed: number, currency: string, paidIn?: PaidIn): AmountChoice {
   const [part, setPart] = useState(false);
   const [text, setText] = useState('');
-  const typed = parseAmount(text, currency);
-  const amount = !part ? owed : typed > 0 && typed <= owed ? typed : null;
   const reset = () => {
     setPart(false);
     setText('');
   };
-  return { owed, currency, part, setPart, text, setText, amount, reset };
+  const common = { owed, currency, part, setPart, text, setText, reset, paidIn };
+
+  if (!paidIn || paidIn.currency === currency) {
+    const typed = parseAmount(text, currency);
+    return { ...common, most: owed, amount: !part ? owed : typed > 0 && typed <= owed ? typed : null };
+  }
+  if (typeof paidIn.rate !== 'number') return { ...common, most: null, amount: null };
+  const all = payInstead(owed, paidIn.currency, paidIn.rate);
+  const typed = parseAmount(text, paidIn.currency);
+  // Typed in full, it's all of the debt, whichever way the rounding goes.
+  if (!part || typed === all.amount) return { ...common, most: all.amount, amount: owed, original: all };
+  const original = { ...all, amount: typed };
+  const amount = convertForeign(original);
+  return typed < all.amount && amount > 0
+    ? { ...common, most: all.amount, amount, original }
+    : { ...common, most: all.amount, amount: null };
 }
 
 const WAYS = [
@@ -55,27 +91,34 @@ const WAYS = [
 export function SettleAmount({ choice }: { choice: AmountChoice }) {
   const color = useColors();
   const s = useStyles();
-  const { owed, currency, part, text } = choice;
-  const sats = isBitcoin(currency);
-  const fmt = (minor: number) => formatAmount(minor, currency);
-  const typed = parseAmount(text, currency);
-  const over = part && typed > owed;
-  const line = !part
-    ? null
-    : typed <= 0
-      ? `Up to ${fmt(owed)}.`
-      : over
-        ? `That’s more than the ${fmt(owed)} owed.`
-        : typed === owed
-          ? 'That’s all of it.'
-          : `The other ${fmt(owed - typed)} stays owed.`;
+  const { owed, currency, part, text, most, paidIn } = choice;
+  const [picking, setPicking] = useState(false);
+  /** What it's shown and typed in. */
+  const shown = paidIn?.currency ?? currency;
+  const foreign = shown !== currency;
+  const sats = isBitcoin(shown);
+  const typed = parseAmount(text, shown);
+  const over = part && most !== null && typed > most;
+  const line =
+    !part || most === null
+      ? null
+      : typed <= 0
+        ? `Up to ${formatAmount(most, shown)}.`
+        : over
+          ? `That’s more than the ${formatAmount(most, shown)} owed.`
+          : choice.amount === owed
+            ? 'That’s all of it.'
+            : choice.amount !== null && `The other ${formatAmount(owed - choice.amount, currency)} stays owed.`;
+  // With another to pick, the sign stands apart from the amount, as a button.
+  const pick = paidIn && paidIn.options.length > 1 ? () => setPicking(true) : undefined;
+  const sign = <PaidInSign currency={shown} text={sats ? 'sats' : undefined} style={s.sign} onPress={pick} />;
 
   return (
     <View style={s.wrap}>
       <Segmented options={WAYS} value={part ? 'part' : 'all'} onChange={(v) => choice.setPart(v === 'part')} />
       {part ? (
         <View style={s.amountRow}>
-          {!sats && <Text style={s.sign}>{currencySign(currency)}</Text>}
+          {!sats && sign}
           <TextInput
             style={s.input}
             value={text}
@@ -83,20 +126,56 @@ export function SettleAmount({ choice }: { choice: AmountChoice }) {
             placeholder="0"
             placeholderTextColor={color.inkFaint}
             keyboardType={sats ? 'number-pad' : 'decimal-pad'}
-            accessibilityLabel={`How much, in ${sats ? 'sats' : currencyName(currency).toLowerCase()}`}
+            accessibilityLabel={`How much, in ${sats ? 'sats' : currencyName(shown).toLowerCase()}`}
             autoFocus
           />
-          {sats && <Text style={s.sign}>sats</Text>}
+          {sats && sign}
+        </View>
+      ) : pick ? (
+        <View style={s.amountRow}>
+          {!sats && sign}
+          {most !== null && (
+            <Text style={s.amount} accessibilityLabel={formatAmount(most, shown)}>
+              {withoutSign(most, shown)}
+            </Text>
+          )}
+          {sats && sign}
         </View>
       ) : (
         <View style={s.amountRow}>
-          <Text style={s.amount}>{fmt(owed)}</Text>
+          <Text style={s.amount}>{formatAmount(owed, currency)}</Text>
         </View>
       )}
+      {foreign && (
+        <Converted
+          from={shown}
+          to={currency}
+          rate={paidIn?.rate ?? 'asking'}
+          amount={choice.amount === null ? null : formatAmount(choice.amount, currency)}
+          onRetry={() => paidIn?.retry()}
+        />
+      )}
       {line && <Text style={[s.line, over && s.over]}>{line}</Text>}
+      {paidIn && (
+        <PaidInPicker
+          visible={picking}
+          options={paidIn.options}
+          value={shown}
+          onPick={(c) => {
+            setPicking(false);
+            // What was typed was in the other one.
+            if (c !== shown) choice.setText('');
+            paidIn.pick(c);
+          }}
+          onClose={() => setPicking(false)}
+        />
+      )}
     </View>
   );
 }
+
+const withoutSign = (minor: number, currency: string) =>
+  formatAmount(minor, currency).replace(isBitcoin(currency) ? / sats?$/ : currencySign(currency), '').trim();
 
 /**
  * Mark as settled, asking how much first. For a debt settled outside the app, all of it or part
@@ -122,12 +201,12 @@ export function MarkSettledForm({
   note?: string;
   busy?: boolean;
   error?: string | null;
-  onSettle: (amount: number) => void;
+  onSettle: (amount: number, original?: ForeignAmount) => void;
   onCancel: () => void;
   cancelLabel?: string;
 }) {
   const s = useStyles();
-  const choice = useAmountChoice(owed, currency);
+  const choice = useAmountChoice(owed, currency, usePaidIn(currency));
   return (
     <View style={s.sheet}>
       <Text style={s.title} accessibilityRole="header">
@@ -141,7 +220,7 @@ export function MarkSettledForm({
         variant="primary"
         busy={busy}
         disabled={choice.amount === null}
-        onPress={() => choice.amount !== null && onSettle(choice.amount)}
+        onPress={() => choice.amount !== null && onSettle(choice.amount, choice.original)}
       />
       <Button label={cancelLabel} variant="quiet" disabled={busy} onPress={onCancel} />
     </View>

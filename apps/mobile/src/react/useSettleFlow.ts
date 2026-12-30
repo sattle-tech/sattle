@@ -71,6 +71,7 @@ import {
   TERMINAL_STATUSES,
   upiPayUri,
   type Debt,
+  type ForeignAmount,
   type Member,
   type PayWays,
   type Rail,
@@ -120,10 +121,10 @@ export interface SettleFlow {
   partial: boolean;
   error: Error | null;
   busy: boolean;
-  /** Pays `amount` of the debt, all of it when left out, on `rail`. */
-  choose: (rail: Rail, amount?: number) => Promise<void>;
-  /** Marks `amount` of the debt settled, all of it when left out. */
-  markManual: (note?: string, amount?: number) => Promise<void>;
+  /** Pays `amount` of the debt, all of it when left out, on `rail`. `original` goes with Mark as settled, as below. */
+  choose: (rail: Rail, amount?: number, original?: ForeignAmount) => Promise<void>;
+  /** Marks `amount` of the debt settled, all of it when left out. `original` is what was paid for it in another currency. */
+  markManual: (note?: string, amount?: number, original?: ForeignAmount) => Promise<void>;
   startAddressEntry: () => void;
   cancelAddressEntry: () => void;
   savePayoutAddress: (raw: string) => Promise<void>;
@@ -348,7 +349,7 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
     onUpdate(await keys.run('upi-paid', input, (k) => client.reportUpiPayment(input, k)));
   };
 
-  const choose = (rail: Rail, paid = debt.amount) =>
+  const choose = (rail: Rail, paid = debt.amount, original?: ForeignAmount) =>
     run(async () => {
       setAmount(paid);
       const part: Debt = { ...debt, amount: paid };
@@ -377,7 +378,7 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
         return;
       }
       if (rail === 'manual') {
-        const input = { ...pick(part), note: 'Settled outside the app' };
+        const input = { ...pick(part), note: 'Settled outside the app', ...(original && { original }) };
         onUpdate(await keys.run('settle-manual', input, (k) => client.markSettledManually(input, k)));
         return;
       }
@@ -472,10 +473,10 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
 
     choose,
 
-    markManual: (note, paid = debt.amount) =>
+    markManual: (note, paid = debt.amount, original) =>
       run(async () => {
         setAmount(paid);
-        const input = { ...pick({ ...debt, amount: paid }), note };
+        const input = { ...pick({ ...debt, amount: paid }), note, ...(original && { original }) };
         onUpdate(await keys.run('settle-manual', input, (k) => client.markSettledManually(input, k)));
       }),
 

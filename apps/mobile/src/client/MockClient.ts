@@ -22,9 +22,11 @@ import {
   isSettledUp,
   canReceive,
   canUndo,
-  conversionRate,
   currencyWord,
+  demoConversionRate,
+  demoRatePerBtc,
   foreignAmountProblem,
+  foreignPaymentProblem,
   groupDebts,
   isInProgress,
   fixtures,
@@ -33,7 +35,6 @@ import {
   parseUpiReference,
   resolveParts,
   sameExpense,
-  settledByMarking,
   settledOutsideLink,
   toGuestSettlement,
   toGuestSettlementFromElsewhere,
@@ -55,6 +56,7 @@ import {
   type JoinAs,
   type JoinRequest,
   type LedgerBackup,
+  type MarkSettledInput,
   type Member,
   type PayLink,
   type PendingJoin,
@@ -87,9 +89,6 @@ export interface MockClientOptions {
   /** INR per BTC used for quotes. */
   rateFiatPerBtc?: number;
 }
-
-/** What a dollar is worth in the demo, near enough to what it is that a converted bill looks right. */
-const DEMO_PER_USD = { USD: 1, INR: 93.6, OMR: 0.3845 };
 
 /** An encrypted ledger entry on nos.lol, published by sattle.axiosiiitl.dev. */
 const DEMO_LEDGER_EVENT =
@@ -429,7 +428,7 @@ export class MockClient implements SattleClient {
 
   getConversionRate(from: string, to: string) {
     return this.call((): ConversionRate => {
-      const rate = conversionRate(from, to, { ...DEMO_PER_USD, BTC: DEMO_PER_USD.INR / this.opts.rateFiatPerBtc });
+      const rate = demoConversionRate(from, to, this.opts.rateFiatPerBtc);
       if (rate === null) throw new SattleError('network', `Couldn’t get today’s rate for ${currencyWord(from)}.`);
       return { from, to, rate, provider: 'Demo prices', fetchedAt: this.now() };
     });
@@ -459,9 +458,11 @@ export class MockClient implements SattleClient {
     }
   }
 
-  markSettledManually(input: Omit<CreateSettlementInput, 'rail'> & { note?: string }, idempotencyKey?: string) {
+  markSettledManually(input: MarkSettledInput, idempotencyKey?: string) {
     return this.call(() => {
       const g = this.findGroup(input.groupId);
+      const foreign = foreignPaymentProblem(input.amount, input.original, g.currency);
+      if (foreign) throw new SattleError('invalid_input', foreign);
       this.checkCaller(input, 'manual');
       this.checkNoPaymentUnderWay(g.id, input);
       const s: Settlement = {
@@ -474,6 +475,7 @@ export class MockClient implements SattleClient {
         rail: 'manual',
         status: 'manually_confirmed',
         note: input.note,
+        original: input.original,
         recordedByMemberId: this.myMember(g.id)?.id,
         createdAt: this.now(),
         updatedAt: this.now(),
@@ -492,10 +494,6 @@ export class MockClient implements SattleClient {
         throw new SattleError('invalid_input', 'Use reportUpiPayment for a UPI payment.');
       }
       const g = this.findGroup(input.groupId);
-      // As the server: nothing settles a dollar or rial debt by itself.
-      if (settledByMarking(g.currency)) {
-        throw new SattleError('invalid_input', `A group kept in ${currencyWord(g.currency)} is settled by marking it settled.`);
-      }
       this.checkCaller(input, 'payer');
       const to = this.members.find((m) => m.id === input.toMemberId);
       if (!to) throw new SattleError('not_found', 'That member doesn’t exist.');
@@ -530,7 +528,7 @@ export class MockClient implements SattleClient {
 
     this.update(id, {
       status: 'awaiting_payment',
-      quote: buildQuote(s.amount, s.currency, this.opts.rateFiatPerBtc, { kind: 'demo' }),
+      quote: buildQuote(s.amount, s.currency, demoRatePerBtc(s.currency, this.opts.rateFiatPerBtc), { kind: 'demo' }),
       destination:
         s.rail === 'lightning_address' && to.lightningAddress
           ? to.lightningAddress
@@ -616,7 +614,7 @@ export class MockClient implements SattleClient {
       reason: g.name,
       amount: link.amount,
       currency: g.currency,
-      payable: this.payableIn(g, payee),
+      payable: canReceive(payee),
       ...(this.upiOnLink(g.id, payee) ? { upi: true } : {}),
       settlement: elsewhere ? toGuestSettlementFromElsewhere(elsewhere) : shown ? toGuestSettlement(shown) : undefined,
     };
@@ -665,7 +663,7 @@ export class MockClient implements SattleClient {
       if (this.settledElsewhere(link)) return this.guestView(link);
       if (!this.linkOwed(link)) throw new SattleError('link_expired', 'This has already been settled.');
       const payee = this.members.find((m) => m.id === link.toMemberId)!;
-      const lightning = this.payableIn(g, payee);
+      const lightning = canReceive(payee);
       const upi = this.upiOnLink(g.id, payee);
       if (!lightning && !upi) {
         throw new SattleError('member_cannot_receive', `${payee.displayName} has nowhere to receive this yet.`);
@@ -1054,7 +1052,7 @@ export class MockClient implements SattleClient {
           from: member(d.fromMemberId).displayName,
           to: member(d.toMemberId).displayName,
           amount: d.amount,
-          payable: this.payableIn(g, member(d.toMemberId)),
+          payable: canReceive(member(d.toMemberId)),
           ...(this.upiOnLink(g.id, member(d.toMemberId)) ? { upi: true } : {}),
           ...(member(d.toMemberId).claimedByUserId ? { markable: true as const } : {}),
         })),
@@ -1069,7 +1067,7 @@ export class MockClient implements SattleClient {
       if (!owed) throw new SattleError('link_expired', 'This has already been settled.');
       const debt = partOf(owed, amount);
       const payee = this.members.find((m) => m.id === debt.toMemberId)!;
-      if (!this.payableIn(this.findGroup(link.groupId), payee)) {
+      if (!canReceive(payee)) {
         throw new SattleError('member_cannot_receive', `${payee.displayName} has nowhere to receive this yet.`);
       }
       // A link that has been paid, or settled some other way, is spent: the same two people can owe the same amount again.
@@ -1095,11 +1093,6 @@ export class MockClient implements SattleClient {
   /** Same rule as the server: a rupee group, and a payee who has an ID and hasn't turned it off for links. */
   private upiOnLink(groupId: string, payee: Member) {
     return this.findGroup(groupId).currency === 'INR' && this.takesUpi(payee) && this.upiOnLinkOf(payee).on;
-  }
-
-  /** As the server's payableIn: can be paid over Lightning now, which nobody in a group kept in dollars or rials can. */
-  private payableIn(g: Group, payee: Member) {
-    return !settledByMarking(g.currency) && canReceive(payee);
   }
 
   /** What applies to this member's group: what they chose for it, or else what they chose for all their groups. */

@@ -1,10 +1,10 @@
 /**
- * A group kept in dollars. Sattle keeps the count and moves no money, so
- * nothing in one settles by itself: no Lightning, no UPI. The first screen
- * takes dollars alone, with no UPI step and nothing asked about getting
- * paid; a dollar debt has Settle, whose sheet offers Mark as settled and
- * nothing else, even to someone who uses bitcoin; and the group's page
- * offers only Mark as paid, which the person owed confirms.
+ * A group kept in dollars. Sattle moves none, so marking a debt settled is an
+ * ordinary way to settle it: there is no UPI, and Lightning is only for
+ * someone who uses bitcoin. The first screen takes dollars alone, with no UPI
+ * step and nothing asked about getting paid; a dollar debt has Settle, whose
+ * sheet offers Mark as settled; and so does the group's page, with Lightning
+ * beside it when the person owed can be paid that way.
  */
 
 import { accountPage, button, debtCard, groupTab, makeAccount, openGroup, sheet, tab } from '../src/actions';
@@ -52,8 +52,8 @@ test.describe('a group kept in dollars', () => {
     api,
     device,
   }) => {
-    // Neither device has chosen, so both use bitcoin and rupees too: a dollar group shows neither all the same.
     const { a, b, group, groupName } = await duo(api, device, {
+      a: { currencies: ['USD'] },
       group: 'NYC',
       currency: 'USD',
       spends: [{ description: 'Dinner', amount: 8_000, paidBy: 'Priya' }],
@@ -91,6 +91,27 @@ test.describe('a group kept in dollars', () => {
     expect(settlement).toMatchObject({ currency: 'USD', amount: 4_000, rail: 'manual', status: 'manually_confirmed' });
   });
 
+  test('a debt is paid over Lightning by someone who uses bitcoin, at a dollar’s price', async ({ api, device }) => {
+    // Neither device has chosen, so both use bitcoin.
+    const { a, b, group, groupName } = await duo(api, device, {
+      group: 'NYC',
+      currency: 'USD',
+      spends: [{ description: 'Dinner', amount: 8_000, paidBy: 'Priya' }],
+    });
+    await intoGroup(a, groupName, 'Settle up');
+    await button(debtCard(a.page, 'You pay Priya'), 'Settle').click();
+    await expect(button(a.page, 'Mark as settled')).toBeVisible();
+    await expect(button(a.page, 'Pay by UPI')).toHaveCount(0);
+    await expect(a.page.getByText(/^Pay Priya however you like/)).toHaveCount(0);
+    await button(a.page, 'Pay with Lightning').click();
+    // $40, at ₹90,00,000 a bitcoin and ₹93.60 a dollar.
+    await expect(a.page.getByText('41,600 sats')).toBeVisible();
+    await expect(a.page.getByText('1 BTC = $96,154', { exact: true })).toBeVisible();
+    await expect(a.page.getByText('$40 to Priya is settled.')).toBeVisible({ timeout: 15_000 });
+    const [settlement] = await b.api.settlements(group.id);
+    expect(settlement).toMatchObject({ currency: 'USD', amount: 4_000, rail: 'invoice', status: 'confirmed' });
+  });
+
   test('someone who uses dollars alone is still shown UPI in a rupee group, not told there is no UPI ID', async ({
     api,
     device,
@@ -110,7 +131,7 @@ test.describe('a group kept in dollars', () => {
     await expect(button(a.page, 'Pay with Lightning')).toHaveCount(0);
   });
 
-  test('the group’s page offers only Mark as paid, which settles it at once', async ({ person, device }) => {
+  test('the group’s page has Mark as paid beside Lightning, and marking settles it at once', async ({ person, device }) => {
     test.slow();
     const yash = await person('Yash');
     const { group } = await groupWhereGhostOwesMe(yash.api, { name: 'NYC', me: 'Yash', debtor: 'Om', spent: 6_000, currency: 'USD' });
@@ -118,8 +139,7 @@ test.describe('a group kept in dollars', () => {
 
     const guest = await device();
     await openGroupPage(guest.page, token);
-    await expect(guest.page.getByText('Pay Yash however you like, then mark it as paid.')).toBeVisible();
-    await expect(button(guest.page, 'Pay with Lightning')).toHaveCount(0);
+    await expect(button(guest.page, 'Pay with Lightning')).toBeVisible();
     await expect(button(guest.page, 'Pay by UPI')).toHaveCount(0);
     await button(guest.page, 'Mark as paid').click();
     await expect(guest.page.getByText('Paid Yash?', { exact: true })).toBeVisible();
@@ -132,5 +152,14 @@ test.describe('a group kept in dollars', () => {
     await openGroup(yash.page, 'NYC', { reload: true });
     await groupTab(yash.page, 'Settle up');
     await expect(yash.page.getByText('Everyone’s square. Nothing to pay.', { exact: true })).toBeVisible({ timeout: 15_000 });
+  });
+
+  test('the group’s page says how to pay someone who can’t be paid on it', async ({ person, device }) => {
+    const yash = await person('Yash');
+    const { group } = await yash.api.seedGroup({ name: 'NYC', people: ['Om'], currency: 'USD', spends: [{ description: 'Dinner', amount: 6_000, paidBy: 'Om' }] });
+    const guest = await device();
+    await openGroupPage(guest.page, await groupLinkToken(yash.api, group.id));
+    await expect(guest.page.getByText('Pay Om however you like. Someone in the group marks it settled in the app.')).toBeVisible();
+    await expect(button(guest.page, 'Pay with Lightning')).toHaveCount(0);
   });
 });

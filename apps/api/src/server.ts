@@ -1,9 +1,11 @@
 import { serve } from '@hono/node-server';
+import { minorPerTyped } from '@sattle/core';
 import { npubEncode } from 'nostr-tools/nip19';
 
 import { createApp } from './app';
 import { openDb, seedIfEmpty } from './db';
 import { adminToken, productionProblems, productionWarnings } from './env';
+import { createFxService } from './fx';
 import { NostrLedger } from './nostrLedger';
 import { LnurlClient } from './lnurl';
 import { pruneAnalytics } from './middleware';
@@ -67,9 +69,14 @@ let lightning: LightningPayments | undefined;
 // pay details fetched on save are reused. `bc` is mainnet; LIGHTNING_NETWORK=tbs for signet.
 const lnurl = realPayments ? new LnurlClient({ network: env.LIGHTNING_NETWORK || 'bc' }) : undefined;
 // No fixed rate unless one is set: when every source is down and none has answered yet, a payment fails rather than guess.
-const rates = createRateService(
-  env.RATE_FALLBACK_INR_PER_BTC ? { fallback: { INR: num(env.RATE_FALLBACK_INR_PER_BTC, 0) } } : {}
-);
+const fx = createFxService();
+const rates = createRateService({
+  perDollar: async (code) => {
+    const dollar = await fx.convert('USD', code);
+    return dollar && dollar.rate / minorPerTyped(code);
+  },
+  ...(env.RATE_FALLBACK_INR_PER_BTC ? { fallback: { INR: num(env.RATE_FALLBACK_INR_PER_BTC, 0) } } : {}),
+});
 
 // Unset or empty: entries are signed and kept, and go out once relays are set.
 const ledgerRelays = (env.LEDGER_RELAYS ?? '').split(',').map((r) => r.trim()).filter(Boolean);
@@ -82,6 +89,7 @@ const app = createApp({
   feedbackDb,
   adminToken: adminToken(env),
   ledger,
+  fx,
   demoUserId: env.DEMO_USER_ID || undefined,
   lnurl,
   corsOrigin: env.CORS_ORIGIN ? env.CORS_ORIGIN.split(',') : '*',

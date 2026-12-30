@@ -1,6 +1,6 @@
 /**
- * Omani rials, which have three decimals, and an expense paid in another
- * currency than its group's.
+ * Omani rials, which have three decimals, and an expense or a debt paid in
+ * another currency than its group's.
  *
  * The rates are this file's own (`rates`): the server under test would fetch
  * the day's, and nothing here reaches the network.
@@ -21,9 +21,10 @@ import {
   seeAll,
   sheet,
 } from '../src/actions';
+import type { Api } from '../src/api';
 import { API_URL } from '../src/env';
 import { expect, test, type Person } from '../src/fixtures';
-import { duo, intoGroup } from '../src/settle.helpers';
+import { duo, intoGroup, type DeviceFn } from '../src/settle.helpers';
 
 /** What one of a currency is worth in another, in the smallest unit of that one: ₹243.51 to a rial, ₹93.63 to a dollar. */
 const RATES: Record<string, number> = { 'OMR-INR': 24_351, 'USD-INR': 9_363, 'USD-OMR': 384.5, 'INR-OMR': 4.1066 };
@@ -43,11 +44,15 @@ async function rates(page: Page, state = { up: true }) {
   return state;
 }
 
-/** Picks what the expense was paid in, from the sign beside its amount. */
+/** Picks what it was paid in, from the sign beside the amount. */
 async function paidIn(page: Page, from: string, to: 'Rupees' | 'Dollars' | 'Rials') {
   await page.getByRole('button', { name: `Paid in ${from}. Change`, exact: true }).click();
-  await sheet(page).getByRole('radio', { name: to, exact: true }).click();
-  // The amount gets the cursor once the picker has closed. Typing anywhere before then ends up in it.
+  await page.getByRole('radio', { name: to, exact: true }).click();
+}
+
+/** The same on the expense form, which gives the amount the cursor once the picker has closed. Typing anywhere before then ends up in it. */
+async function expensePaidIn(page: Page, from: string, to: 'Rupees' | 'Dollars' | 'Rials') {
+  await paidIn(page, from, to);
   await expect(expenseForm.amount(page)).toBeFocused();
 }
 
@@ -76,6 +81,7 @@ test.describe('a group kept in rials', () => {
 
   test('is settled by marking it, to the baisa', async ({ api, device }) => {
     const { a, b, group, groupName } = await duo(api, device, {
+      a: { currencies: ['OMR'] },
       group: 'Muscat',
       currency: 'OMR',
       spends: [{ description: 'Dinner', amount: 1_530, paidBy: 'Priya' }],
@@ -108,7 +114,7 @@ test.describe('an expense paid in another currency', () => {
     const { page } = yash;
     await goToGroup(page, 'Trip');
     await button(page, 'Add expense').click();
-    await paidIn(page, 'rupees', 'Rials');
+    await expensePaidIn(page, 'rupees', 'Rials');
     await expect(page.getByText('1 OMR = ₹243.51', { exact: true })).toBeVisible();
     await expenseForm.amount(page).fill('0.765');
     await expect(page.getByText('₹186.29', { exact: true })).toBeVisible();
@@ -130,7 +136,7 @@ test.describe('an expense paid in another currency', () => {
     await button(sheet(page), 'Edit expense').click();
     await expect(expenseForm.amount(page)).toHaveValue('0.765');
     await expect(page.getByText('1 OMR = ₹243.51', { exact: true })).toBeVisible();
-    await paidIn(page, 'rials', 'Rupees');
+    await expensePaidIn(page, 'rials', 'Rupees');
     await expenseForm.amount(page).fill('190');
     await saveExpense(page, 'Save changes');
     await expect.poll(async () => (await only(yash, group.id)).amount).toBe(19_000);
@@ -150,7 +156,7 @@ test.describe('an expense paid in another currency', () => {
       const { group } = await yash.api.seedGroup({ name: `Trip ${i}`, people: ['Dev'], currency: c.group });
       await goToGroup(page, `Trip ${i}`);
       await button(page, 'Add expense').click();
-      await paidIn(page, c.own, c.to);
+      await expensePaidIn(page, c.own, c.to);
       await expenseForm.amount(page).fill(c.typed);
       await expect(page.getByText(c.comes)).toBeVisible();
       await expect(page.getByText(c.says)).toBeVisible();
@@ -167,7 +173,7 @@ test.describe('an expense paid in another currency', () => {
     const state = await rates(page, { up: false });
     await goToGroup(page, 'Trip');
     await button(page, 'Add expense').click();
-    await paidIn(page, 'rupees', 'Rials');
+    await expensePaidIn(page, 'rupees', 'Rials');
     await expect(page.getByText('Couldn’t get today’s rate.', { exact: true })).toBeVisible();
     await expenseForm.amount(page).fill('2');
     await expenseForm.description(page).fill('Taxi');
@@ -187,5 +193,104 @@ test.describe('an expense paid in another currency', () => {
     await button(page, 'Add expense').click();
     await expect(expenseForm.description(page)).toBeVisible();
     await expect(page.getByRole('button', { name: /^Paid in/ })).toHaveCount(0);
+  });
+});
+
+test.describe('a debt paid in another currency', () => {
+  /** Yash owes Priya OMR 1.545, and uses rupees, dollars and bitcoin too. */
+  const muscat = async (api: Api, device: DeviceFn) => {
+    const both = await duo(api, device, {
+      a: { currencies: ['INR', 'USD', 'OMR', 'BTC'] },
+      b: { currencies: ['INR', 'OMR'] },
+      group: 'Muscat',
+      currency: 'OMR',
+      spends: [{ description: 'Dinner', amount: 3_090, paidBy: 'Priya' }],
+    });
+    await rates(both.a.page);
+    await rates(both.b.page);
+    return both;
+  };
+
+  test('is shown in it at the day’s rate, and settled in rials, with what was paid in the history', async ({ api, device }) => {
+    const { a, b, group, groupName } = await muscat(api, device);
+    const { page } = a;
+    await intoGroup(a, groupName, 'Settle up');
+    await button(debtCard(page, 'You pay Priya'), 'Settle').click();
+    await expect(button(page, 'Pay with Lightning')).toBeVisible();
+    await paidIn(page, 'rials', 'Dollars');
+    await expect(page.getByText('4.02', { exact: true })).toBeVisible();
+    await expect(sheet(page).getByText(/^OMR\s1\.545$/)).toBeVisible();
+    await expect(page.getByText(/^1 OMR = \$2\.60$/)).toBeVisible();
+    // Dollars are paid outside Sattle.
+    await expect(button(page, 'Pay with Lightning')).toHaveCount(0);
+    await button(page, 'Mark as settled').click();
+    await expect(page.getByText(/^OMR\s1\.545 to Priya is settled\. You paid \$4\.02\.$/)).toBeVisible();
+    await button(page, 'Done').click();
+    await expect(page.getByText('Everyone’s square. Nothing to pay.', { exact: true })).toBeVisible();
+    const [settlement] = await b.api.settlements(group.id);
+    expect(settlement).toMatchObject({ currency: 'OMR', amount: 1_545, original: { currency: 'USD', amount: 402, rate: 384.5 } });
+
+    await button(page, 'See all').click();
+    await page.getByText('Yash settled with Priya', { exact: true }).click();
+    await expect(sheet(page).getByText('$4.02', { exact: true })).toBeVisible();
+    await expect(sheet(page).getByText(/^1 OMR = \$2\.60$/)).toBeVisible();
+  });
+
+  test('can be typed in it, for part of the debt, and going back to rials brings Lightning back', async ({ api, device }) => {
+    const { a, b, group, groupName } = await muscat(api, device);
+    const { page } = a;
+    await intoGroup(a, groupName, 'Settle up');
+    await button(debtCard(page, 'You pay Priya'), 'Settle').click();
+    await paidIn(page, 'rials', 'Dollars');
+    await page.getByRole('radio', { name: 'Part of it' }).click();
+    const typed = page.getByRole('textbox', { name: 'How much, in dollars' });
+    await expect(page.getByText('Up to $4.02.', { exact: true })).toBeVisible();
+    await typed.fill('5');
+    await expect(page.getByText('That’s more than the $4.02 owed.', { exact: true })).toBeVisible();
+    await expect(button(page, 'Mark as settled')).toBeDisabled();
+    await typed.fill('4.02');
+    await expect(page.getByText('That’s all of it.', { exact: true })).toBeVisible();
+    await typed.fill('2');
+    await expect(page.getByText(/^The other OMR\s0\.776 stays owed\.$/)).toBeVisible();
+
+    // What was typed was dollars.
+    await paidIn(page, 'dollars', 'Rials');
+    await expect(page.getByRole('textbox', { name: 'How much, in rials' })).toHaveValue('');
+    await expect(button(page, 'Pay with Lightning')).toBeVisible();
+
+    await paidIn(page, 'rials', 'Dollars');
+    await typed.fill('2');
+    await button(page, 'Mark as settled').click();
+    await expect(page.getByText(/^OMR\s0\.769 to Priya is settled\. You paid \$2\. The other OMR\s0\.776 is still owed\.$/)).toBeVisible();
+    expect((await b.api.settlements(group.id))[0]).toMatchObject({ amount: 769, original: { currency: 'USD', amount: 200 } });
+  });
+
+  test('can be marked by the person who was paid', async ({ api, device }) => {
+    const { b, group, groupName } = await muscat(api, device);
+    const { page } = b;
+    await intoGroup(b, groupName, 'Settle up');
+    await button(debtCard(page, 'Yash pays you'), 'Mark as settled').click();
+    await expect(page.getByText('How much did Yash pay you?', { exact: true })).toBeVisible();
+    await paidIn(page, 'rials', 'Rupees');
+    // 1545 baisa at 4.1066 to a rupee.
+    await expect(page.getByText('376.22', { exact: true })).toBeVisible();
+    await button(sheet(page), 'Mark as settled').click();
+    await expect(page.getByText('Everyone’s square. Nothing to pay.', { exact: true })).toBeVisible();
+    expect((await b.api.settlements(group.id))[0]).toMatchObject({ amount: 1_545, original: { currency: 'INR', amount: 37_622 } });
+  });
+
+  test('isn’t marked without a rate, and asks again', async ({ api, device }) => {
+    const { a, groupName } = await muscat(api, device);
+    const { page } = a;
+    const state = await rates(page, { up: false });
+    await intoGroup(a, groupName, 'Settle up');
+    await button(debtCard(page, 'You pay Priya'), 'Settle').click();
+    await paidIn(page, 'rials', 'Dollars');
+    await expect(page.getByText('Couldn’t get today’s rate.', { exact: true })).toBeVisible();
+    await expect(button(page, 'Mark as settled')).toBeDisabled();
+    state.up = true;
+    await button(page, 'Try again').click();
+    await expect(page.getByText('4.02', { exact: true })).toBeVisible();
+    await expect(button(page, 'Mark as settled')).toBeEnabled();
   });
 });

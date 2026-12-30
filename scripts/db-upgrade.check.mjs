@@ -228,7 +228,9 @@ async function write(server, version, currencies) {
     const owed = async (from, to) => (await call('GET', `${at}/debts`, asha.token)).find((d) => d.fromMemberId === from && d.toMemberId === to);
     const [debt] = await call('GET', `${at}/debts`, asha.token);
     const pay = (d, amount) => ({ fromMemberId: d.fromMemberId, toMemberId: d.toMemberId, amount });
-    await call('POST', `${at}/settlements/manual`, asha.token, { ...pay(debt, 101), note: 'Cash' });
+    // Paid in rials, in the rupee group.
+    const original = currency === 'INR' ? { currency: 'OMR', amount: 4, rate: 24_351.1 } : undefined;
+    await call('POST', `${at}/settlements/manual`, asha.token, { ...pay(debt, 101), note: 'Cash', original });
     const wrong = await call('POST', `${at}/settlements/manual`, asha.token, pay(debt, 77));
     await maybe('POST', `/settlements/${wrong.id}/undo`, asha.token);
     if (joined && !asks && (currency === 'INR' || currency === 'BTC')) {
@@ -270,6 +272,10 @@ async function write(server, version, currencies) {
   return { version, people: [asha, ravi], groups, without };
 }
 
+/** A group's page, but for whether its debts can be paid over Lightning in a dollar or rial group: none could until 035. */
+const pageOf = (page) =>
+  ['USD', 'OMR'].includes(page.currency) ? { ...page, debts: page.debts.map(({ payable, ...debt }) => debt) } : page;
+
 /** All of it as people see it: each one's app, their groups' pages, and the two pages anyone with a link sees. */
 async function look({ call, maybe }, written) {
   const seen = {};
@@ -292,7 +298,7 @@ async function look({ call, maybe }, written) {
       }
     }
     seen[`Links of ${version}`] = Object.fromEntries(
-      await Promise.all(groups.map(async (g) => [`${g.currency}${g.asks ? ', ask first' : ''}`, { page: await call('GET', `/g/${g.link}`), join: await call('GET', `/join/${g.link}`) }]))
+      await Promise.all(groups.map(async (g) => [`${g.currency}${g.asks ? ', ask first' : ''}`, { page: pageOf(await call('GET', `/g/${g.link}`)), join: await call('GET', `/join/${g.link}`) }]))
     );
   }
   seen.messages = await call('GET', '/admin/messages', ADMIN);

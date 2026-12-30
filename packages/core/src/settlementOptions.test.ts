@@ -137,9 +137,11 @@ describe('payWays', () => {
     expect(payWays(['USD'], 'BTC')).toEqual({ lightning: true, upi: false });
   });
 
-  it('shows nothing in a group kept in dollars, whatever they use: it is only marked settled', () => {
-    expect(payWays(['INR', 'USD', 'BTC'], 'USD')).toEqual({ lightning: false, upi: false });
-    expect(payWays(['BTC'], 'USD')).toEqual({ lightning: false, upi: false });
+  it('shows Lightning in a group kept in dollars or rials to whoever uses bitcoin, and never UPI', () => {
+    for (const group of ['USD', 'OMR']) {
+      expect(payWays(['INR', 'USD', 'BTC'], group)).toEqual({ lightning: true, upi: false });
+      expect(payWays(['INR', 'USD', 'OMR'], group)).toEqual({ lightning: false, upi: false });
+    }
   });
 });
 
@@ -161,24 +163,33 @@ describe('resolveSettlementOptions for someone who uses dollars alone, in a rupe
   });
 });
 
-describe('resolveSettlementOptions in a group kept in dollars', () => {
+describe.each(['USD', 'OMR'])('resolveSettlementOptions in a group kept in %s', (currency) => {
   const everything = member({ status: 'nwc_linked', claimedByUserId: 'u-aman', upi: true, receivable: true });
-  const ways = payWays(['INR', 'USD', 'BTC'], 'USD');
 
-  it('offers Mark as settled alone, first, to anyone owed, joined or not', () => {
+  it('offers Mark as settled alone, first, to someone who doesn’t use bitcoin, whoever is owed', () => {
+    const ways = payWays(['INR', 'USD', 'OMR'], currency);
     for (const recipient of [ghost, ghostWithAddress, joined, linked, everything]) {
       for (const mode of ['real', 'simulated'] as const) {
-        const o = resolveSettlementOptions({ recipient, walletAvailable: true, mode, currency: 'USD', ways });
+        const o = resolveSettlementOptions({ recipient, walletAvailable: true, mode, currency, ways });
         expect(o.rails).toEqual([{ rail: 'manual', label: 'Mark as settled', rank: 1, availability: { available: true } }]);
-        // Nothing to ask the person owed to set up: marking it is the way, not a fallback.
+        // Nothing to ask the person owed to set up: marking it is a way, not a fallback.
         expect(o.blocked).toBeUndefined();
       }
     }
   });
 
-  it('offers no Lightning even when the caller passes every way: a dollar debt is never turned into sats', () => {
-    const o = resolveSettlementOptions({ recipient: everything, walletAvailable: true, mode: 'simulated', currency: 'USD' });
-    expect(o.rails.map((r) => r.rail)).toEqual(['manual']);
+  it('offers Lightning first to someone who uses bitcoin, when the person owed can be paid there', () => {
+    const o = resolveSettlementOptions({ recipient: everything, walletAvailable: false, mode: 'real', currency, ways: payWays(['BTC', 'INR'], currency) });
+    expect(o.rails.map((r) => r.rail)).toEqual(['invoice', 'manual']);
+    expect(o.blocked).toBeUndefined();
+  });
+
+  it('blocks nobody when they can’t be: there’s still marking it', () => {
+    for (const recipient of [ghost, joined]) {
+      const o = resolveSettlementOptions({ recipient, walletAvailable: false, mode: 'real', currency, ways: payWays(['BTC'], currency) });
+      expect(o.rails.map((r) => r.rail)).toEqual(['manual']);
+      expect(o.blocked).toBeUndefined();
+    }
   });
 });
 

@@ -29,6 +29,7 @@ import type {
   JoinAs,
   JoinRequest,
   LedgerBackup,
+  MarkSettledInput,
   Member,
   PayLink,
   PendingJoin,
@@ -70,7 +71,7 @@ export interface SattleClient {
 
   getExpenses(groupId: string): Promise<Expense[]>;
   addExpense(input: ExpenseInput, idempotencyKey?: string): Promise<Expense>;
-  /** What one `from` is worth now in the smallest unit of `to`, the group's currency: for an expense paid in another. */
+  /** What one `from` is worth now in the smallest unit of `to`, the group's currency: for an expense, or a debt, paid in another. */
   getConversionRate(from: string, to: string): Promise<ConversionRate>;
 
   /** What is owed, simplified or not as the group chose (groupDebts), counting only confirmed settlements. */
@@ -85,7 +86,7 @@ export interface SattleClient {
    */
   createSettlement(input: CreateSettlementInput, idempotencyKey?: string): Promise<Settlement>;
   markSettledManually(
-    input: Omit<CreateSettlementInput, 'rail'> & { note?: string },
+    input: MarkSettledInput,
     idempotencyKey?: string
   ): Promise<Settlement>;
   /**

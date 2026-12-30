@@ -12,8 +12,7 @@ import { randomBytes } from 'node:crypto';
 import {
   buildQuote,
   canReceive,
-  settledByMarking,
-  type Group,
+  demoRatePerBtc,
   type Member,
   type PaymentMode,
   type Settlement,
@@ -39,17 +38,10 @@ export function receivable(payments: PaymentBackend, member: Member): boolean {
   return payments.canReceive ? payments.canReceive(member) : canReceive(member, payments.mode);
 }
 
-/**
- * Whether a debt to this member in `g` can be paid over Lightning now. Never
- * in a group kept in dollars or rials: those are only marked settled (settledByMarking).
- */
-export function payableIn(payments: PaymentBackend, g: Group, member: Member): boolean {
-  return !settledByMarking(g.currency) && receivable(payments, member);
-}
-
 export interface SimulatedOptions {
   stepMs: number;
   settleDelayMs: number;
+  /** What a bitcoin is worth in rupees. Other currencies follow from it (demoRatePerBtc). */
   rateFiatPerBtc: number;
   alwaysFail: boolean;
 }
@@ -75,7 +67,7 @@ export class SimulatedPayments implements PaymentBackend {
     await sleep(this.opts.stepMs);
     this.repo.updateSettlement(s.id, {
       status: 'awaiting_payment',
-      quote: buildQuote(s.amount, s.currency, this.opts.rateFiatPerBtc, { kind: 'demo' }),
+      quote: buildQuote(s.amount, s.currency, demoRatePerBtc(s.currency, this.opts.rateFiatPerBtc), { kind: 'demo' }),
       destination:
         s.rail === 'lightning_address' && payee.lightningAddress
           ? payee.lightningAddress

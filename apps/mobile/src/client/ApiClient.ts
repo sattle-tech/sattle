@@ -30,6 +30,7 @@ import {
   type PendingJoin,
   type JoinAs,
   type LedgerBackup,
+  type MarkSettledInput,
   type Member,
   type PayLink,
   type PaymentMode,
@@ -310,7 +311,7 @@ export class ApiClient implements SattleClient {
     return this.request<Settlement>('POST', `/groups/${input.groupId}/settlements`, input, idempotencyKey);
   }
   markSettledManually(
-    input: Omit<CreateSettlementInput, 'rail'> & { note?: string },
+    input: MarkSettledInput,
     idempotencyKey = newIdempotencyKey()
   ) {
     return this.request<Settlement>(

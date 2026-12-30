@@ -33,9 +33,11 @@
  * In a group kept in bitcoin the debt is in sats, so the invoice is for that
  * many and there is no rate to show.
  *
- * In a group kept in dollars or rials there is nothing to pay with here
- * (settledByMarking): the sheet says to pay however they like, and Mark as
- * settled is its one button. That records it at once, like anywhere else.
+ * In a group kept in dollars or rials (settledByMarking) Mark as settled is an
+ * ordinary way to settle, and records it at once, like anywhere else. Someone
+ * who uses bitcoin can also pay it over Lightning, in sats at the rate of the
+ * moment. The amount's sign says what it's paid in (PaidIn.tsx): in another
+ * currency it's paid outside the app, so then there's only marking it.
  *
  * From the UPI step on, the amount is the one chosen: the link asks for it,
  * and Settled says what's still owed when it was part.
@@ -51,6 +53,7 @@ import { InvoicePanel } from './InvoicePanel';
 import { Button, Card, Dialog, ErrorState, QuoteBreakdown, SatLine } from './primitives';
 import { share } from './share';
 import { makeStyles, radius, space, type, useColors } from './theme';
+import { usePaidIn } from './PaidIn';
 import { MarkSettledForm, SettleAmount, useAmountChoice } from './SettleAmount';
 import { copyToPayLine, UpiPanel } from './UpiPanel';
 import { UpiReceiptRows } from './UpiReceiptRows';
@@ -85,7 +88,9 @@ export function SettleUpSheet({
     { kind: 'idle' } | { kind: 'busy' } | { kind: 'sent'; url: string; note: string } | { kind: 'failed'; message: string }
   >({ kind: 'idle' });
   // How much to pay, above the ways to pay. Kept here, so coming back from UPI finds it as it was left.
-  const choice = useAmountChoice(debt.amount, currency);
+  const byMarking = settledByMarking(currency);
+  const paidIn = usePaidIn(currency);
+  const choice = useAmountChoice(debt.amount, currency, byMarking ? paidIn : undefined);
   // On the blocked screen, Mark as settled asking how much.
   const [marking, setMarking] = useState(false);
 
@@ -289,6 +294,8 @@ export function SettleUpSheet({
     // Set when it was settled because the payer's UPI app said the payment went through.
     const upiReceipt = done ? flow.settlement?.upi : undefined;
     // Paid in part: what that leaves. All of the payer's debt goes down by what they paid, whoever it's owed to after.
+    const { original } = flow.settlement ?? {};
+    const inOther = original ? ` You paid ${formatAmount(original.amount, original.currency)}.` : '';
     const left = flow.partial ? ` The other ${formatAmount(debt.amount - flow.amount, currency)} is still owed.` : '';
     return (
       <View style={s.sheet}>
@@ -301,7 +308,7 @@ export function SettleUpSheet({
                   : `Your UPI app says ${amount} went to ${recipient.displayName}, so it’s settled.`
               }${left} ${recipient.displayName} has nothing to confirm.`
             : done
-              ? `${amount} to ${recipient.displayName} is settled.${left}`
+              ? `${amount} to ${recipient.displayName} is settled.${inOther}${left}`
               : `Sending ${amount} to ${recipient.displayName}.`}
         </Text>
 
@@ -402,7 +409,7 @@ export function SettleUpSheet({
           currency={currency}
           busy={flow.busy}
           error={flow.error?.message}
-          onSettle={(paid) => flow.markManual('Settled outside the app', paid)}
+          onSettle={(paid, original) => flow.markManual('Settled outside the app', paid, original)}
           onCancel={() => {
             flow.clearError();
             setMarking(false);
@@ -466,10 +473,13 @@ export function SettleUpSheet({
 
   // -- normal: pick a rail -------------------------------------------------
 
+  const { rails } = flow.options;
+  // Nothing here moves another currency, so what's paid in one can only be marked.
+  const elsewhere = byMarking && paidIn.currency !== currency;
   return (
     <View style={s.sheet}>
       <Text style={s.title}>Pay {recipient.displayName}</Text>
-      {settledByMarking(currency) && (
+      {byMarking && rails.length === 1 && (
         <Text style={s.body}>
           Pay {recipient.displayName} however you like: cash, a bank transfer, any app. Sattle doesn’t move{' '}
           {currencyWord(currency)}, so once you’ve paid, mark it settled.
@@ -477,7 +487,7 @@ export function SettleUpSheet({
       )}
       <SettleAmount choice={choice} />
 
-      {flow.options.rails.map((option) => (
+      {rails.filter((option) => !elsewhere || option.rail === 'manual').map((option) => (
         <Button
           key={option.rail}
           label={option.label}
@@ -485,11 +495,11 @@ export function SettleUpSheet({
           track={option.rail === 'lightning_address' ? 'Pay their Lightning address' : undefined}
           // A greyed-out button says why, not what it would have done.
           hint={option.availability.available ? option.detail : (option.availability.reason ?? option.detail)}
-          variant={option.rank === 1 ? 'primary' : 'secondary'}
+          variant={option.rank === 1 || elsewhere ? 'primary' : 'secondary'}
           busy={flow.busy}
           // Nothing to pay until the part typed in is one that can be.
           disabled={!option.availability.available || choice.amount === null}
-          onPress={() => choice.amount !== null && flow.choose(option.rail, choice.amount)}
+          onPress={() => choice.amount !== null && flow.choose(option.rail, choice.amount, choice.original)}
         />
       ))}
 

@@ -30,6 +30,9 @@ export function parse<T>(schema: z.ZodType<T>, body: unknown, code: SattleErrorC
 
 export const minor = z.number().int().positive();
 
+/** What was paid in another currency than the group's, and the rate it was converted at (ForeignAmount). */
+export const ForeignAmountBody = z.object({ currency: z.string(), amount: minor, rate: z.number().positive() });
+
 export function notImplemented(what: string): never {
   throw new SattleError('not_implemented', `${what} isn’t built yet.`);
 }

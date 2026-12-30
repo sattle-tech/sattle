@@ -1,11 +1,11 @@
 /**
  * Groups kept in Omani rials, counted in baisa, a thousandth of one; and
- * expenses paid in another currency than their group's.
+ * expenses and debts paid in another currency than their group's.
  */
 
 import { describe, expect, it } from 'vitest';
 
-import { conversionRate, convertForeign, type Debt, type Expense, type ExpenseInput, type Group, type GroupLink, type JoinView, type Member, type User } from '@sattle/core';
+import { conversionRate, convertForeign, type Debt, type Expense, type ExpenseInput, type Group, type GroupGuestView, type GroupLink, type GuestView, type HistoryEntry, type JoinView, type Member, type Settlement, type User } from '@sattle/core';
 
 import { createApp } from './app';
 import { openDb } from './db';
@@ -55,12 +55,18 @@ describe('a group kept in rials', () => {
     expect((await call<Debt[]>('GET', `${base}/debts`)).body).toMatchObject([{ amount: 200 }]);
   });
 
-  it('is settled by marking it, never over Lightning', async () => {
-    const { call, base, expense, group } = await setup('OMR');
-    await call('POST', `${base}/expenses`, expense(1_000));
-    const [riya, kabir] = group.memberIds;
-    const refused = await call('POST', `${base}/settlements`, { fromMemberId: kabir, toMemberId: riya, amount: 500, rail: 'invoice' });
-    expect(refused).toMatchObject({ status: 400, body: { message: 'A group kept in rials is settled by marking it settled.' } });
+  it('is paid from its link over Lightning, in sats at a rial’s price', async () => {
+    const { call, base, expense } = await setup('OMR');
+    await call('POST', `${base}/expenses`, expense(3_090));
+    const { token } = (await call<GroupLink>('POST', `${base}/link`)).body;
+    const [debt] = (await call<GroupGuestView>('GET', `/g/${token}`)).body.debts;
+    const link = (await call<{ token: string }>('POST', `/g/${token}/debts/${debt!.ref}/pay-link`)).body.token;
+    await call('POST', `/s/${link}/open`);
+    await expect.poll(async () => (await call<GuestView>('GET', `/s/${link}`)).body.settlement?.status).toBe('confirmed');
+    const [paid] = (await call<Settlement[]>('GET', `${base}/settlements`)).body;
+    // OMR 1.545 at ₹90,00,000 a bitcoin, ₹93.60 a dollar and OMR 0.3845 a dollar.
+    expect(paid!.quote).toMatchObject({ currency: 'OMR', amountFiat: 1_545, amountSat: 4_179 });
+    expect((await call<Debt[]>('GET', `${base}/debts`)).body).toEqual([]);
   });
 
   it('can’t be joined by an app from before rials, which would show a tenfold of everything', async () => {
@@ -135,5 +141,47 @@ describe('an expense paid in another currency', () => {
     for (const body of bad) {
       expect(await call('POST', `${base}/expenses`, body)).toMatchObject({ status: 400, body: { code: 'invalid_expense' } });
     }
+  });
+});
+
+describe('a debt paid in another currency', () => {
+  /** Kabir owes Riya OMR 1.545. */
+  async function owing(rates?: FxService) {
+    const at = await setup('OMR', rates);
+    await at.call('POST', `${at.base}/expenses`, at.expense(3_090));
+    const [riya, kabir] = at.group.memberIds;
+    const mark = (amount: number, original?: Settlement['original']) =>
+      at.call<Settlement>('POST', `${at.base}/settlements/manual`, { fromMemberId: kabir, toMemberId: riya, amount, original });
+    const owed = async () => (await at.call<Debt[]>('GET', `${at.base}/debts`)).body[0]?.amount ?? 0;
+    return { ...at, mark, owed };
+  }
+
+  it('is settled in the group’s own, keeping what was paid, in its history too', async () => {
+    const { call, base, mark, owed } = await owing();
+    const inDollars = { currency: 'USD', amount: 402, rate: 384.5 };
+    expect(await mark(1_545, inDollars)).toMatchObject({ status: 201, body: { amount: 1_545, currency: 'OMR', original: inDollars } });
+    expect(await owed()).toBe(0);
+    const history = (await call<HistoryEntry[]>('GET', `${base}/history`)).body;
+    expect(history.find((e) => e.kind === 'settled')).toMatchObject({ settlement: { original: inDollars } });
+  });
+
+  it('can be for a part of it', async () => {
+    const { mark, owed } = await owing();
+    // $2 at that rate.
+    expect((await mark(769, { currency: 'USD', amount: 200, rate: 384.5 })).status).toBe(201);
+    expect(await owed()).toBe(776);
+  });
+
+  it('is refused when it isn’t what was paid at that rate, or in a currency it can’t be', async () => {
+    const { mark, owed } = await owing();
+    expect(await mark(1_545, { currency: 'USD', amount: 100, rate: 384.5 })).toMatchObject({ status: 400, body: { code: 'invalid_input' } });
+    expect(await mark(1_545, { currency: 'OMR', amount: 1_545, rate: 1_000 })).toMatchObject({ status: 400 });
+    expect(await mark(1_545, { currency: 'BTC', amount: 4_000, rate: 1 })).toMatchObject({ status: 400 });
+    expect(await owed()).toBe(1_545);
+  });
+
+  it('has nothing of the kind when it was paid in the group’s own', async () => {
+    const { mark } = await owing();
+    expect((await mark(1_545)).body).not.toHaveProperty('original');
   });
 });

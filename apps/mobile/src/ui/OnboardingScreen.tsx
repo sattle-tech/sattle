@@ -206,7 +206,7 @@ function Settle() {
           <>
             <Way
               title={currencyNames(uses).filter((o) => settledByMarking(o.value)).map((o) => o.label).join(', ')}
-              body={`Pay however you like, then tap Mark as settled. Nothing in a ${marked} group settles by itself.`}
+              body={`Pay however you like, then tap Mark as settled.${lightning ? '' : ` Nothing in a ${marked} group settles by itself.`}`}
             />
             <Divider />
           </>

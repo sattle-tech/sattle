@@ -25,7 +25,7 @@
  * needs no UPI ID or Lightning address, and in any currency, and it settles
  * the debt at once too, outside the app (rail `manual`). In a group kept in
  * dollars that is the only way: none of its debts can be paid from here
- * (payableIn).
+ * (receivable).
  *
  * Whoever holds the link can say so, so the person owed is the safeguard:
  * they can undo a payment that never arrived (canUndo). A ghost couldn't, so
@@ -55,7 +55,7 @@ import type { AppEnv, Ctx } from '../context';
 import { transaction } from '../db';
 import { minor, parse } from '../http';
 import { idempotency } from '../middleware';
-import { payableIn } from '../payments';
+import { receivable } from '../payments';
 import { nowIso } from '../repo';
 import { debtsOf, inProgressFor, newSettlement } from '../settlementRules';
 import { newPayLinkToken } from './payLinks';
@@ -137,7 +137,7 @@ export function groupLinkRoutes({ db, repo, payments, wallets }: Ctx) {
         from: name(d.fromMemberId),
         to: name(d.toMemberId),
         amount: d.amount,
-        payable: payableIn(payments, g, members.get(d.toMemberId)!),
+        payable: receivable(payments, members.get(d.toMemberId)!),
         ...(upiHere(g, d.toMemberId) ? { upi: true } : {}),
         ...(members.get(d.toMemberId)!.claimedByUserId ? { markable: true as const } : {}),
       })),
@@ -205,7 +205,7 @@ export function groupLinkRoutes({ db, repo, payments, wallets }: Ctx) {
       const { g, debt: owed } = findDebt(link, c.req.param('ref'));
       const debt = partOf(owed, amount);
       const payee = repo.member(debt.toMemberId)!;
-      if (!payableIn(payments, g, payee)) {
+      if (!receivable(payments, payee)) {
         throw new SattleError('member_cannot_receive', `${payee.displayName} has nowhere to receive this yet.`);
       }
       // A link settled some other way (cash, another link) stays "Settled" for good, so it isn't handed out again.

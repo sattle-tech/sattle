@@ -18,8 +18,9 @@
  * that they've joined, so there is someone to undo it, and it settles the
  * debt at once too. The page can't change the group's spends, and it can't
  * tell who is looking, so every debt gets the same buttons: paying someone
- * else's is allowed. In a group kept in dollars nothing can be paid from
- * here (settledByMarking), so Mark as paid is all there is.
+ * else's is allowed. In a group kept in dollars or rials (settledByMarking)
+ * Mark as paid is as good a way as any, beside Lightning where the person
+ * owed can be paid that way.
  *
  * Each of those asks how much first, as Settle up does in the app: all of
  * it, which is where it starts, or part of it, typed in (SettleAmount). The
@@ -449,7 +450,7 @@ function DebtCard({
   const s = useStyles();
   const canPay = debt.payable || debt.upi;
   const canMark = debt.markable;
-  // Dollars are paid outside Sattle, every time: marking it paid isn't the other way, it's the way.
+  // Dollars are paid outside Sattle, as a rule: marking it paid isn't the other way, it's a way.
   const byMarking = settledByMarking(currency);
   // How much: each way to pay asks as it opens. Moving from one to another keeps what was
   // chosen; once none is open it is all of it again.
@@ -503,11 +504,11 @@ function DebtCard({
               onPress={onLightning}
             />
           )}
-          {/* Beside a way to pay, it stays out of the way; with none, it is what there is to do. */}
+          {/* Beside a way to pay, it stays out of the way; with none, or for dollars, it is what there is to do. */}
           {canMark && (
             <Button
               label="Mark as paid"
-              variant={canPay ? 'quiet' : 'secondary'}
+              variant={canPay && !byMarking ? 'quiet' : 'secondary'}
               disabled={disabled}
               onPress={onMark}
             />

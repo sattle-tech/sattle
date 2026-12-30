@@ -95,6 +95,38 @@ describe('rates from more than one source', () => {
     await expect(rates.rate('INR')).rejects.toBeInstanceOf(RateUnavailableError);
   });
 
+  it('prices a currency no source has through dollars, and keeps that for as long as any other', async () => {
+    const dollars = () => new Response(JSON.stringify({ bitcoin: { usd: 48_000 } }));
+    const noRials = () => new Response(JSON.stringify({ bitcoin: {} }));
+    const perDollar = vi.fn(async (code: string) => (code === 'OMR' ? 0.3845 : null));
+    const { rates, fetch } = setup([noRials(), dollars()], { perDollar });
+    expect(await rates.rate('OMR')).toEqual(expect.objectContaining({ currency: 'OMR', rateFiatPerBtc: 48_000 * 0.3845, source: 'live', provider: 'CoinGecko' }));
+    expect(await rates.rate('OMR')).toMatchObject({ source: 'cache' });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks nobody what a dollar is worth when a source has the price', async () => {
+    const perDollar = vi.fn(async () => 1);
+    await setup([ok(8_500_000)], { perDollar }).rates.rate('INR');
+    expect(perDollar).not.toHaveBeenCalled();
+  });
+
+  it('makes up no price through dollars when there is none in dollars, or none for a dollar', async () => {
+    await expect(setup([down(), down()], { perDollar: async () => 0.3845 }).rates.rate('OMR')).rejects.toBeInstanceOf(RateUnavailableError);
+    const dollars = new Response(JSON.stringify({ bitcoin: { usd: 48_000 } }));
+    await expect(setup([down(), dollars], { perDollar: async () => null }).rates.rate('OMR')).rejects.toBeInstanceOf(RateUnavailableError);
+  });
+
+  it('prefers the last price it had to one through an old price in dollars', async () => {
+    const usd = new Response(JSON.stringify({ bitcoin: { usd: 48_000 } }));
+    const omr = new Response(JSON.stringify({ bitcoin: { omr: 18_700 } }));
+    const { rates, advance } = setup([usd, omr, down(), down()], { perDollar: async () => 0.3845 });
+    await rates.rate('USD');
+    await rates.rate('OMR');
+    advance(60_000);
+    expect(await rates.rate('OMR')).toMatchObject({ rateFiatPerBtc: 18_700, source: 'stale' });
+  });
+
   it('builds a URL for the currency asked about', () => {
     expect(PRICE_SOURCES.map((p) => p.url('INR'))).toEqual([
       'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=inr',

@@ -46,10 +46,11 @@
  * shows UPI to someone who chose neither (dollars alone), and setting up
  * getting paid there turns rupees on for them.
  *
- * A group kept in dollars has no way to pay in it (settledByMarking). What
- * the user owes has Settle, which opens the sheet with Mark as settled alone;
- * what they're owed has Remind and Mark as settled; and there is nothing to
- * set up to be paid, so the card asking for it never shows.
+ * In a group kept in dollars or rials, marking a debt settled is an ordinary
+ * way to settle it (settledByMarking). What the user owes has Settle, which
+ * opens the sheet with Mark as settled, and Lightning when both can use it;
+ * what they're owed has Remind and Mark as settled; and nobody has to set
+ * anything up to be paid, so the card asking for it never shows.
  *
  * Add expense stays at the bottom however far the list has scrolled: it is
  * what the screen is opened for most.
@@ -80,6 +81,7 @@ import {
   UPI_CURRENCY,
   type Debt,
   type Expense,
+  type ForeignAmount,
   type Member,
   type PaymentMode,
   type PayWays,
@@ -435,8 +437,8 @@ export function GroupDetailScreen({
   const owingMe = data.debts.filter((d) => d.toMemberId === data.myMemberId).map((d) => nameOf(d.fromMemberId));
   const rupees = data.currency === UPI_CURRENCY;
   // Somewhere for what's owed to the user to land. Without it, paying from a link fails, so
-  // there's nothing to remind anyone about until it's set up. A dollar debt is paid outside
-  // Sattle, so there is nothing to set up.
+  // there's nothing to remind anyone about until it's set up. A dollar debt can always be paid
+  // outside Sattle, so there is nothing that has to be set up.
   const canBePaid = settledByMarking(data.currency) || iCanReceive || Boolean(rupees && data.upi.upiId);
   // A group paid in a currency they don't use: bitcoin, or rupees shown to someone who uses
   // neither. Account only offers a way to be paid in what they use, so setting it up turns it on.
@@ -912,7 +914,7 @@ function DebtRow({
   // Either way counts only if it is one the user is shown.
   const takesUpi = ways.upi && Boolean(payee?.upi);
   const takesLightning = ways.lightning && Boolean(payee && canReceive(payee, mode));
-  // Paid outside Sattle, whoever it's to: nothing for them to set up.
+  // Can be paid outside Sattle, whoever it's to: nothing they have to set up.
   const byMarking = settledByMarking(data.currency);
   const cannotReceive = mineOut && payee && !byMarking && !takesLightning && !takesUpi;
   const sentAt = reminded.get(remindKey(data.userId, debt.groupId, debt.fromMemberId));
@@ -1470,7 +1472,7 @@ function AddPeopleSheet({
   const here = new Set(data.members.map((m) => m.displayName.toLowerCase()));
   const shown = suggest.filter((x) => !here.has(x.name.toLowerCase())).slice(0, 6);
 
-  // A dollar group's page can't take a payment, only be told one was made.
+  // On a dollar group's page a debt can always be marked paid, and only sometimes be paid.
   const see = settledByMarking(data.currency)
     ? 'See what you owe, and mark it paid once you have, no app needed.'
     : 'See what you owe and pay it, no app needed.';
@@ -1778,13 +1780,13 @@ function MemberRow({
   const state =
     member.status === 'ghost'
       ? (ways.lightning && member.lightningAddress) ||
-        // Nothing is paid from a dollar group's link, only marked paid.
+        // From a dollar group's link a debt is mostly marked paid, not paid.
         (settledByMarking(currency) ? 'Hasn’t joined' : 'Hasn’t joined · pays from links')
       : member.status === 'nwc_linked' && ways.lightning
         ? 'Joined'
         : upiOnly
           ? 'Joined · takes UPI'
-          : ways.lightning && mode === 'real' && !lightning
+          : ways.lightning && mode === 'real' && !lightning && !settledByMarking(currency)
             ? 'Joined · can’t be paid yet'
             : 'Joined';
   return (
@@ -1934,7 +1936,7 @@ function MarkSettledSheet({
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
 
-  const settle = async (amount: number) => {
+  const settle = async (amount: number, original?: ForeignAmount) => {
     if (held()) return;
     setBusy(true);
     setFailed(null);
@@ -1944,6 +1946,7 @@ function MarkSettledSheet({
       toMemberId: debt.toMemberId,
       amount,
       note: 'Settled outside the app',
+      ...(original && { original }),
     };
     try {
       const settlement = await keys.run('settle-manual', input, (k) => client.markSettledManually(input, k));

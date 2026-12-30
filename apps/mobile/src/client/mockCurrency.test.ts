@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { convertForeign, type Settlement } from '@sattle/core';
+import { convertForeign, payInstead, type Settlement } from '@sattle/core';
 import { MockClient } from './MockClient';
 
 /** A group kept in bitcoin: Yash, the mock's one user, and Dev, who paid 21,000 sats for both. */
@@ -90,10 +90,20 @@ describe('MockClient and a group kept in dollars', () => {
     expect(await c.getDebts(group.id)).toEqual([expect.objectContaining(owed)]);
   });
 
-  it('refuses to pay it over Lightning, as the server does, even to someone with an address', async () => {
+  it('pays it over Lightning, in sats at a dollar’s price, as the server does', async () => {
     const { c, owed } = await nyc();
-    await expect(c.createSettlement({ ...owed, rail: 'lightning_address' })).rejects.toThrow('marking it settled');
-    await expect(c.createSettlement({ ...owed, rail: 'invoice' })).rejects.toThrow('marking it settled');
+    const { id } = await c.createSettlement({ ...owed, rail: 'invoice' });
+    await expect.poll(async () => (await c.getSettlement(id)).quote).toMatchObject({ currency: 'USD', amountFiat: 2_100, amountSat: 21_840 });
+  });
+
+  it('keeps what was paid when it’s marked settled in another currency', async () => {
+    const { c, group, owed } = await nyc();
+    const { rate } = await c.getConversionRate('INR', 'USD');
+    const original = payInstead(owed.amount, 'INR', rate);
+    expect(original.amount).toBe(1_965_59);
+    await expect(c.markSettledManually({ ...owed, original: { ...original, amount: 1 } })).rejects.toMatchObject({ code: 'invalid_input' });
+    expect(await c.markSettledManually({ ...owed, original })).toMatchObject({ amount: 2_100, original });
+    expect(await c.getDebts(group.id)).toEqual([]);
   });
 
   it('is settled by marking it, at once', async () => {
@@ -103,13 +113,13 @@ describe('MockClient and a group kept in dollars', () => {
     expect(await c.getDebts(group.id)).toEqual([]);
   });
 
-  it('offers nothing to pay on the group’s link', async () => {
+  it('can be paid from the group’s link, never by UPI', async () => {
     const { c, group } = await nyc();
     const { token } = await c.createGroupLink(group.id);
     const [debt] = (await c.getGroupGuestView(token)).debts;
-    expect(debt.payable).toBe(false);
+    expect(debt.payable).toBe(true);
     expect(debt.upi).toBeUndefined();
-    await expect(c.payFromGroupLink(token, debt.ref)).rejects.toThrow('nowhere to receive');
+    expect((await c.payFromGroupLink(token, debt.ref)).token).toBeTruthy();
   });
 });
 

@@ -115,6 +115,7 @@ const toSettlement = (r: Row): Settlement => ({
   destination: opt(r.destination),
   preimage: opt(r.preimage),
   note: opt(r.note),
+  ...(r.original ? { original: JSON.parse(r.original as string) } : {}),
   failureReason: opt(r.failure_reason),
   recordedByMemberId: opt(r.recorded_by_member_id),
   ...(r.via_link ? { viaLink: true as const } : {}),
@@ -280,8 +281,8 @@ export function createRepo(db: Db) {
     ),
     insertSettlement: db.prepare(
       `INSERT INTO settlements (id, group_id, from_member_id, to_member_id, amount, currency, rail, status,
-                                note, recorded_by_member_id, via_link, upi_receipt, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+                                note, recorded_by_member_id, via_link, upi_receipt, original, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ),
     // Only one settled on someone's word, and only once: undoing it twice is the first undo.
     undoSettlement: db.prepare(
@@ -610,7 +611,7 @@ export function createRepo(db: Db) {
       q.insertSettlement.run(
         s.id, s.groupId, s.fromMemberId, s.toMemberId, s.amount, s.currency, s.rail, s.status,
         s.note ?? null, s.recordedByMemberId ?? null, s.viaLink ? 1 : 0, s.upi ? JSON.stringify(s.upi) : null,
-        s.createdAt, s.updatedAt
+        s.original ? JSON.stringify(s.original) : null, s.createdAt, s.updatedAt
       );
       return s;
     },

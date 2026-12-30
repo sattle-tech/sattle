@@ -1,11 +1,11 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 
-import { SattleError, canUndo, currencyWord, settledByMarking } from '@sattle/core';
+import { SattleError, canUndo, foreignPaymentProblem } from '@sattle/core';
 
 import type { AppEnv, Ctx } from '../context';
 import { transaction } from '../db';
-import { minor, parse } from '../http';
+import { ForeignAmountBody, minor, parse } from '../http';
 import { receivable } from '../payments';
 import { idempotency } from '../middleware';
 import { applyProof, ProofBody, readPreimage } from '../proof';
@@ -20,6 +20,8 @@ const SettlementBody = z.object({
 
 const ManualBody = SettlementBody.omit({ rail: true }).extend({
   note: z.string().trim().max(200).optional(),
+  // Paid in another currency: what was paid, and the rate the app converted it at.
+  original: ForeignAmountBody.optional(),
 });
 
 export function settlementRoutes({ db, repo, payments }: Ctx) {
@@ -45,10 +47,6 @@ export function settlementRoutes({ db, repo, payments }: Ctx) {
     if (body.rail === 'manual') {
       throw new SattleError('invalid_input', 'Use /settlements/manual for manual settlements.');
     }
-    // Nothing settles a dollar or rial debt by itself: someone in the group marks it settled.
-    if (settledByMarking(g.currency)) {
-      throw new SattleError('invalid_input', `A group kept in ${currencyWord(g.currency)} is settled by marking it settled.`);
-    }
 
     const settlement = transaction(db, () => {
       const payee = checkSettlement(repo, g, body);
@@ -70,17 +68,21 @@ export function settlementRoutes({ db, repo, payments }: Ctx) {
    * Anyone in the group may record it, the payer included. Whoever does is kept with it, and the history names them.
    *   a Lightning payment for it is under way → 409 conflict: it could still
    *                                             be paid, and then it's paid twice
+   *   `original` isn't what `amount` comes to  → 400 invalid_input
    */
   r.post('/groups/:id/settlements/manual', once, async (c) => {
     const user = c.get('user');
     const g = repo.groupForUser(c.req.param('id'), user.id);
     const body = parse(ManualBody, await c.req.json());
+    const foreign = foreignPaymentProblem(body.amount, body.original, g.currency);
+    if (foreign) throw new SattleError('invalid_input', foreign);
     const settlement = transaction(db, () => {
       checkSettlement(repo, g, body);
       checkNoPaymentUnderWay(repo, g, body);
       return repo.insertSettlement({
         ...newSettlement(g, body, 'manual', 'manually_confirmed'),
         note: body.note,
+        original: body.original,
         recordedByMemberId: repo.memberForUser(g.id, user.id)!.id,
       });
     });

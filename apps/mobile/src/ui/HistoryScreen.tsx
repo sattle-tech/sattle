@@ -486,6 +486,12 @@ function SettlementDetail({
           ))
         )}
         <BreakdownRow label="How" value={how} />
+        {st.original && (
+          <>
+            <BreakdownRow label="Paid" value={formatAmount(st.original.amount, st.original.currency)} numeric />
+            <BreakdownRow label="Rate" value={formatConversion(st.original, st.currency)} numeric />
+          </>
+        )}
         {st.upi && <UpiReceiptRows receipt={st.upi} />}
         {quote && (
           <>

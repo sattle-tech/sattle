@@ -15,7 +15,7 @@ import {
 
 import type { AppEnv, Ctx } from '../context';
 import { transaction } from '../db';
-import { minor, parse } from '../http';
+import { ForeignAmountBody, minor, parse } from '../http';
 import { idempotency } from '../middleware';
 import { receivable } from '../payments';
 import { newId, nowIso } from '../repo';
@@ -38,7 +38,7 @@ const ExpenseBody = z.object({
     )
     .min(1),
   // Paid in another currency: what was paid, and the rate the app converted it at.
-  original: z.object({ currency: z.string(), amount: minor, rate: z.number().positive() }).optional(),
+  original: ForeignAmountBody.optional(),
 });
 
 export const CreateGroupBody = z.object({
@@ -46,7 +46,7 @@ export const CreateGroupBody = z.object({
   // Shaped like an ISO 4217 code. Anything else makes Intl.NumberFormat throw
   // when the app formats one of the group's amounts. BTC is a group counted
   // in sats: its amounts are whole sats, and settling it needs no rate. USD
-  // and OMR are only counted: their debts are marked settled (settledByMarking).
+  // and OMR have no UPI: their debts are marked settled, or paid over Lightning (settledByMarking).
   currency: z
     .string()
     .trim()

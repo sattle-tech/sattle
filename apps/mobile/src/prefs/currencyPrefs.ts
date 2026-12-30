@@ -9,7 +9,7 @@
  * It decides three things. A new group starts in `newGroups`. The app only
  * shows the ways to pay that go with what they use: UPI with rupees,
  * Lightning with bitcoin (payWays in @sattle/core). Dollars and rials bring no way
- * to pay at all: such a debt is marked settled. And Nostr goes with bitcoin
+ * to pay of their own: such a debt is marked settled, or paid with bitcoin. And Nostr goes with bitcoin
  * (showsNostr): without it, nothing of Nostr is shown either.
  *
  * It is kept on this device and the server never sees it. It changes what

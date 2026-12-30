@@ -9,12 +9,13 @@
  * sats from end to end. That is the unit people who use it think in, and
  * whole coins would put eight decimals on a dinner.
  *
- * A group kept in dollars or rials is only counted here (settledByMarking):
- * Sattle moves neither, so its debts are paid outside the app and marked settled.
+ * Sattle moves neither dollars nor rials (settledByMarking), so a debt in one
+ * is paid outside the app and marked settled, or turned into sats and paid
+ * over Lightning.
  *
- * An expense can be paid in another currency than its group's (ForeignAmount).
- * It's converted once, at the rate of the day, and what anyone owes stays in
- * the group's currency.
+ * An expense can be paid in another currency than its group's (ForeignAmount),
+ * and so can a debt that's marked settled. It's converted once, at the rate of
+ * the day, and what anyone owes stays in the group's currency.
  */
 
 import { numberFormat } from './formats';
@@ -34,10 +35,11 @@ export const RIALS = 'OMR';
 export const isBitcoin = (currency: string) => currency === BITCOIN;
 
 /**
- * Whether a debt in this currency is only ever settled by someone marking it
- * settled. Dollars and rials are: Sattle moves neither, and doesn't turn such a
- * debt into sats over Lightning either. Nothing in such a group settles by
- * itself; a balance moves only when someone in the group says it was paid.
+ * Whether nothing here moves this currency itself, so that marking a debt in it
+ * settled is an ordinary way to settle it and not a fallback. Dollars and rials:
+ * there is no UPI for them. Such a debt can still be paid over Lightning, in
+ * sats at the rate of the moment, by someone who uses bitcoin to someone who
+ * can be paid there. Nobody is ever stuck for want of that.
  */
 export const settledByMarking = (currency: string) => currency === DOLLARS || currency === RIALS;
 
@@ -135,6 +137,17 @@ export function conversionRate(from: string, to: string, perUsd: Record<string, 
 export const convertForeign = (paid: ForeignAmount): number =>
   Math.min(Math.round((paid.amount / minorPerTyped(paid.currency)) * paid.rate), Number.MAX_SAFE_INTEGER);
 
+/**
+ * What `amount` of a debt comes to for someone paying it in `currency`: the other way round from
+ * convertForeign, with the same rate, so both are said of it the same way. Never nothing, however
+ * little is owed.
+ */
+export const payInstead = (amount: number, currency: string, rate: number): ForeignAmount => ({
+  currency,
+  amount: Math.min(Math.max(Math.round((amount / rate) * minorPerTyped(currency)), 1), Number.MAX_SAFE_INTEGER),
+  rate,
+});
+
 /** What's wrong with an expense's `original`, in a group kept in `groupCurrency`, or null. The server and the mock refuse what this names. */
 export function foreignAmountProblem(amount: number, original: ForeignAmount | undefined, groupCurrency: string): string | null {
   if (!original) return null;
@@ -142,7 +155,22 @@ export function foreignAmountProblem(amount: number, original: ForeignAmount | u
     return `An expense here can’t be paid in ${currencyWord(original.currency)}.`;
   }
   // What everyone owes is what was paid, at that rate: the two can't tell different stories.
-  return convertForeign(original) === amount ? null : 'The amount doesn’t match what was paid at that rate.';
+  return convertForeign(original) === amount ? null : MISMATCH;
+}
+
+const MISMATCH = 'The amount doesn’t match what was paid at that rate.';
+
+/**
+ * The same for a settlement's. All of a debt is converted into what to pay (payInstead), and a part
+ * typed in as it was paid is converted back, so either may be the one that was rounded.
+ */
+export function foreignPaymentProblem(amount: number, original: ForeignAmount | undefined, groupCurrency: string): string | null {
+  if (!original) return null;
+  if (!foreignCurrenciesFor(groupCurrency).includes(original.currency as SupportedCurrency)) {
+    return `A debt here can’t be paid in ${currencyWord(original.currency)}.`;
+  }
+  const same = payInstead(amount, original.currency, original.rate).amount === original.amount || convertForeign(original) === amount;
+  return same ? null : MISMATCH;
 }
 
 /**
