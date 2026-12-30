@@ -41,8 +41,6 @@ test.describe('Settle up, on the group screen', () => {
       spends: [{ description: 'Cabs', amount: 60_000, paidBy: 'Yash', between: ['Yash'] }],
     });
     await intoGroup(a, groupName);
-    // With nothing to settle, it opens on what was spent.
-    await expect(a.page.getByRole('tab', { name: 'Activity', exact: true })).toHaveAttribute('aria-selected', 'true');
     await expect(button(a.page, 'See all')).toBeVisible();
     await expect(a.page.getByText('All square', { exact: true })).toBeVisible();
     await groupTab(a.page, 'Settle up');

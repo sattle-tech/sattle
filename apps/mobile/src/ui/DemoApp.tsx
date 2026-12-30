@@ -375,10 +375,10 @@ function Navigator({
             // A second link starts over.
             key={route.token}
             token={route.token}
-            // Already in it: the group, which opens on who pays whom while anything is owed.
+            // Already in it: the group, on who pays whom, which is what its link's page was for.
             onIn={(groupId) => {
               onSharedDone?.();
-              setRoute({ name: 'group', groupId });
+              setRoute({ name: 'group', groupId, tab: 'settle' });
             }}
             onJoin={() => {
               onSharedDone?.();

@@ -407,12 +407,17 @@ test.describe('A group’s two tabs', () => {
   const picked = (page: Page, name: string) =>
     expect(page.getByRole('tab', { name, exact: true }).last()).toHaveAttribute('aria-selected', 'true');
 
-  test('open on Settle up while anything is owed, with how it’s worked out on one line', async ({ person }) => {
+  test('are Activity, which it opens on, then Settle up, with how that’s worked out on one line', async ({ person }) => {
     const yash = await person('Yash');
     const { page } = yash;
     await yash.api.seedGroup({ name: 'Trip', people: ['Bob'], simplifyDebts: true, spends: [{ description: 'Villa', amount: 30_000, paidBy: 'Yash' }] });
     await goToGroup(page, 'Trip');
-    await picked(page, 'Settle up');
+    await expect(page.getByRole('tab')).toHaveText(['Activity', 'Settle up']);
+    await picked(page, 'Activity');
+    await expect(page.getByText('Villa', { exact: true })).toBeVisible();
+    await expect(page.getByText('Bob pays you', { exact: true })).toHaveCount(0);
+
+    await groupTab(page, 'Settle up');
     await expect(debtCard(page, 'Bob pays you')).toBeVisible();
     await expect(page.getByText('Villa', { exact: true })).toHaveCount(0);
     const [how, why] = [page.getByText('Simplified', { exact: true }), button(page, 'Why these payments?')];
@@ -421,10 +426,6 @@ test.describe('A group’s two tabs', () => {
     await why.click();
     await expect(page.getByText(/Each person’s total stays exactly/)).toBeVisible();
     await button(page, 'Got it').click();
-
-    await groupTab(page, 'Expenses');
-    await expect(page.getByText('Villa', { exact: true })).toBeVisible();
-    await expect(page.getByText('Bob pays you', { exact: true })).toHaveCount(0);
   });
 
   test('stay as they were left behind an expense, and a new expense is shown where it’s listed', async ({ person }) => {
@@ -446,9 +447,10 @@ test.describe('A group’s two tabs', () => {
     await picked(page, 'Activity');
     await expect(page.getByText('Cab', { exact: true })).toBeVisible();
 
-    // Opened again from the list, it's back to what's owed.
+    // Opened again from the list, it's Activity, whichever it was left on.
+    await groupTab(page, 'Settle up');
     await goToGroup(page, 'Trip');
-    await picked(page, 'Settle up');
+    await picked(page, 'Activity');
   });
 
   test('stay in reach down a long list, and where they are when the other is picked', async ({ person }) => {

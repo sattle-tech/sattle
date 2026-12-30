@@ -225,7 +225,7 @@ apps/mobile/                 @sattle/mobile: Expo
       GroupsListScreen.tsx   Entry screen. Net position across all groups.
       NewGroupScreen.tsx     A group's name on its own cover, and the people in it. Opens on the link to share.
       SimplifyDebts.tsx      The Simplify debts switch, under Manage.
-      GroupDetailScreen.tsx  The group's cover, where you stand, and two tabs: Settle up (who pays whom) and Activity (by day). Add people and Remind sheets.
+      GroupDetailScreen.tsx  The group's cover, where you stand, and two tabs: Activity (by day), which it opens on, and Settle up (who pays whom). Add people and Remind sheets.
       StatsScreen.tsx        A group's stats: what was spent, by whom, when and on what, for all time or a month.
       HistoryScreen.tsx      Everything added, changed, removed and settled, and the sheet one entry opens in.
       AddExpenseScreen.tsx   Amount first, a live split preview, and split equally, by amount, parts, percent or item.

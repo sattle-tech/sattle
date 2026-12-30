@@ -15,8 +15,7 @@
  *    spent together next to their share of it. An expense that didn't save
  *    is said here, above the tabs, so it shows on either.
  * 3. Two tabs (Tabs), once something has been spent. They stay at the top as
- *    the list scrolls under them (PinnedTabs). The group opens on Settle up
- *    while anyone owes anything, and on Activity once nobody does.
+ *    the list scrolls under them (PinnedTabs). The group opens on Activity.
  *
  *    Settle up is who pays whom: every debt in the group, from groupDebts, so
  *    it is simplified into as few payments as there can be once the group
@@ -145,8 +144,8 @@ import { markTipSeen, useTipSeen } from './tips';
 export type GroupTab = 'settle' | 'activity';
 
 const TABS: ReadonlyArray<{ key: GroupTab; label: string }> = [
-  { key: 'settle', label: 'Settle up' },
   { key: 'activity', label: 'Activity' },
+  { key: 'settle', label: 'Settle up' },
 ];
 
 /** Between where the user stands and the tabs. Underlined tabs have room of their own over their labels. */
@@ -155,7 +154,7 @@ const TABS_GAP = Platform.OS === 'ios' ? space.lg : space.sm;
 export interface GroupDetailScreenProps {
   groupId: string;
   onBack: () => void;
-  /** The tab to open on: the one it was left on, coming back from a screen of its own. Without it, the one with something in it. */
+  /** The tab to open on: the one it was left on, coming back from a screen of its own. Without it, Activity. */
   tab?: GroupTab;
   /** A tab was tapped. */
   onTab: (tab: GroupTab) => void;
@@ -300,9 +299,8 @@ export function GroupDetailScreen({
   const refresh = useCallback(() => void appData.sync([groupId]), [appData, groupId]);
   const ways = usePayWays(data?.currency);
 
-  // Settled as the group opens, and only a tap changes it: paying the last debt leaves the user on Settle up.
-  const [tab, setTab] = useState<GroupTab | null>(tabAsked ?? null);
-  if (data && !tab) setTab(data.debts.length > 0 ? 'settle' : 'activity');
+  // Only a tap changes it: paying the last debt leaves the user on Settle up.
+  const [tab, setTab] = useState<GroupTab>(tabAsked ?? 'activity');
   // How tall the open tab is at least. Picked from the top of a scrolled page, a short one is made
   // to fill the screen, so that the tabs stay under the finger and don't drop back down the page.
   const [fill, setFill] = useState(0);
@@ -457,7 +455,7 @@ export function GroupDetailScreen({
 
   // With nothing spent there's nothing to settle either, so the page is one short list.
   const tabbed = data.expenses.length > 0;
-  const tabs = <Tabs tabs={TABS} current={tab ?? 'settle'} onSelect={pickTab} />;
+  const tabs = <Tabs tabs={TABS} current={tab} onSelect={pickTab} />;
   const notSaved = unsaved.length > 0 && (
     <Unsaved
       expenses={unsaved}
