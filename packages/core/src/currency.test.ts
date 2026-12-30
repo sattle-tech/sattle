@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  SUPPORTED_CURRENCIES,
   amountAsTyped,
   conversionRate,
   convertForeign,
@@ -148,7 +149,17 @@ describe('currencySign', () => {
     expect(currencySign('OMR')).toBe('OMR');
     expect(currencySign('EUR')).toBe('EUR');
     expect(currencyWord('OMR')).toBe('rials');
+  });
+});
+
+describe('minorDigits', () => {
+  it('is three for rials alone: sats are whole, and everything else has two', () => {
+    expect(SUPPORTED_CURRENCIES.map((c) => [c, minorDigits(c)])).toEqual([['INR', 2], ['USD', 2], ['OMR', 3], ['BTC', 0]]);
     expect(minorDigits('EUR')).toBe(2);
+    expect([formatAmount(1_234_567, 'INR'), formatAmount(1_234_567, 'USD'), formatAmount(1_234_567, 'BTC')]).toEqual([
+      '₹12,345.67', '$12,345.67', '1,234,567 sats',
+    ]);
+    expect([parseAmount('0.765', 'INR'), parseAmount('0.765', 'USD'), parseAmount('765', 'BTC')]).toEqual([77, 77, 765]);
   });
 });
 
