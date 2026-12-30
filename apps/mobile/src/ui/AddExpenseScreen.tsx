@@ -290,13 +290,21 @@ export function AddExpenseScreen({
     }
   };
 
+  /** Another currency was picked, so the amount is next. */
+  const picked = useRef(false);
   const payIn = (next: string) => {
     setPicking(false);
     setError(null);
     if (next === paidIn) return;
     paid.pick(next);
     // Once the picker has gone: focused while it's still closing, the field loses the keyboard again.
-    setTimeout(() => amountField.current?.focus(), 300);
+    if (Platform.OS === 'web') picked.current = true;
+    else setTimeout(() => amountField.current?.focus(), 300);
+  };
+  /** In a browser, which says when the picker has gone. */
+  const pickerGone = () => {
+    if (picked.current) amountField.current?.focus();
+    picked.current = false;
   };
 
   /** The total as typed, in what it was paid in. */
@@ -894,7 +902,7 @@ export function AddExpenseScreen({
       </ScrollView>
       <KeyboardBar />
 
-      <PaidInPicker visible={picking} options={paid.options} value={paidIn} onPick={payIn} onClose={() => setPicking(false)} />
+      <PaidInPicker visible={picking} options={paid.options} value={paidIn} onPick={payIn} onClose={() => setPicking(false)} onGone={pickerGone} />
 
       {tour && (
         <Coachmarks

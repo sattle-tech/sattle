@@ -9,7 +9,7 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Pressable, Text, View, type StyleProp, type TextStyle } from 'react-native';
+import { Platform, Pressable, Text, View, type StyleProp, type TextStyle } from 'react-native';
 
 import { currencySign, currencyWord, foreignCurrenciesFor, formatConversion, type ForeignAmount } from '@sattle/core';
 import { analytics } from '../analytics/analytics';
@@ -124,16 +124,20 @@ export function PaidInPicker({
   value,
   onPick,
   onClose,
+  onGone,
 }: {
   visible: boolean;
   options: string[];
   value: string;
   onPick: (currency: string) => void;
   onClose: () => void;
+  /** In a browser, once it's off the screen. A phone doesn't say when that is. */
+  onGone?: () => void;
 }) {
   const s = useStyles();
   return (
     <Dialog visible={visible} title="Paid in" onClose={onClose}>
+      {Platform.OS === 'web' && onGone && <Gone then={onGone} />}
       <View style={s.chips}>
         {options.map((c) => {
           const on = c === value;
@@ -156,6 +160,17 @@ export function PaidInPicker({
       </View>
     </Dialog>
   );
+}
+
+/**
+ * In a dialog, for what waits until it's gone: a browser's keeps the cursor to itself while it closes,
+ * and gives it back to whatever opened it as it goes. This is told after that.
+ */
+function Gone({ then }: { then: () => void }) {
+  const latest = useRef(then);
+  latest.current = then;
+  useEffect(() => () => latest.current(), []);
+  return null;
 }
 
 /** Under the amount: what it comes to in the group's currency, and the rate it was converted at. */
