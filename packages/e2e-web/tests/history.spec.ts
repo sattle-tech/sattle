@@ -4,15 +4,15 @@
  * debt settled by hand; and editing an expense from there.
  */
 
-import { back, breakdownRow, button, expenseForm, goToGroup, groupHeader, saveExpense, sheet } from '../src/actions';
+import { back, breakdownRow, button, expenseForm, goToGroup, groupHeader, saveExpense, seeAll, sheet } from '../src/actions';
 import { expect, test, type Person } from '../src/fixtures';
 import { duo } from '../src/settle.helpers';
 
 import type { Page } from '@playwright/test';
 
-/** From a group screen to its history: See all, beside Activity. */
+/** From a group screen to its history: See all, under Activity. */
 async function openHistory(page: Page) {
-  await button(page, 'See all').click();
+  await seeAll(page);
   await expect(page.getByText('History', { exact: true }).first()).toBeVisible();
 }
 
@@ -98,7 +98,7 @@ test.describe('The list', () => {
     await yash.api.seedGroup({ name: 'Trip', people: ['Bob'] });
     await goToGroup(yash.page, 'Trip');
     await expect(yash.page.getByRole('link', { name: 'See all activity' })).toBeVisible();
-    await button(yash.page, 'See all').click();
+    await seeAll(yash.page);
     await expect(yash.page.getByText('Nothing yet. What gets added, changed and paid in this group, and changes to the group, show up here.')).toBeVisible();
     await button(yash.page, '‹').click();
     await expect(groupHeader(yash.page)).toBeVisible();

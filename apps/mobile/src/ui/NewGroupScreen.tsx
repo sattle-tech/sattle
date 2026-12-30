@@ -265,10 +265,8 @@ export function NewGroupScreen({ example, forBill, onBack, onCreated }: NewGroup
           </View>
 
           <View style={s.info}>
-            <Glyph name="link" ink={color.owed} size={18} />
-            <Text style={s.infoText}>
-              Just names for now. You’ll get one link to share. Each friend taps their own name. Nobody has to sign up.
-            </Text>
+            <Glyph name="addPerson" ink={color.owed} size={18} />
+            <Text style={s.infoText}>Just names for now.</Text>
           </View>
           {choices.length > 1 && (
             <Text style={s.note}>

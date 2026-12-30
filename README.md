@@ -222,7 +222,7 @@ apps/mobile/                 @sattle/mobile: Expo
       GroupsListScreen.tsx   Entry screen. Net position across all groups.
       NewGroupScreen.tsx     A group's name on its own cover, and the people in it. Opens on the link to share.
       SimplifyDebts.tsx      The Simplify debts switch, under Manage.
-      GroupDetailScreen.tsx  The group's cover, where you stand, who pays whom, the activity by day; Add people and Remind sheets.
+      GroupDetailScreen.tsx  The group's cover, where you stand, and two tabs: Settle up (who pays whom) and Activity (by day). Add people and Remind sheets.
       HistoryScreen.tsx      Everything added, changed, removed and settled, and the sheet one entry opens in.
       AddExpenseScreen.tsx   Amount first, a live split preview, and split equally, by amount, parts, percent or item.
       ItemSplit.tsx          Split by item: the bill line by line, who had each, and what they each come to.
@@ -237,6 +237,7 @@ apps/mobile/                 @sattle/mobile: Expo
       FeedbackPage.tsx       Account, Report a bug and Send feedback: the words, up to four screenshots, and what was sent before with its replies.
       ActivityScreen.tsx     Every group's expenses, their edits and removals, and payments, newest first, with what each did for you.
       TabBar.tsx             Groups, Activity, Account: a floating capsule, Liquid Glass on iPhone, solid on Android and the web.
+      Tabs.tsx               Tabs inside a screen, as a group's: a sliding capsule on iPhone, underlined labels on Android and the web.
       FaqScreen.tsx          Behind that FAQ: how getting paid, confirming, UPI, scanning a bill, the links and the account work, for the ways to pay the reader uses.
       GuestPayScreen.tsx     The /s/<token> page. No app, no signup. Lightning, UPI, or a choice of the two.
       JoinScreen.tsx         The /join/<token> page: which group it is, who you are, and asking to join.
@@ -560,7 +561,7 @@ An edited or deleted expense can't be changed on Nostr, where entries are perman
 
 ### Simplifying debts
 
-A group can simplify its debts, as Splitwise does (`Group.simplifyDebts`). It starts off: the app sends `false` when it makes a group, so debts first read the way they were spent. Anyone in it can turn it on or off with the **Simplify debts** switch under **Manage** (⋯ on the group's cover), the one place it's switched; the group screen says how many payments it would save. Everyone's balance is the same either way; what changes is who pays whom.
+A group can simplify its debts, as Splitwise does (`Group.simplifyDebts`). It starts off: the app sends `false` when it makes a group, so debts first read the way they were spent. Anyone in it can turn it on or off with the **Simplify debts** switch under **Manage** (⋯ on the group's cover), the one place it's switched. The group's **Settle up** tab says which it is, **Simplified** or **As spent**, beside **Why these payments?**, which has how many payments each takes. Everyone's balance is the same either way; what changes is who pays whom.
 
 - **On**: debts are combined into as few payments as there can be (`simplifyDebts`). If Aman owes Priya and Priya owes Om the same, Aman pays Om and Priya is done. Someone can end up paying a person they never split with.
 - **Off**: everyone pays back whoever paid for them (`directDebts`). Only what two people owe each other cancels out.

@@ -10,7 +10,7 @@
 
 import type { Page, Route } from '@playwright/test';
 
-import { back, button, expenseForm, goToGroup, groupHeader, openGroup, saveExpense } from '../src/actions';
+import { back, button, expenseForm, goToGroup, groupHeader, groupTab, openGroup, saveExpense } from '../src/actions';
 import { API_PORT } from '../src/env';
 import { expect, test } from '../src/fixtures';
 
@@ -48,12 +48,14 @@ test.describe('screens open on what the app already has', () => {
     });
     const { page } = yash;
     await openGroup(page, 'Trip');
+    await groupTab(page, 'Expenses');
     await expect(page.getByText('Villa', { exact: true })).toBeVisible();
 
     // From here the server answers nothing until let go: the app has only what it kept.
     const release = await hold(page, () => true);
     await page.reload();
     await openGroup(page, 'Trip');
+    await groupTab(page, 'Expenses');
     await expect(page.getByText('Villa', { exact: true })).toBeVisible();
     await expect(page.getByText('Loading…')).toHaveCount(0);
     await expect(page.getByText('You’re owed ₹150', { exact: true })).toBeVisible();
@@ -85,6 +87,7 @@ test.describe('screens open on what the app already has', () => {
     });
     for (let i = 0; i < 2; i++) {
       await openGroup(page, 'Trip');
+      await groupTab(page, 'Expenses');
       await expect(page.getByText('Villa', { exact: true })).toBeVisible();
       await button(page, 'Add expense').click();
       await expect(expenseForm.description(page)).toBeVisible();
@@ -142,6 +145,7 @@ test.describe('an expense saved without waiting for the server', () => {
     await expect.poll(async () => (await yash.api.expenses(group.id)).length).toBe(1);
     await page.reload();
     await openGroup(page, 'Trip');
+    await groupTab(page, 'Expenses');
     await expect(page.getByText('Villa', { exact: true })).toHaveCount(1);
   });
 
@@ -233,6 +237,7 @@ test.describe('an expense saved without waiting for the server', () => {
     const { page } = yash;
     await goToGroup(page, 'Trip');
     const release = await hold(page, (url, method) => method === 'DELETE' && /\/expenses\//.test(url.pathname));
+    await groupTab(page, 'Expenses');
     await page.getByText('Dinner', { exact: true }).click();
     await button(page, 'Delete expense').click();
     await button(page, 'Yes, delete this expense').click();

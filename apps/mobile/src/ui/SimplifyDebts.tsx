@@ -1,7 +1,7 @@
 /**
  * Whether a group simplifies its debts, as Splitwise does: changed under
  * Manage (GroupSettingsScreen) alone. The group screen (GroupDetailScreen)
- * shows what it does, in who pays whom and Why these payments?. Off to start with:
+ * shows what it does, on its Settle up tab and in Why these payments?. Off to start with:
  * the app sends `false` when it makes a group, so the API's own default
  * never applies.
  *

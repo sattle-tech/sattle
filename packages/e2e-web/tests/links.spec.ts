@@ -8,27 +8,28 @@
  */
 
 import {
+  accountPage,
   ancestor,
   back,
   button,
+  clipboard,
+  closePeople,
   confirm,
+  currencyBox,
   debtCard,
   groupHeader,
   groupTab,
   inviteLink,
   memberRow,
-  openPeople,
-  closePeople,
-  waitingToJoin,
   openGroup,
   openManage,
+  openPeople,
   section,
+  seeAll,
   skipTour,
   tab,
   tokenOf,
-  clipboard,
-  currencyBox,
-  accountPage,
+  waitingToJoin,
 } from '../src/actions';
 import { WEB_URL } from '../src/env';
 import { expect, test } from '../src/fixtures';
@@ -936,7 +937,7 @@ test.describe('Paying from the group page by UPI', () => {
     await openGroup(yash.page, 'Goa trip', { reload: true });
     await groupTab(yash.page, 'Settle up');
     await expect(yash.page.getByText('Everyone’s square. Nothing to pay.', { exact: true })).toBeVisible({ timeout: 15_000 });
-    await button(yash.page, 'See all').click();
+    await seeAll(yash.page);
     await expect(yash.page.getByText(/^Paid by UPI, said on a shared link · /)).toBeVisible();
 
     // It never arrived: Yash undoes it.
@@ -1022,7 +1023,7 @@ test.describe('Marking a debt as paid from the group page', () => {
     await openGroup(yash.page, 'Goa trip', { reload: true });
     await groupTab(yash.page, 'Settle up');
     await expect(yash.page.getByText('Everyone’s square. Nothing to pay.', { exact: true })).toBeVisible({ timeout: 15_000 });
-    await button(yash.page, 'See all').click();
+    await seeAll(yash.page);
     await expect(yash.page.getByText('Om settled with Yash', { exact: true })).toBeVisible();
     await expect(yash.page.getByText(/^Marked as settled on a shared link · /)).toBeVisible();
   });

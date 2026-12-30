@@ -8,7 +8,19 @@
 
 import type { Page } from '@playwright/test';
 
-import { button, createGroup, debtCard, expenseForm, goToGroup, groupTab, keptIn, makeAccount, saveExpense, sheet } from '../src/actions';
+import {
+  button,
+  createGroup,
+  debtCard,
+  expenseForm,
+  goToGroup,
+  groupTab,
+  keptIn,
+  makeAccount,
+  saveExpense,
+  seeAll,
+  sheet,
+} from '../src/actions';
 import { API_URL } from '../src/env';
 import { expect, test, type Person } from '../src/fixtures';
 import { duo, intoGroup } from '../src/settle.helpers';
@@ -107,7 +119,7 @@ test.describe('an expense paid in another currency', () => {
     expect(await only(yash, group.id)).toMatchObject({ amount: 18_629, original: { currency: 'OMR', amount: 765, rate: 24_351 } });
 
     // The history says what was paid and the rate.
-    await button(page, 'See all').click();
+    await seeAll(page);
     await page.getByRole('button', { name: /Karak/ }).first().click();
     await expect(sheet(page).getByText(/^OMR\s0\.765$/)).toBeVisible();
     await expect(sheet(page).getByText('1 OMR = ₹243.51')).toBeVisible();

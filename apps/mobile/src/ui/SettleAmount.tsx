@@ -100,7 +100,7 @@ export function SettleAmount({ choice }: { choice: AmountChoice }) {
 
 /**
  * Mark as settled, asking how much first. For a debt settled outside the app, all of it or part
- * of it, wherever that's offered on its own: under a debt in Who pays whom, and on Settle up when
+ * of it, wherever that's offered on its own: under a debt on the group's Settle up tab, and on the sheet when
  * there's nowhere to pay the person (where there is, the amount above the ways to pay covers it).
  */
 export function MarkSettledForm({

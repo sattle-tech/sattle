@@ -6,7 +6,7 @@
 
 import type { Page } from '@playwright/test';
 
-import { button, expectDisabled, expenseForm, groupHeader, openGroup } from '../src/actions';
+import { button, expectDisabled, expenseForm, groupHeader, groupTab, openGroup } from '../src/actions';
 import { expect, test, type Person } from '../src/fixtures';
 import { looks, share, takePhoto, taken } from '../src/scanner';
 import { startFromWidget, tapWidget, widgetsSeen, withWidgets, type Phone } from '../src/widgets';
@@ -164,6 +164,7 @@ test.describe('With something else up', () => {
       },
     });
     await openGroup(page, 'Goa trip');
+    await groupTab(page, 'Expenses');
     await page.getByText('Scooter rental', { exact: true }).click();
     await expenseForm.description(page).fill('Scooter rental and petrol');
     await tapWidget(page, 'Add expense');
@@ -190,6 +191,7 @@ test.describe('With something else up', () => {
       },
     });
     await openGroup(page, 'Goa trip');
+    await groupTab(page, 'Expenses');
     await page.getByText('Dinner', { exact: true }).click();
     await expenseForm.description(page).fill('Dinner at the Ladle');
     await share(page, { bill: BILL });
@@ -210,6 +212,7 @@ test.describe('With something else up', () => {
         },
       });
       await openGroup(page, 'Goa trip');
+      await groupTab(page, 'Expenses');
       await page.getByText('Cab', { exact: true }).click();
       await share(page, { bill: `  MILL ROAD MESS\n${BILL}` });
       const question = page.getByRole('alert').filter({ hasText: 'What is the bill for?' });

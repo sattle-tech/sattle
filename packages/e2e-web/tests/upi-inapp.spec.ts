@@ -9,7 +9,17 @@
  * payer's word; the Android launcher isn't part of a web build.
  */
 
-import { ancestor, button, clipboard, debtCard, groupTab, memberRow, saveUpiId, waitForSettled } from '../src/actions';
+import {
+  ancestor,
+  button,
+  clipboard,
+  debtCard,
+  groupTab,
+  memberRow,
+  saveUpiId,
+  seeAll,
+  waitForSettled,
+} from '../src/actions';
 import { expect, test } from '../src/fixtures';
 import { duo, intoGroup, type Who } from '../src/settle.helpers';
 
@@ -172,7 +182,7 @@ test.describe('I’ve paid', () => {
     });
     expect(settlement.upi).not.toHaveProperty('reference');
 
-    await button(a.page, 'See all').click();
+    await seeAll(a.page);
     await expect(a.page.getByText('Yash paid Priya')).toBeVisible();
     await expect(a.page.getByText(/^Paid by UPI, as Yash said · Today, /)).toBeVisible();
     await a.page.getByText('Yash paid Priya').click();
@@ -285,6 +295,7 @@ test.describe('I’ve paid', () => {
     const [settlement] = await a.api.settlements(group.id);
     expect(settlement.upi).toEqual({ byPayer: true, reference: '123456789012' });
 
+    await a.page.getByRole('tab', { name: 'Activity', exact: true }).click();
     await tap(a.page, 'See all');
     await a.page.getByText('Yash paid Priya').dispatchEvent('click');
     await expect(a.page.getByText('123456789012')).toBeVisible();

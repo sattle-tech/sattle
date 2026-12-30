@@ -1,7 +1,7 @@
 /**
  * Group detail. The screen the demo spends most of its time on.
  *
- * One scroll, top to bottom, in the order people ask about a group:
+ * Top to bottom, in the order people ask about a group:
  *
  * 1. The cover: the group's colour (coverFor) and letter, its name, and who
  *    is in it. On it, a camera to scan a bill with, in a group kept in rupees
@@ -10,17 +10,24 @@
  *    someone is waiting to be let in, and ⋯ for Manage. The first time a
  *    device has the camera there, a tip points at it (Coachmarks, tips.ts).
  * 2. Where the user stands: owed, owing or square, and what the group has
- *    spent together next to their share of it.
- * 3. Who pays whom: every debt in the group, from groupDebts, so it is
- *    simplified into as few payments as there can be once the group turns
- *    that on (it starts off), which is switched under Manage alone. Its line
- *    says what simplifying would save. The user's own rows act:
+ *    spent together next to their share of it. An expense that didn't save
+ *    is said here, above the tabs, so it shows on either.
+ * 3. Two tabs (Tabs), once something has been spent. They stay at the top as
+ *    the list scrolls under them (PinnedTabs). The group opens on Settle up
+ *    while anyone owes anything, and on Activity once nobody does.
+ *
+ *    Settle up is who pays whom: every debt in the group, from groupDebts, so
+ *    it is simplified into as few payments as there can be once the group
+ *    turns that on (it starts off), which is switched under Manage alone. The
+ *    card's last line says which of the two this is, and Why these payments?
+ *    has what each comes to. The user's own rows act:
  *    Pay on what they owe; Remind, and a payment to confirm (by UPI, or marked
  *    as paid on the group's link), on what they're owed. Every other row has
  *    Mark as settled, for a debt settled outside the app: anyone in the group
  *    may record that, all of it or part, and the history says who did. The
  *    payer has it in the sheet Pay opens, which asks how much too.
- * 4. Activity: the expenses by day, each with what it meant for the user.
+ *
+ *    Activity is the expenses by day, each with what it meant for the user.
  *    See all opens the full history, which has payments and changes too.
  *
  * Add people is one sheet for everyone who isn't in yet: people asking to
@@ -125,12 +132,28 @@ import { currencyName } from './CurrencyPicker';
 import { QrCode } from './QrCode';
 import { MarkSettledForm } from './SettleAmount';
 import { ShareVia } from './ShareVia';
+import { Tabs, TABS_HEIGHT } from './Tabs';
 import { coverFor, initialOf, makeStyles, radius, shadow, space, type, useColorMode, useColors, wash } from './theme';
 import { markTipSeen, useTipSeen } from './tips';
+
+/** The two things a group is opened for. */
+export type GroupTab = 'settle' | 'activity';
+
+const TABS: ReadonlyArray<{ key: GroupTab; label: string }> = [
+  { key: 'settle', label: 'Settle up' },
+  { key: 'activity', label: 'Activity' },
+];
+
+/** Between where the user stands and the tabs. Underlined tabs have room of their own over their labels. */
+const TABS_GAP = Platform.OS === 'ios' ? space.lg : space.sm;
 
 export interface GroupDetailScreenProps {
   groupId: string;
   onBack: () => void;
+  /** The tab to open on: the one it was left on, coming back from a screen of its own. Without it, the one with something in it. */
+  tab?: GroupTab;
+  /** A tab was tapped. */
+  onTab: (tab: GroupTab) => void;
   /** A bill to be scanned as the screen opens, or one that was shared with the app to be read. */
   scan?: ScanAsk;
   /** Something the app was opened for is being asked, over the page. A sheet of the group's own would hide it. */
@@ -181,6 +204,8 @@ const reminded = new Map<string, number>();
 
 export function GroupDetailScreen({
   groupId,
+  tab: tabAsked,
+  onTab,
   scan: scanAsked,
   asked,
   covered,
@@ -207,16 +232,32 @@ export function GroupDetailScreen({
   // Its own header, so it says itself what Android's back button and the browser's do.
   useBack(onBack);
 
-  // Whether the cover is still under the status bar, told to CoverStatusBar as the screen scrolls.
+  // Whether the cover is still under the status bar, told to CoverStatusBar as the screen scrolls,
+  // and whether the tabs have reached the top, told to PinnedTabs.
+  const scroller = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const scrolled = useRef(0);
+  const viewHeight = useRef(0);
   const coverHeight = useRef(0);
+  const aboveHeight = useRef(0);
   const overCover = useRef<((over: boolean) => void) | null>(null);
+  const pinTabs = useRef<((pinned: boolean) => void) | null>(null);
   const onCoverLayout = useCallback((e: LayoutChangeEvent) => {
     coverHeight.current = e.nativeEvent.layout.height;
   }, []);
-  const onScroll = useCallback(
-    (e: NativeSyntheticEvent<NativeScrollEvent>) =>
-      overCover.current?.(e.nativeEvent.contentOffset.y + insets.top / 2 < coverHeight.current),
+  // How far down the tabs reach the top: what's above them, and the gap. The page rises over the
+  // cover by as much as it's padded at its top, so neither counts.
+  const tabsReachTop = useCallback(
+    () => coverHeight.current + aboveHeight.current + TABS_GAP - insets.top,
     [insets.top]
+  );
+  const onScroll = useCallback(
+    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const y = e.nativeEvent.contentOffset.y;
+      scrolled.current = y;
+      overCover.current?.(y + insets.top / 2 < coverHeight.current);
+      pinTabs.current?.(aboveHeight.current > 0 && y >= tabsReachTop() - 1);
+    },
+    [insets.top, tabsReachTop]
   );
 
   // Drawn from what the app already has (AppData): the group is up the moment it's tapped, and
@@ -250,6 +291,23 @@ export function GroupDetailScreen({
   }, [sending, showToast]);
   const refresh = useCallback(() => void appData.sync([groupId]), [appData, groupId]);
   const ways = usePayWays(data?.currency);
+
+  // Settled as the group opens, and only a tap changes it: paying the last debt leaves the user on Settle up.
+  const [tab, setTab] = useState<GroupTab | null>(tabAsked ?? null);
+  if (data && !tab) setTab(data.debts.length > 0 ? 'settle' : 'activity');
+  // How tall the open tab is at least. Picked from the top of a scrolled page, a short one is made
+  // to fill the screen, so that the tabs stay under the finger and don't drop back down the page.
+  const [fill, setFill] = useState(0);
+  const pickTab = (next: GroupTab) => {
+    const top = tabsReachTop();
+    const pinned = scrolled.current >= top - 1;
+    // Each starts from its own top. Tapped again, the open one goes back to it.
+    if (pinned) scroller.current?.scrollTo({ y: top, animated: next === tab });
+    if (next === tab) return;
+    setFill(pinned ? viewHeight.current - insets.top - TABS_HEIGHT - space.lg - space.xl : 0);
+    setTab(next);
+    onTab(next);
+  };
 
   // What a tap here opens is read ahead, a moment after the group is up, so it opens on an
   // answer and not on a loading state. These are the things a group's screens show that the
@@ -326,6 +384,13 @@ export function GroupDetailScreen({
     [data, marks, showToast]
   );
 
+  const seeAll = useRef(onHistory);
+  seeAll.current = onHistory;
+  const openHistory = useCallback(() => {
+    analytics.tap('See all', { control: 'link' });
+    seeAll.current();
+  }, []);
+
   // From here a bill goes on to a new expense, with its items in it. The members and the name are the
   // group's as they are by then: it can take a while to find the right light.
   const scan = useBillScan({
@@ -381,13 +446,28 @@ export function GroupDetailScreen({
 
   const simple = data.simplifyDebts ? data.debts : data.otherDebts;
   const direct = data.simplifyDebts ? data.otherDebts : data.debts;
-  const promise = data.simplifyDebts
-    ? simple.length < direct.length
-      ? `Simplified: everyone still pays or gets back exactly the same total, in ${count(simple.length, 'payment')} instead of ${direct.length}.`
-      : 'Simplified: everyone pays or gets back exactly the same total, in as few payments as there can be.'
-    : simple.length < direct.length
-      ? `Every debt as it was spent: ${count(direct.length, 'payment')}. Turn on Simplify debts under Manage to settle in ${simple.length}.`
-      : `Every debt as it was spent: ${count(direct.length, 'payment')}.`;
+
+  // With nothing spent there's nothing to settle either, so the page is one short list.
+  const tabbed = data.expenses.length > 0;
+  const tabs = <Tabs tabs={TABS} current={tab ?? 'settle'} onSelect={pickTab} />;
+  const notSaved = unsaved.length > 0 && (
+    <Unsaved
+      expenses={unsaved}
+      fmt={fmt}
+      onRetry={(id) => {
+        analytics.tap('Try again', { control: 'unsaved' });
+        appData.retry(id);
+      }}
+      onEdit={(expense) => {
+        analytics.tap('Edit', { control: 'unsaved' });
+        onAddExpense(data.members, data.currency, data.userId, data.name, { draft: { expense, changeId: expense.id } });
+      }}
+      onDelete={(id) => {
+        analytics.tap('Delete', { control: 'unsaved' });
+        appData.discard(id);
+      }}
+    />
+  );
 
   // Android has no modal views: while a popup or the tip is up, the group is out of a screen reader's reach.
   const under = (scan.popup || tip) && Platform.OS === 'android' ? 'no-hide-descendants' : 'auto';
@@ -396,9 +476,13 @@ export function GroupDetailScreen({
     <View style={s.screen}>
       <CoverStatusBar tell={overCover} />
       <ScrollView
+        ref={scroller}
         contentContainerStyle={{ flexGrow: 1 }}
+        onLayout={(e) => {
+          viewHeight.current = e.nativeEvent.layout.height;
+        }}
         onScroll={onScroll}
-        scrollEventThrottle={32}
+        scrollEventThrottle={16}
         // A drag in the tip's hole would pull the camera out from under it.
         scrollEnabled={!tip}
         importantForAccessibility={under}
@@ -416,123 +500,118 @@ export function GroupDetailScreen({
         />
 
         <View style={s.body}>
-          <View style={s.standing}>
-            {data.expenses.length === 0 ? (
-              // Zero because nothing has happened yet, not because it was paid off.
-              <>
-                <Text style={s.standingTitle}>No expenses yet</Text>
-                <Text style={s.standingSub}>Add the first one and you’ll see who owes what.</Text>
-              </>
-            ) : (
-              <>
-                {data.myNet === 0 ? (
-                  <View style={s.squareRow}>
-                    <Glyph name="check" ink={color.settled} size={18} weight={2.6} />
-                    <Text style={[s.standingTitle, { color: color.settled }]}>All square</Text>
-                  </View>
-                ) : (
-                  <Text style={[s.standingTitle, { color: data.myNet > 0 ? color.owed : color.owe }]}>
-                    {data.myNet > 0 ? 'You’re owed ' : 'You owe '}
-                    <Text style={s.standingAmount}>{fmt(Math.abs(data.myNet))}</Text>
-                  </Text>
-                )}
-                <Text style={s.standingSub}>
-                  Spent together <Text style={s.num}>{fmt(data.spent)}</Text> · your share{' '}
-                  <Text style={s.num}>{fmt(data.myShare)}</Text>
-                </Text>
-              </>
-            )}
-          </View>
-
-          {owingMe.length > 0 && !canBePaid && (
-            <GetPaidCard names={owingMe} ways={ways} turnsOn={turnsOn} onSetUp={setUpGettingPaid} />
-          )}
-
-          {data.expenses.length > 0 && (
-            <View style={s.card}>
-              <View style={s.cardHead}>
-                <Text style={s.cardTitle}>Who pays whom</Text>
-              </View>
-              {data.debts.length === 0 ? (
-                <View style={s.squareLine}>
-                  <Text style={s.squareText}>Everyone’s square. Nothing to pay.</Text>
-                </View>
+          <View
+            style={s.above}
+            onLayout={(e) => {
+              aboveHeight.current = e.nativeEvent.layout.height;
+            }}
+          >
+            <View style={s.standing}>
+              {data.expenses.length === 0 ? (
+                // Zero because nothing has happened yet, not because it was paid off.
+                <>
+                  <Text style={s.standingTitle}>No expenses yet</Text>
+                  <Text style={s.standingSub}>Add the first one and you’ll see who owes what.</Text>
+                </>
               ) : (
-                data.debts.map((debt) => (
-                  <DebtRow
-                    key={debt.id}
-                    debt={debt}
-                    data={data}
-                    nameOf={nameOf}
-                    mode={mode}
-                    ways={ways}
-                    onPay={() => {
-                      if (!held()) onSettle(debt, data.members, data.name, data.currency);
-                    }}
-                    onRemind={canBePaid ? () => !held() && setOver({ kind: 'remind', debt }) : undefined}
-                    onMark={() => !held() && setOver({ kind: 'mark', debt })}
-                  />
-                ))
+                <>
+                  {data.myNet === 0 ? (
+                    <View style={s.squareRow}>
+                      <Glyph name="check" ink={color.settled} size={18} weight={2.6} />
+                      <Text style={[s.standingTitle, { color: color.settled }]}>All square</Text>
+                    </View>
+                  ) : (
+                    <Text style={[s.standingTitle, { color: data.myNet > 0 ? color.owed : color.owe }]}>
+                      {data.myNet > 0 ? 'You’re owed ' : 'You owe '}
+                      <Text style={s.standingAmount}>{fmt(Math.abs(data.myNet))}</Text>
+                    </Text>
+                  )}
+                  <Text style={s.standingSub}>
+                    Spent together <Text style={s.num}>{fmt(data.spent)}</Text> · your share{' '}
+                    <Text style={s.num}>{fmt(data.myShare)}</Text>
+                  </Text>
+                </>
               )}
-              <View style={s.cardFoot}>
-                <Text style={s.promise}>{promise}</Text>
-                <Pressable onPress={() => setOver({ kind: 'why' })} accessibilityRole="button" style={s.linkBtn}>
-                  <Text style={s.link}>Why these payments?</Text>
-                </Pressable>
-              </View>
             </View>
-          )}
-
-          <View>
-            <View style={s.activityHead}>
-              <Text style={s.h2} accessibilityRole="header">
-                Activity
-              </Text>
-              <Pressable
-                onPress={() => {
-                  analytics.tap('See all', { control: 'link' });
-                  onHistory();
-                }}
-                accessibilityRole="link"
-                accessibilityLabel="See all activity"
-                style={s.linkBtn}
-              >
-                <Text style={s.link}>See all</Text>
-              </Pressable>
-            </View>
-            {unsaved.length > 0 && (
-              <Unsaved
-                expenses={unsaved}
-                fmt={fmt}
-                onRetry={(id) => {
-                  analytics.tap('Try again', { control: 'unsaved' });
-                  appData.retry(id);
-                }}
-                onEdit={(expense) => {
-                  analytics.tap('Edit', { control: 'unsaved' });
-                  onAddExpense(data.members, data.currency, data.userId, data.name, { draft: { expense, changeId: expense.id } });
-                }}
-                onDelete={(id) => {
-                  analytics.tap('Delete', { control: 'unsaved' });
-                  appData.discard(id);
-                }}
-              />
-            )}
-            {data.expenses.length === 0 ? (
-              unsaved.length === 0 && <Text style={s.emptyLine}>Nothing yet. Add the first one below.</Text>
-            ) : (
-              <ActivityList
-                expenses={data.expenses}
-                marks={marks}
-                myMemberId={data.myMemberId}
-                nameOf={nameOf}
-                fmt={fmt}
-                onOpen={openExpense}
-              />
-            )}
+            {tabbed && notSaved}
           </View>
+
+          {!tabbed ? (
+            <View>
+              <View style={s.activityHead}>
+                <Text style={s.h2} accessibilityRole="header">
+                  Activity
+                </Text>
+                <SeeAll onPress={openHistory} />
+              </View>
+              {notSaved || <Text style={s.emptyLine}>Nothing yet. Add the first one below.</Text>}
+            </View>
+          ) : (
+            <>
+              <View style={s.tabs}>{tabs}</View>
+              <View style={[s.panel, { minHeight: fill }]}>
+                {tab === 'activity' ? (
+                  <ActivityList
+                    expenses={data.expenses}
+                    marks={marks}
+                    myMemberId={data.myMemberId}
+                    nameOf={nameOf}
+                    fmt={fmt}
+                    onOpen={openExpense}
+                    onSeeAll={openHistory}
+                  />
+                ) : (
+                  <>
+                    {owingMe.length > 0 && !canBePaid && (
+                      <GetPaidCard names={owingMe} ways={ways} turnsOn={turnsOn} onSetUp={setUpGettingPaid} />
+                    )}
+                    <View style={s.card}>
+                      {data.debts.length === 0 ? (
+                        <View style={s.square}>
+                          <View style={s.squareMark}>
+                            <Glyph name="check" ink={color.owed} size={22} weight={2.4} />
+                          </View>
+                          <Text style={s.squareText}>Everyone’s square. Nothing to pay.</Text>
+                        </View>
+                      ) : (
+                        data.debts.map((debt) => (
+                          <DebtRow
+                            key={debt.id}
+                            debt={debt}
+                            data={data}
+                            nameOf={nameOf}
+                            mode={mode}
+                            ways={ways}
+                            onPay={() => {
+                              if (!held()) onSettle(debt, data.members, data.name, data.currency);
+                            }}
+                            onRemind={canBePaid ? () => !held() && setOver({ kind: 'remind', debt }) : undefined}
+                            onMark={() => !held() && setOver({ kind: 'mark', debt })}
+                          />
+                        ))
+                      )}
+                      {data.debts.length > 0 && (
+                        <View style={s.cardFoot}>
+                          <Text style={s.how}>{data.simplifyDebts ? 'Simplified' : 'As spent'}</Text>
+                          <Pressable onPress={() => setOver({ kind: 'why' })} accessibilityRole="button" style={s.linkBtn}>
+                            <Text style={s.link}>Why these payments?</Text>
+                          </Pressable>
+                        </View>
+                      )}
+                    </View>
+                  </>
+                )}
+              </View>
+            </>
+          )}
         </View>
       </ScrollView>
+
+      {tabbed && (
+        <PinnedTabs tell={pinTabs} importantForAccessibility={under}>
+          {tabs}
+        </PinnedTabs>
+      )}
 
       <View style={[s.footer, { paddingBottom: space.md + insets.bottom }]} importantForAccessibility={under}>
         <Button
@@ -602,6 +681,7 @@ export function GroupDetailScreen({
           fmt={fmt}
           direct={direct.length}
           simple={simple.length}
+          simplified={data.simplifyDebts}
         />
         <Button label="Got it" variant="primary" onPress={() => setOver(null)} />
       </Dialog>
@@ -652,6 +732,47 @@ function CoverStatusBar({ tell }: { tell: React.MutableRefObject<((over: boolean
     };
   }, [tell]);
   return <StatusBar style={over || dark ? 'light' : 'dark'} />;
+}
+
+/**
+ * The tabs, held at the top while the page scrolls under them, so the other
+ * one is a tap away from anywhere in a long list. It keeps its own state, as
+ * CoverStatusBar does.
+ */
+function PinnedTabs({
+  tell,
+  importantForAccessibility,
+  children,
+}: {
+  tell: React.MutableRefObject<((pinned: boolean) => void) | null>;
+  importantForAccessibility: 'auto' | 'no-hide-descendants';
+  children: React.ReactNode;
+}) {
+  const s = useStyles();
+  const insets = useSafeAreaInsets();
+  const [pinned, setPinned] = useState(false);
+  useEffect(() => {
+    tell.current = setPinned;
+    return () => {
+      tell.current = null;
+    };
+  }, [tell]);
+  if (!pinned) return null;
+  return (
+    <View style={[s.pinned, { paddingTop: insets.top }]} importantForAccessibility={importantForAccessibility}>
+      {children}
+    </View>
+  );
+}
+
+/** To the group's full history. */
+function SeeAll({ onPress }: { onPress: () => void }) {
+  const s = useStyles();
+  return (
+    <Pressable onPress={onPress} accessibilityRole="link" accessibilityLabel="See all activity" style={s.linkBtn}>
+      <Text style={s.link}>See all</Text>
+    </Pressable>
+  );
 }
 
 /**
@@ -896,6 +1017,7 @@ function Activity({
   nameOf,
   fmt,
   onOpen,
+  onSeeAll,
 }: {
   expenses: Expense[];
   /** Expenses this device has saved that the server hasn't confirmed yet. */
@@ -904,6 +1026,7 @@ function Activity({
   nameOf: (id: string) => string;
   fmt: (minor: number) => string;
   onOpen: (expense: Expense) => void;
+  onSeeAll: () => void;
 }) {
   const color = useColors();
   const s = useStyles();
@@ -926,12 +1049,15 @@ function Activity({
   }
   return (
     <View style={{ gap: space.md + 2 }}>
-      {days.map((day) => (
+      {days.map((day, d) => (
         <View key={day.key} style={{ gap: space.sm }}>
-          <Text style={s.dayLabel}>
-            {day.label}
-            {day.date ? <Text style={s.dayDate}> {day.date}</Text> : null}
-          </Text>
+          <View style={d === 0 ? s.firstDay : null}>
+            <Text style={s.dayLabel}>
+              {day.label}
+              {day.date ? <Text style={s.dayDate}> {day.date}</Text> : null}
+            </Text>
+            {d === 0 && <SeeAll onPress={onSeeAll} />}
+          </View>
           <View style={s.listCard}>
             {day.items.map((expense, i) => {
               const mine = expense.parts.find((p) => p.memberId === myMemberId)?.amount ?? 0;
@@ -1080,6 +1206,7 @@ function WhyPayments({
   fmt,
   direct,
   simple,
+  simplified,
 }: {
   members: Member[];
   myMemberId: string | null;
@@ -1087,17 +1214,20 @@ function WhyPayments({
   fmt: (minor: number) => string;
   direct: number;
   simple: number;
+  /** Whether the group simplifies its debts now. If not, this says where it's turned on. */
+  simplified: boolean;
 }) {
   const s = useStyles();
   const rows = members.filter((m) => (nets.get(m.id) ?? 0) !== 0);
   return (
     <View style={{ gap: space.md }}>
       <Text style={s.whyBody}>
-        Simplify debts only changes who pays whom. Each person’s total stays exactly the same:
+        Simplify debts{simplified ? '' : ', under Manage,'} only changes who pays whom. Each person’s total stays exactly
+        the same:
       </Text>
       <View style={s.table}>
         <View style={[s.tableRow, s.tableHead]}>
-          <Text style={[s.tableCell, s.tableHeadText, { flex: 1.3 }]}>Person</Text>
+          <Text style={[s.tableCell, s.tableHeadText, { flex: 1.1 }]}>Person</Text>
           <Text style={[s.tableCell, s.tableHeadText, s.right]}>As spent</Text>
           <Text style={[s.tableCell, s.tableHeadText, s.right]}>Simplified</Text>
         </View>
@@ -1107,14 +1237,14 @@ function WhyPayments({
           const who = `${you ? 'You' : m.displayName} ${net > 0 ? (you ? 'get back' : 'gets back') : you ? 'pay' : 'pays'}`;
           return (
             <View key={m.id} style={s.tableRow}>
-              <Text style={[s.tableCell, { flex: 1.3 }]}>{who}</Text>
+              <Text style={[s.tableCell, { flex: 1.1 }]}>{who}</Text>
               <Text style={[s.tableCell, s.tableNum]}>{fmt(Math.abs(net))}</Text>
               <Text style={[s.tableCell, s.tableNum]}>{fmt(Math.abs(net))}</Text>
             </View>
           );
         })}
         <View style={s.tableRow}>
-          <Text style={[s.tableCell, s.tableStrong, { flex: 1.3 }]}>Payments</Text>
+          <Text style={[s.tableCell, s.tableStrong, { flex: 1.1 }]}>Payments</Text>
           <Text style={[s.tableCell, s.tableStrong, s.tableNum]}>{direct}</Text>
           <Text style={[s.tableCell, s.tableStrong, s.tableNum]}>{simple}</Text>
         </View>
@@ -1849,6 +1979,7 @@ const useStyles = makeStyles((color) => ({
     paddingBottom: space.xl,
     gap: space.lg,
   },
+  above: { gap: space.lg },
   standing: { gap: 2 },
   standingTitle: { fontSize: 15, fontWeight: '600', color: color.ink },
   standingAmount: { ...type.amountLg, fontSize: 26 },
@@ -1863,19 +1994,29 @@ const useStyles = makeStyles((color) => ({
     borderColor: color.line,
     ...shadow,
   },
-  // The title alone, at the height it had beside the switch that used to be here.
-  cardHead: {
+  square: { alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, paddingVertical: space.xl },
+  squareMark: {
+    width: 44,
+    height: 44,
+    borderRadius: 999,
+    alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: space.lg,
-    minHeight: 52,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: color.line,
+    backgroundColor: color.surfaceSunken,
   },
-  cardTitle: { fontSize: 15, fontWeight: '600', color: color.ink },
-  squareLine: { paddingHorizontal: space.lg, paddingVertical: space.md },
-  squareText: { ...type.body, color: color.inkMuted },
-  cardFoot: { paddingHorizontal: space.lg, paddingTop: space.sm + 2, paddingBottom: space.xs, gap: 2 },
-  promise: { fontSize: 13, lineHeight: 19, color: color.inkMuted },
+  squareText: { ...type.body, color: color.inkMuted, textAlign: 'center' },
+  // One line; the link goes under when the phone's text is too large for both.
+  cardFoot: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    columnGap: space.md,
+    paddingLeft: space.lg,
+    // The buttons' edge, in the rows above.
+    paddingRight: space.md,
+    paddingVertical: 2,
+  },
+  how: { fontSize: 13, color: color.inkMuted },
   linkBtn: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },
   link: { fontSize: 14, fontWeight: '600', color: color.accent },
 
@@ -1893,10 +2034,29 @@ const useStyles = makeStyles((color) => ({
   rowNote: { ...type.caption, color: color.inkMuted, marginLeft: space.lg + 32 + space.sm + 2, marginBottom: space.sm },
   pair: { flexDirection: 'row', gap: space.sm },
 
+  // Android's and the web's tabs run the width of the page; an iPhone's keep its margins.
+  tabs: { marginTop: TABS_GAP - space.lg, ...(Platform.OS !== 'ios' && { marginHorizontal: -(space.lg + 4) }) },
+  panel: { gap: space.lg },
+  pinned: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: color.paper,
+    ...(Platform.OS === 'ios' && {
+      paddingHorizontal: space.lg + 4,
+      paddingBottom: space.sm,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: color.line,
+    }),
+  },
+
   activityHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   h2: { fontSize: 16, fontWeight: '700', color: color.ink },
   h3: { fontSize: 15, fontWeight: '700', color: color.ink },
   emptyLine: { ...type.body, color: color.inkMuted },
+  // As tall as its link has to be to tap, less what that adds over and under the words.
+  firstDay: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: -space.md, marginBottom: -space.sm },
   dayLabel: { fontSize: 13, fontWeight: '700', color: color.ink },
   dayDate: { fontWeight: '400', color: color.inkFaint },
   listCard: {
@@ -1909,7 +2069,7 @@ const useStyles = makeStyles((color) => ({
   },
   expenseRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md, paddingHorizontal: space.md + 2 },
   rowLine: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.line },
-  unsavedCard: { borderColor: color.danger, marginBottom: space.md + 2 },
+  unsavedCard: { borderColor: color.danger },
   unsavedRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingVertical: space.md, paddingHorizontal: space.md + 2 },
   unsavedNote: { ...type.caption, color: color.danger },
   expenseTile: {
@@ -1945,6 +2105,8 @@ const useStyles = makeStyles((color) => ({
   table: { borderWidth: StyleSheet.hairlineWidth, borderColor: color.line, borderRadius: radius.md + 2, overflow: 'hidden' },
   tableRow: {
     flexDirection: 'row',
+    // Two amounts in rials fill their columns.
+    columnGap: space.sm,
     paddingHorizontal: space.md + 2,
     paddingVertical: space.sm + 2,
     borderTopWidth: StyleSheet.hairlineWidth,
@@ -1953,7 +2115,7 @@ const useStyles = makeStyles((color) => ({
   tableHead: { backgroundColor: color.surfaceSunken, borderTopWidth: 0 },
   tableHeadText: { fontSize: 12, fontWeight: '600', color: color.inkMuted },
   tableCell: { flex: 1, fontSize: 14, color: color.ink },
-  tableNum: { textAlign: 'right', fontFamily: type.amountSm.fontFamily, fontVariant: type.amountSm.fontVariant },
+  tableNum: { textAlign: 'right', fontSize: 13, fontFamily: type.amountSm.fontFamily, fontVariant: type.amountSm.fontVariant },
   right: { textAlign: 'right' },
   tableStrong: { fontWeight: '600' },
 

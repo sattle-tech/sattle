@@ -25,6 +25,7 @@ import {
   openManage,
   screenText,
   section,
+  seeAll,
   sheet,
   waitForSettled,
 } from '../src/actions';
@@ -34,16 +35,20 @@ import { countdownOf, duo, enter, intoGroup } from '../src/settle.helpers';
 
 const PREIMAGE = /^[0-9a-f]{64}$/;
 
-test.describe('who pays whom, on the group screen', () => {
+test.describe('Settle up, on the group screen', () => {
   test('says everyone’s square when nothing is owed, with Add expense and See all still there', async ({ api, device }) => {
     const { a, groupName } = await duo(api, device, {
       spends: [{ description: 'Cabs', amount: 60_000, paidBy: 'Yash', between: ['Yash'] }],
     });
     await intoGroup(a, groupName);
-    await expect(a.page.getByText('Everyone’s square. Nothing to pay.', { exact: true })).toBeVisible();
-    await expect(a.page.getByText('All square', { exact: true })).toBeVisible();
-    await expect(button(a.page, 'Add expense')).toBeVisible();
+    // With nothing to settle, it opens on what was spent.
+    await expect(a.page.getByRole('tab', { name: 'Activity', exact: true })).toHaveAttribute('aria-selected', 'true');
     await expect(button(a.page, 'See all')).toBeVisible();
+    await expect(a.page.getByText('All square', { exact: true })).toBeVisible();
+    await groupTab(a.page, 'Settle up');
+    await expect(a.page.getByText('Everyone’s square. Nothing to pay.', { exact: true })).toBeVisible();
+    await expect(button(a.page, 'Why these payments?')).toHaveCount(0);
+    await expect(button(a.page, 'Add expense')).toBeVisible();
   });
 
   test('shows what each side owes, from both devices', async ({ api, device }) => {
@@ -135,7 +140,7 @@ test.describe('paying someone who has joined, over Lightning', () => {
     await button(a.page, 'Pay with Lightning').click();
     await waitForSettled(a.page);
 
-    await button(a.page, 'See all').click();
+    await seeAll(a.page);
     await expect(a.page.getByText('History', { exact: true })).toBeVisible();
     const row = a.page.getByText('Yash paid Priya', { exact: true });
     await expect(row).toBeVisible();
@@ -362,7 +367,7 @@ test.describe('someone who hasn’t joined: the blocked sheet', () => {
     const [settlement] = await yash.api.settlements(group.id);
     expect(settlement).toMatchObject({ rail: 'manual', status: 'manually_confirmed', amount: 25_000, note: 'Settled outside the app' });
     await groupTab(yash.page, 'Settle up');
-    await button(yash.page, 'See all').click();
+    await seeAll(yash.page);
     await expect(yash.page.getByText('Yash settled with Aman')).toBeVisible();
     await expect(yash.page.getByText(/^Marked as settled by Yash · /)).toBeVisible();
   });
@@ -395,7 +400,7 @@ test.describe('the payee’s side', () => {
     const settlements = await a.api.settlements(group.id);
     expect(settlements).toHaveLength(1);
     expect(settlements[0]).toMatchObject({ rail: 'manual', status: 'manually_confirmed' });
-    await button(b.page, 'See all').click();
+    await seeAll(b.page);
     await expect(b.page.getByText('Yash settled with Priya')).toBeVisible();
     await expect(b.page.getByText(/^Marked as settled by Priya · /)).toBeVisible();
     await b.page.getByText('Yash settled with Priya').click();
@@ -424,7 +429,7 @@ test.describe('anyone else in the group', () => {
     const [settlement] = await a.api.settlements(group.id);
     expect(settlement).toMatchObject({ rail: 'manual', status: 'manually_confirmed', amount: 30_000 });
     await intoGroup(b, groupName, 'Settle up');
-    await button(b.page, 'See all').click();
+    await seeAll(b.page);
     await expect(b.page.getByText('Yash settled with Priya')).toBeVisible();
     await expect(b.page.getByText(/^Marked as settled by Yash · /)).toBeVisible();
   });
@@ -452,7 +457,7 @@ test.describe('anyone else in the group', () => {
     await expect(a.page.getByText('Everyone’s square. Nothing to pay.', { exact: true })).toBeVisible();
 
     await intoGroup(b, groupName, 'Settle up');
-    await button(b.page, 'See all').click();
+    await seeAll(b.page);
     await expect(b.page.getByText('Aman settled with Priya')).toBeVisible();
     await expect(b.page.getByText(/^Marked as settled by Yash · /)).toBeVisible();
   });
@@ -592,7 +597,7 @@ test.describe('a group kept in bitcoin', () => {
     expect(settlement).toMatchObject({ currency: 'BTC', amount: 5_000, status: 'confirmed' });
     expect(settlement.quote).toMatchObject({ amountSat: 5_000, rateFiatPerBtc: 1, feeSat: 15 });
 
-    await button(a.page, 'See all').click();
+    await seeAll(a.page);
     await a.page.getByText('Yash paid Priya').click();
     await expect(a.page.getByText('Sent', { exact: true })).toBeHidden();
     await expect(a.page.getByText('Exchange rate')).toBeHidden();

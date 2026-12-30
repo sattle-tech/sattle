@@ -4,8 +4,9 @@
  *
  * The headline number is the user's net position across every group, which
  * is the one thing people open this kind of app to check, on the accent wash
- * so it's the first thing seen. Under it, what's owed each way. Rupees and
- * sats don't add up to one number, so someone with groups in both gets one each.
+ * so it's the first thing seen. Rupees and sats don't add up to one number, so
+ * someone with groups in both gets one each, side by side. What's owed each way
+ * is on the groups' own rows below.
  *
  * Each group's tile is its cover colour (coverFor) with its first letter, the
  * same colour its own screen opens on. With no groups yet, the list is
@@ -87,15 +88,11 @@ export function GroupsListScreen({
 
   // Net position per currency, over the groups where something has been spent. In the order
   // the app lists currencies everywhere else, not the order the groups happen to come in.
-  const totals = new Map<string, { net: number; owed: number; owe: number }>();
+  const totals = new Map<string, number>();
   for (const currency of new Set([...SUPPORTED_CURRENCIES, ...(data ?? []).map((r) => r.group.currency)])) {
     const spent = (data ?? []).filter((r) => r.group.currency === currency && r.expenseCount > 0);
     if (spent.length === 0) continue;
-    totals.set(currency, {
-      net: spent.reduce((sum, r) => sum + r.net, 0),
-      owed: spent.reduce((sum, r) => sum + Math.max(r.net, 0), 0),
-      owe: spent.reduce((sum, r) => sum + Math.max(-r.net, 0), 0),
-    });
+    totals.set(currency, spent.reduce((sum, r) => sum + r.net, 0));
   }
   const noGroups = data?.length === 0 && !asked?.length;
 
@@ -112,22 +109,16 @@ export function GroupsListScreen({
             <Text style={[s.nothingYet, s.strong]}>Nothing to settle yet.</Text>
           </>
         ) : (
-          [...totals].map(([currency, t], i) => (
-            <View key={currency} style={[{ gap: space.xs }, i > 0 && s.balanceNext]}>
-              <Text style={[s.direction, { color: t.net > 0 ? color.owed : t.net < 0 ? color.owe : color.inkMuted }]}>
-                {t.net > 0 ? 'You’re owed' : t.net < 0 ? 'You owe' : 'All square'}
-              </Text>
-              {t.net !== 0 && <Amount minor={t.net} currency={currency} size="lg" net />}
-              <View style={s.split}>
-                <Text style={s.splitText}>
-                  Owed to you <Text style={s.splitAmount}>{formatAmount(t.owed, currency)}</Text>
+          <View style={s.totals}>
+            {[...totals].map(([currency, net]) => (
+              <View key={currency} style={s.total}>
+                <Text style={[s.direction, { color: net > 0 ? color.owed : net < 0 ? color.owe : color.inkMuted }]}>
+                  {net > 0 ? 'You’re owed' : net < 0 ? 'You owe' : 'All square'}
                 </Text>
-                <Text style={s.splitText}>
-                  You owe <Text style={s.splitAmount}>{formatAmount(t.owe, currency)}</Text>
-                </Text>
+                {net !== 0 && <Amount minor={net} currency={currency} size="lg" net />}
               </View>
-            </View>
-          ))
+            ))}
+          </View>
         )}
       </View>
 
@@ -352,22 +343,14 @@ const useStyles = makeStyles((color) => ({
     gap: space.xs,
   },
   balanceLabel: { ...type.label, color: color.inkMuted },
-  balanceNext: { marginTop: space.md, paddingTop: space.md, borderTopWidth: 1, borderTopColor: color.line },
+  // Each as wide as its own amount: ones too long to share a line go under each other, and one
+  // too long for the card wraps inside it.
+  totals: { flexDirection: 'row', flexWrap: 'wrap', columnGap: space.xxl, rowGap: space.md },
+  total: { flexShrink: 1, gap: space.xs },
   direction: { ...type.heading },
   big: { ...type.amountLg },
   nothingYet: { ...type.body, color: color.inkMuted },
   strong: { fontWeight: '600', color: color.ink },
-  split: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: space.lg,
-    marginTop: space.sm,
-    paddingTop: space.sm,
-    borderTopWidth: 1,
-    borderTopColor: color.line,
-  },
-  splitText: { ...type.label, color: color.inkMuted },
-  splitAmount: { fontFamily: type.amountSm.fontFamily, fontVariant: type.amountSm.fontVariant, color: color.ink },
   groupsHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 },
   groupsTitle: { ...type.heading, color: color.ink },
   link: { minHeight: 44, justifyContent: 'center' },

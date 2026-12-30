@@ -11,7 +11,7 @@
 import type { Page } from '@playwright/test';
 import type { Settlement } from '@sattle/core';
 
-import { ancestor, button, clipboard, groupTab, openGroup, tokenOf } from '../src/actions';
+import { ancestor, button, clipboard, groupTab, openGroup, seeAll, tokenOf } from '../src/actions';
 import { expect, test } from '../src/fixtures';
 import { groupWhereGhostOwesMe, openPayPage } from '../src/links.helpers';
 
@@ -107,7 +107,7 @@ test.describe('The pay page', () => {
     await expect(yash.page.getByText('All square', { exact: true })).toBeVisible();
     await groupTab(yash.page, 'Settle up');
     await expect(yash.page.getByText('Everyone’s square. Nothing to pay.', { exact: true })).toBeVisible();
-    await button(yash.page, 'See all').click();
+    await seeAll(yash.page);
     await expect(yash.page.getByText('Om paid Yash', { exact: true })).toBeVisible();
     await expect(yash.page.getByText(/^Paid over Lightning · /)).toBeVisible();
   });

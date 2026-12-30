@@ -41,7 +41,7 @@ export function expectDisabled(where: Page | Locator, label?: string) {
 export const section = (where: Page | Locator, label: string) => ancestor(where.getByText(label, { exact: true }), 1);
 
 /**
- * A debt in Who pays whom on the group screen, with what's under it (a UPI
+ * A debt on a group's Settle up tab, with what's under it (a UPI
  * payment to answer, Mark as settled), from its line: "You pay Priya",
  * "Priya pays you", "Aman pays Riya". Debt > row > line, so two up.
  */
@@ -56,7 +56,8 @@ export const memberRow = (page: Page, nameAsShown: string) => ancestor(page.getB
  * under Account) this backs out until it shows.
  */
 export async function tab(page: Page, name: 'Groups' | 'Activity' | 'Account') {
-  const bar = page.getByRole('tablist');
+  // Not a group's own two tabs.
+  const bar = page.getByRole('tablist').filter({ has: page.getByRole('tab', { name: 'Account', exact: true }) });
   for (let tries = 0; tries < 5; tries++) {
     const shown = await bar.waitFor({ state: 'visible', timeout: tries === 0 ? 3_000 : 1_500 }).then(
       () => true,
@@ -108,17 +109,28 @@ export async function openPeople(page: Page) {
 }
 
 /**
- * Where a group's old tabs went. Members is in Add people; what Expenses and
- * Settle up held, the activity and who pays whom, is on the group screen
- * itself, so going to either just leaves Add people if it's up.
+ * What a group's screen holds: its two tabs, the expenses under Activity and
+ * who pays whom under Settle up, and the members, in Add people. Leaves Add
+ * people if it's up. A group with nothing spent in it has no tabs yet.
  */
 export async function groupTab(page: Page, name: 'Expenses' | 'Members' | 'Settle up') {
   const up = await page.getByText('Share the group link', { exact: true }).isVisible();
   if (name === 'Members') {
     if (!up) await openPeople(page);
-  } else if (up) {
-    await closePeople(page);
+    return;
   }
+  if (up) await closePeople(page);
+  // The last is the one in reach: scrolled down, the tabs are at the top of the screen as well.
+  const it = page.getByRole('tab', { name: name === 'Expenses' ? 'Activity' : 'Settle up', exact: true }).last();
+  await it.click();
+  await expect(it).toHaveAttribute('aria-selected', 'true');
+}
+
+/** From a group's screen to its history: See all, under Activity. With nothing spent, it's there without the tabs. */
+export async function seeAll(page: Page) {
+  await expect(groupHeader(page)).toBeVisible();
+  if (await page.getByRole('tab', { name: 'Activity', exact: true }).count()) await groupTab(page, 'Expenses');
+  await button(page, 'See all').click();
 }
 
 /**

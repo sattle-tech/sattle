@@ -30,7 +30,7 @@ import { AddExpenseScreen, type ExpenseStart } from './AddExpenseScreen';
 import { useHistoryDepth } from './backNavigation';
 import { FaqScreen } from './FaqScreen';
 import { GetPaidSheet, useAskToGetPaid } from './GetPaidSheet';
-import { GroupDetailScreen } from './GroupDetailScreen';
+import { GroupDetailScreen, type GroupTab } from './GroupDetailScreen';
 import { GroupGuestScreen } from './GroupGuestScreen';
 import { GroupSettingsScreen } from './GroupSettingsScreen';
 import { GroupsListScreen } from './GroupsListScreen';
@@ -56,8 +56,11 @@ type Route =
   | { name: 'groups' }
   /** `example`: a name of the kind picked on Home, suggested in the name field. `then`: what it's being made for. */
   | { name: 'newGroup'; example?: string; then?: Ask }
-  /** `from`: opened from Activity, which is where back goes. `scan`: to scan a bill in it at once, or read one that was shared. */
-  | { name: 'group'; groupId: string; from?: 'activity'; scan?: ScanAsk }
+  /**
+   * `from`: opened from Activity, which is where back goes. `tab`: the one to open on.
+   * `scan`: to scan a bill in it at once, or read one that was shared.
+   */
+  | { name: 'group'; groupId: string; from?: 'activity'; tab?: GroupTab; scan?: ScanAsk }
   | ({
       name: 'addExpense';
       groupId: string;
@@ -283,13 +286,16 @@ function Navigator({
   }, []);
 
   // Where the open group was reached from. Its own screens (an expense, History, Manage) lead back
-  // to it, and from there Back still goes where it came from: Activity, or the groups list.
-  const groupFrom = useRef<{ groupId: string; from?: 'activity' } | null>(null);
+  // to it, on the tab it was left on, and from there Back still goes where it came from: Activity,
+  // or the groups list.
+  const groupFrom = useRef<{ groupId: string; from?: 'activity'; tab?: GroupTab } | null>(null);
   useEffect(() => {
-    if (route.name === 'group') groupFrom.current = { groupId: route.groupId, from: route.from };
+    if (route.name === 'group') groupFrom.current = { groupId: route.groupId, from: route.from, tab: route.tab };
   }, [route]);
-  const backToGroup = (groupId: string) =>
-    setRoute({ name: 'group', groupId, from: groupFrom.current?.groupId === groupId ? groupFrom.current.from : undefined });
+  const backToGroup = (groupId: string, tab?: GroupTab) => {
+    const was = groupFrom.current?.groupId === groupId ? groupFrom.current : undefined;
+    setRoute({ name: 'group', groupId, from: was?.from, tab: tab ?? was?.tab });
+  };
 
   const body = (() => {
     switch (route.name) {
@@ -308,7 +314,7 @@ function Navigator({
             // A second link starts over.
             key={route.token}
             token={route.token}
-            // Already in it: the group, where who pays whom is near the top.
+            // Already in it: the group, which opens on who pays whom while anything is owed.
             onIn={(groupId) => {
               onSharedDone?.();
               setRoute({ name: 'group', groupId });
@@ -373,6 +379,10 @@ function Navigator({
           <GroupDetailScreen
             key={route.groupId}
             groupId={route.groupId}
+            tab={route.tab}
+            onTab={(tab) => {
+              if (groupFrom.current) groupFrom.current.tab = tab;
+            }}
             scan={route.scan}
             asked={asked !== null}
             covered={settling !== null}
@@ -469,15 +479,16 @@ function Navigator({
               guard();
               backToGroup(route.groupId);
             }}
+            // To where it's listed, whichever tab it was added from.
             onAdded={() => {
               guard();
-              backToGroup(route.groupId);
+              backToGroup(route.groupId, 'activity');
             }}
           />
         );
 
       case 'activity':
-        return <ActivityScreen onOpenGroup={(groupId) => setRoute({ name: 'group', groupId, from: 'activity' })} />;
+        return <ActivityScreen onOpenGroup={(groupId) => setRoute({ name: 'group', groupId, from: 'activity', tab: 'activity' })} />;
 
       case 'faq':
         return <FaqScreen ways={route.ways} onBack={() => setRoute({ name: 'account' })} />;

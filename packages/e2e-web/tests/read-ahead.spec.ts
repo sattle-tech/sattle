@@ -181,7 +181,7 @@ test.describe('joining, with an account already on the device', () => {
     await button(priya.page, 'Join as Priya').click();
 
     await expect(groupHeader(priya.page)).toBeVisible();
-    await expect(priya.page.getByText('Dinner', { exact: true })).toBeVisible();
+    await expect(priya.page.getByRole('tab', { name: 'Settle up', exact: true })).toBeVisible();
     await expect(priya.page.getByText('You owe', { exact: false }).first()).toBeVisible();
     expect(await priya.page.evaluate(() => (window as unknown as { sawLoading: boolean }).sawLoading)).toBe(false);
   });

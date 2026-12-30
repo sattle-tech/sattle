@@ -9,7 +9,21 @@
 
 import type { Page } from '@playwright/test';
 
-import { accountPage, back, button, createGroup, expectDisabled, expenseForm, goToGroup, groupHeader, joinAs, makeAccount, openGroup, skipTour } from '../src/actions';
+import {
+  accountPage,
+  back,
+  button,
+  createGroup,
+  expectDisabled,
+  expenseForm,
+  goToGroup,
+  groupHeader,
+  groupTab,
+  joinAs,
+  makeAccount,
+  openGroup,
+  skipTour,
+} from '../src/actions';
 import { TIPS_SEEN, expect, test, type DeviceOptions, type Person } from '../src/fixtures';
 import { fetched, looks, pictureRead, share, showCode, taken, takePhoto } from '../src/scanner';
 import { startFromWidget } from '../src/widgets';
@@ -159,6 +173,7 @@ test.describe('The camera', () => {
       parts: [{ memberId: idOf('Yash') }, { memberId: idOf('Bob') }],
     });
     await goToGroup(yash.page, 'Trip');
+    await groupTab(yash.page, 'Expenses');
     await yash.page.getByText('Dinner', { exact: true }).click();
     await expect(yash.page.getByText('Only Bob can change this, because they paid it.')).toBeVisible();
     await expect(button(yash.page, 'Split by item')).toHaveCount(0);

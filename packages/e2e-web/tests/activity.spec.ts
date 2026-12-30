@@ -5,7 +5,7 @@
  * bar Activity sits on, which is only on the three tabs.
  */
 
-import { ancestor, back, button, expenseForm, groupHeader, openGroup, saveExpense, tab } from '../src/actions';
+import { ancestor, back, button, expenseForm, groupHeader, openGroup, saveExpense, seeAll, tab } from '../src/actions';
 import { expect, test } from '../src/fixtures';
 
 test.describe('Activity', () => {
@@ -55,8 +55,12 @@ test.describe('Activity', () => {
     await page.getByText('Dinner', { exact: true }).click();
 
     await expect(groupHeader(page)).toBeVisible();
-    await expect(page.getByRole('tablist')).toHaveCount(0);
+    await expect(page.getByRole('tab', { name: 'Account', exact: true })).toHaveCount(0);
+    // The group's own Activity, though something is owed in it.
+    await expect(page.getByRole('tab', { name: 'Activity', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByText('Dinner', { exact: true })).toBeVisible();
     await back(page);
+    await expect(page.getByRole('tab', { name: 'Account', exact: true })).toBeVisible();
     await expect(page.getByRole('tab', { name: 'Activity', exact: true })).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByText('Dinner', { exact: true })).toBeVisible();
   });
@@ -137,7 +141,7 @@ test.describe('Activity', () => {
 
     // History, and Manage.
     await fromActivity();
-    await button(page, 'See all').click();
+    await seeAll(page);
     await expect(page.getByText('History', { exact: true }).first()).toBeVisible();
     await back(page);
     await groupHeader(page).click();
@@ -165,7 +169,7 @@ test.describe('Activity', () => {
 
     await tab(page, 'Groups');
     await openGroup(page, 'Goa 2026');
-    await button(page, 'See all').click();
+    await seeAll(page);
     await expect(page.getByText('Yash renamed the group to “Goa 2026”', { exact: true })).toBeVisible();
     await expect(page.getByText('Yash turned off Simplify debts', { exact: true })).toBeVisible();
     await expect(page.getByText('Dinner', { exact: true })).toBeVisible();

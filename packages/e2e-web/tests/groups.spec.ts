@@ -27,6 +27,8 @@ import {
   saveExpense,
   section,
 } from '../src/actions';
+import type { Page } from '@playwright/test';
+
 import { expect, test } from '../src/fixtures';
 
 test.describe('New group', () => {
@@ -138,7 +140,7 @@ test.describe('New group', () => {
     await expect(page.getByText('No expenses yet')).toBeVisible();
     await expect(page.getByText('Add the first one and you’ll see who owes what.')).toBeVisible();
     await expect(page.getByText('Nothing yet. Add the first one below.')).toBeVisible();
-    await expect(page.getByText('Who pays whom', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('tab')).toHaveCount(0);
     // The link is a tap away, under Add people.
     expect(await inviteLink(page)).toMatch(/\/g\/[A-Za-z0-9_-]+$/);
     await back(page);
@@ -195,7 +197,7 @@ test.describe('Groups list', () => {
     await page.goto('/');
     // Owed ₹200 in one, owing ₹100 in the other: ₹100 owed in all.
     await expect(page.getByText('You’re owed', { exact: true })).toBeVisible();
-    await expect(page.getByText('₹100', { exact: true })).toHaveCount(3); // the headline, you owe, and Flat 4B's row
+    await expect(page.getByText('₹100', { exact: true })).toHaveCount(2); // the headline and Flat 4B's row
     const goa = ancestor(page.getByText('Goa trip', { exact: true }), 2);
     await expect(goa.getByText('you’re owed')).toBeVisible();
     await expect(goa.getByText('₹200')).toBeVisible();
@@ -226,6 +228,31 @@ test.describe('Groups list', () => {
     // Rupees first, as everywhere in the app.
     const amounts = await page.getByText(/^(₹150|500 sats)$/).allTextContents();
     expect(amounts.indexOf('₹150')).toBeLessThan(amounts.indexOf('500 sats'));
+    // Side by side, each said once: what's owed each way isn't spelled out under it.
+    const [rupees, sats] = [await labels.nth(0).boundingBox(), await labels.nth(1).boundingBox()];
+    expect(sats!.y).toBe(rupees!.y);
+    expect(sats!.x).toBeGreaterThan(rupees!.x + rupees!.width);
+    await expect(page.getByText(/^Owed to you/)).toHaveCount(0);
+  });
+
+  test('totals too long to share a line go under each other', async ({ person }) => {
+    const yash = await person('Yash');
+    const { page } = yash;
+    for (const [name, currency] of [['Goa trip', 'INR'], ['Sats trip', 'BTC']] as const) {
+      await yash.api.seedGroup({
+        name,
+        people: ['Aman'],
+        currency,
+        spends: [{ description: 'Villa', amount: 246_913_578, paidBy: 'Yash' }],
+      });
+    }
+    await page.setViewportSize({ width: 320, height: 700 });
+    await page.goto('/');
+    const rupees = await page.getByText('₹12,34,567.89', { exact: true }).first().boundingBox();
+    const sats = await page.getByText('123,456,789 sats', { exact: true }).first().boundingBox();
+    expect(sats!.y).toBeGreaterThan(rupees!.y + rupees!.height);
+    expect(sats!.x).toBe(rupees!.x);
+    expect(sats!.x + sats!.width).toBeLessThanOrEqual(320);
   });
 
   test('a group that has been settled reads as settled', async ({ person }) => {
@@ -244,6 +271,7 @@ test.describe('Groups list', () => {
     await expect(row.getByText('you owe')).toHaveCount(0);
     await openGroup(page, 'Flat 4B');
     await expect(page.getByText('All square', { exact: true })).toBeVisible();
+    await groupTab(page, 'Settle up');
     await expect(page.getByText('Everyone’s square. Nothing to pay.', { exact: true })).toBeVisible();
     await groupTab(page, 'Members');
     await expect(memberRow(page, 'Priya').getByText('settled', { exact: true })).toBeVisible();
@@ -374,6 +402,102 @@ test.describe('Members', () => {
   });
 });
 
+test.describe('A group’s two tabs', () => {
+  const top = async (page: Page, name: string) => (await page.getByRole('tab', { name, exact: true }).last().boundingBox())!.y;
+  const picked = (page: Page, name: string) =>
+    expect(page.getByRole('tab', { name, exact: true }).last()).toHaveAttribute('aria-selected', 'true');
+
+  test('open on Settle up while anything is owed, with how it’s worked out on one line', async ({ person }) => {
+    const yash = await person('Yash');
+    const { page } = yash;
+    await yash.api.seedGroup({ name: 'Trip', people: ['Bob'], simplifyDebts: true, spends: [{ description: 'Villa', amount: 30_000, paidBy: 'Yash' }] });
+    await goToGroup(page, 'Trip');
+    await picked(page, 'Settle up');
+    await expect(debtCard(page, 'Bob pays you')).toBeVisible();
+    await expect(page.getByText('Villa', { exact: true })).toHaveCount(0);
+    const [how, why] = [page.getByText('Simplified', { exact: true }), button(page, 'Why these payments?')];
+    const [a, b] = [(await how.boundingBox())!, (await why.boundingBox())!];
+    expect(Math.abs(a.y + a.height / 2 - (b.y + b.height / 2))).toBeLessThan(3);
+    await why.click();
+    await expect(page.getByText(/Each person’s total stays exactly/)).toBeVisible();
+    await button(page, 'Got it').click();
+
+    await groupTab(page, 'Expenses');
+    await expect(page.getByText('Villa', { exact: true })).toBeVisible();
+    await expect(page.getByText('Bob pays you', { exact: true })).toHaveCount(0);
+  });
+
+  test('stay as they were left behind an expense, and a new expense is shown where it’s listed', async ({ person }) => {
+    const yash = await person('Yash');
+    const { page } = yash;
+    await yash.api.seedGroup({ name: 'Trip', people: ['Bob'], spends: [{ description: 'Villa', amount: 30_000, paidBy: 'Yash' }] });
+    await goToGroup(page, 'Trip');
+    await groupTab(page, 'Expenses');
+    await page.getByText('Villa', { exact: true }).click();
+    await expect(page.getByText('Edit expense in', { exact: true })).toBeVisible();
+    await back(page);
+    await picked(page, 'Activity');
+
+    await groupTab(page, 'Settle up');
+    await openManage(page);
+    await back(page);
+    await picked(page, 'Settle up');
+    await addExpense(page, { description: 'Cab', amount: '100' });
+    await picked(page, 'Activity');
+    await expect(page.getByText('Cab', { exact: true })).toBeVisible();
+
+    // Opened again from the list, it's back to what's owed.
+    await goToGroup(page, 'Trip');
+    await picked(page, 'Settle up');
+  });
+
+  test('stay in reach down a long list, and where they are when the other is picked', async ({ person }) => {
+    const yash = await person('Yash');
+    const { page } = yash;
+    await yash.api.seedGroup({
+      name: 'Trip',
+      people: ['Bob'],
+      spends: Array.from({ length: 15 }, (_, i) => ({ description: `Meal ${i + 1}`, amount: 10_000, paidBy: 'Yash' })),
+    });
+    await page.setViewportSize({ width: 390, height: 700 });
+    await goToGroup(page, 'Trip');
+    await groupTab(page, 'Expenses');
+    expect(await top(page, 'Activity')).toBeGreaterThan(100);
+    await page.getByText('Meal 1', { exact: true }).scrollIntoViewIfNeeded();
+    await expect.poll(() => top(page, 'Activity')).toBeLessThan(2);
+
+    // One debt is far shorter than the list was, and the tabs don't drop back down the page.
+    await groupTab(page, 'Settle up');
+    await expect(debtCard(page, 'Bob pays you')).toBeInViewport();
+    expect(await top(page, 'Settle up')).toBeLessThan(2);
+    await groupTab(page, 'Expenses');
+    await expect(page.getByText('Meal 15', { exact: true })).toBeInViewport();
+    expect(await top(page, 'Activity')).toBeLessThan(2);
+  });
+
+  test('both show an expense that didn’t save', async ({ person }) => {
+    const yash = await person('Yash');
+    const { page } = yash;
+    const { group, idOf } = await yash.api.seedGroup({
+      name: 'Trip',
+      people: ['Bob', 'Aman'],
+      spends: [{ description: 'Villa', amount: 30_000, paidBy: 'Yash', between: ['Yash', 'Bob'] }],
+    });
+    await goToGroup(page, 'Trip');
+    await button(page, 'Add expense').click();
+    await expenseForm.description(page).fill('Cab');
+    await expenseForm.amount(page).fill('300');
+    // Taken out on another phone while the form is open: the split names someone who isn't there.
+    await yash.api.del(`/groups/${group.id}/members/${idOf('Aman')}`);
+    await saveExpense(page);
+    await expect(page.getByText(/Not saved\./)).toBeVisible();
+    await groupTab(page, 'Settle up');
+    await expect(page.getByText(/Not saved\./)).toBeVisible();
+    await groupTab(page, 'Expenses');
+    await expect(page.getByText(/Not saved\./)).toBeVisible();
+  });
+});
+
 test.describe('Manage', () => {
   test('renames the group', async ({ person }) => {
     const yash = await person('Yash');
@@ -423,6 +547,7 @@ test.describe('Manage', () => {
     await goToGroup(page, 'Trip');
     await groupTab(page, 'Settle up');
     // Simplified: Carl pays Yash ₹200 and Bob ₹50. Bob owes Yash nothing.
+    await expect(page.getByText('Simplified', { exact: true })).toBeVisible();
     await expect(debtCard(page, 'Carl pays you').getByText('₹200')).toBeVisible();
     await expect(page.getByText('Bob pays you')).toHaveCount(0);
     await openManage(page);
@@ -434,8 +559,9 @@ test.describe('Manage', () => {
     // Direct: everyone pays back whoever paid for them. Bob and Carl each owe Yash ₹100 for the villa.
     await expect(debtCard(page, 'Bob pays you').getByText('₹100')).toBeVisible();
     await expect(debtCard(page, 'Carl pays you').getByText('₹100')).toBeVisible();
-    // The headline, still owed ₹200 in all, and what Yash lent for the villa.
-    await expect(page.getByText('₹200', { exact: true })).toHaveCount(2);
+    await expect(page.getByText('As spent', { exact: true })).toBeVisible();
+    // The headline: still owed ₹200 in all.
+    await expect(page.getByText('You’re owed ₹200', { exact: true })).toBeVisible();
     await openManage(page);
     await page.getByRole('switch', { name: 'Simplify debts' }).click();
     await expect(page.getByText('Debts are combined, so everyone settles up in as few payments as possible.')).toBeVisible();
@@ -639,10 +765,11 @@ test.describe('A group kept in bitcoin', () => {
     await saveExpense(page);
     await expect(page.getByText(/^You paid 1,001 sats · /)).toBeVisible();
     await expect(page.getByText(/^You’re owed/)).toBeVisible();
+    await groupTab(page, 'Settle up');
     await expect(debtCard(page, 'Priya pays you').getByText('500 sats')).toBeVisible();
     await addExpense(page, { description: 'A sat', amount: '1' });
     await expect(page.getByText(/^You paid 1 sat · /)).toBeVisible();
     await back(page);
-    await expect(page.getByText('500 sats', { exact: true })).toHaveCount(3); // the headline, owed to you, and the row
+    await expect(page.getByText('500 sats', { exact: true })).toHaveCount(2); // the headline and the row
   });
 });

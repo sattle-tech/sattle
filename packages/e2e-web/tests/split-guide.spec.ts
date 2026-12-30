@@ -22,6 +22,7 @@ import {
   expenseForm,
   goToGroup,
   groupHeader,
+  groupTab,
   makeAccount,
   openGroup,
   skipTour,
@@ -273,6 +274,7 @@ test.describe('the tour on Add expense', () => {
     };
     const { page } = await person('Yash', { tips: false, seed });
     await openGroup(page, 'Goa');
+    await groupTab(page, 'Expenses');
     await page.getByText('Dinner', { exact: true }).click();
     await expect(page.getByText('Edit expense in', { exact: true })).toBeVisible();
     // Longer than it takes to start on a new one.

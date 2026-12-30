@@ -71,6 +71,7 @@ test.describe('Split equally', () => {
     await expect(ancestor(page.getByText('just you', { exact: true }), 1).getByText('₹99', { exact: true })).toBeVisible();
     // Paid for yourself alone: nobody owes anyone.
     await expect(page.getByText('All square', { exact: true })).toBeVisible();
+    await groupTab(page, 'Settle up');
     await expect(page.getByText('Everyone’s square. Nothing to pay.', { exact: true })).toBeVisible();
     await groupTab(page, 'Members');
     await expect(sheet(page).getByText('settled', { exact: true })).toHaveCount(3);
@@ -120,6 +121,7 @@ test.describe('Split by parts', () => {
     await expect(paidLine(page, 'You', '₹300')).toBeVisible();
     await expect(page.getByText('split by parts, 2 ways', { exact: true })).toBeVisible();
     // 300 × 98/99 = ₹296.97 to Yash, ₹3.03 to Bob, which Bob owes.
+    await groupTab(page, 'Settle up');
     await expect(debtCard(page, 'Bob pays you').getByText('₹3.03')).toBeVisible();
   });
 });
@@ -438,6 +440,7 @@ test.describe('Who paid', () => {
     await expect(paidLine(page, 'Bob', '₹50')).toBeVisible();
     await expect(page.getByText('split equally, 2 ways', { exact: true })).toHaveCount(2);
     await expect(page.getByText(/^You’re owed/)).toBeVisible();
+    await groupTab(page, 'Settle up');
     await expect(debtCard(page, 'Bob pays you').getByText('₹25')).toBeVisible();
   });
 
@@ -450,6 +453,7 @@ test.describe('Who paid', () => {
     await addExpense(bob.page, { description: 'Cab', amount: '60' });
     await expect(paidLine(bob.page, 'You', '₹60')).toBeVisible();
     await goToGroup(alice.page, 'Trip');
+    await groupTab(alice.page, 'Expenses');
     await expect(paidLine(alice.page, 'Bob', '₹60')).toBeVisible();
   });
 });
@@ -469,7 +473,7 @@ test.describe('Balances agree everywhere', () => {
     // Yash: +300 −100 −45 = +155. Bob: −100. Carl: −100 +90 −45 = −55.
     await page.goto('/');
     await expect(page.getByText('You’re owed', { exact: true })).toBeVisible();
-    await expect(page.getByText('₹155', { exact: true })).toHaveCount(3); // the headline, owed to you, and the row
+    await expect(page.getByText('₹155', { exact: true })).toHaveCount(2); // the headline and the row
     await expect(page.getByText('you’re owed', { exact: true })).toBeVisible();
     await openGroup(page, 'Trip');
     await expect(page.getByText(/^You’re owed/)).toBeVisible();
@@ -500,6 +504,7 @@ test.describe('Changing an expense', () => {
       spends: [{ description: 'Dinner', amount: 30_050, paidBy: 'Yash' }],
     });
     await goToGroup(page, 'Trip');
+    await groupTab(page, 'Expenses');
     await page.getByText('Dinner', { exact: true }).click();
     await expect(page.getByText('Edit expense in', { exact: true })).toBeVisible();
     await expect(expenseForm.description(page)).toHaveValue('Dinner');
@@ -512,6 +517,7 @@ test.describe('Changing an expense', () => {
     await expect(page.getByText('Supper', { exact: true })).toBeVisible();
     await expect(paidLine(page, 'Bob', '₹450')).toBeVisible();
     await expect(page.getByText(/^You owe/)).toBeVisible();
+    await groupTab(page, 'Settle up');
     await expect(debtCard(page, 'You pay Bob').getByText('₹225')).toBeVisible();
   });
 
@@ -524,6 +530,7 @@ test.describe('Changing an expense', () => {
       spends: [{ description: 'Dinner', amount: 30_000, paidBy: 'Yash' }],
     });
     await goToGroup(page, 'Trip');
+    await groupTab(page, 'Expenses');
     await page.getByText('Dinner', { exact: true }).click();
     // The change is sent behind the group screen: read the history once the server has answered it.
     const answered = page.waitForResponse((r) => r.request().method() === 'PUT' && /\/expenses\//.test(r.url()));
@@ -544,8 +551,10 @@ test.describe('Changing an expense', () => {
     });
     await joinAs(alice, group.id, bob, 'Bob');
     await goToGroup(bob.page, 'Trip');
+    await groupTab(bob.page, 'Expenses');
     await expect(bob.page.getByText('Dinner', { exact: true })).toBeVisible();
     await goToGroup(alice.page, 'Trip');
+    await groupTab(alice.page, 'Expenses');
     await alice.page.getByText('Dinner', { exact: true }).click();
     await expenseForm.description(alice.page).fill('Supper');
     await saveExpense(alice.page, 'Save changes');
@@ -569,6 +578,7 @@ test.describe('Changing an expense', () => {
       ],
     });
     await goToGroup(page, 'Trip');
+    await groupTab(page, 'Expenses');
     await expect(page.getByText('split by parts, 2 ways', { exact: true })).toBeVisible();
     await page.getByText('Villa', { exact: true }).click();
     await expect(page.getByText('This was split by parts. It opens as the amounts each person owes.')).toBeVisible();
@@ -598,6 +608,7 @@ test.describe('Changing an expense', () => {
       parts: [idOf('Alice'), idOf('Bob'), idOf('Carl')].map((memberId) => ({ memberId })),
     });
     await goToGroup(alice.page, 'Trip');
+    await groupTab(alice.page, 'Expenses');
     await alice.page.getByText('Dinner', { exact: true }).click();
     await expect(alice.page.getByText('Only Bob can change this, because they paid it.')).toBeVisible();
     await expect(button(alice.page, 'Save changes')).toHaveCount(0);
@@ -637,6 +648,7 @@ test.describe('Changing an expense', () => {
     });
 
     await goToGroup(alice.page, 'Trip');
+    await groupTab(alice.page, 'Expenses');
     await alice.page.getByText('Hotel', { exact: true }).click();
     await expect(alice.page.getByText(/can change this/)).toHaveCount(0);
     await expenseForm.amount(alice.page).fill('660');
@@ -644,6 +656,7 @@ test.describe('Changing an expense', () => {
     await expect(paidLine(alice.page, 'Bob', '₹660')).toBeVisible();
 
     await goToGroup(dee.page, 'Trip');
+    await groupTab(dee.page, 'Expenses');
     await dee.page.getByText('Hotel', { exact: true }).click();
     await expect(dee.page.getByText('Only Bob, who paid it, or Alice, who added it, can change this.')).toBeVisible();
     await expect(button(dee.page, 'Save changes')).toHaveCount(0);
@@ -661,6 +674,7 @@ test.describe('Changing an expense', () => {
       ],
     });
     await goToGroup(page, 'Trip');
+    await groupTab(page, 'Expenses');
     await expect(page.getByText('₹180', { exact: true }).first()).toBeVisible();
     await page.getByText('Dinner', { exact: true }).click();
     // The warning sits under the button before the first tap; the second tap is what deletes.
@@ -674,13 +688,16 @@ test.describe('Changing an expense', () => {
     await button(page, 'Yes, delete this expense').click();
     await expect(groupHeader(page)).toBeVisible();
     await expect(page.getByText('Dinner', { exact: true })).toHaveCount(0);
+    await groupTab(page, 'Settle up');
     await expect(debtCard(page, 'Bob pays you').getByText('₹30')).toBeVisible();
+    await groupTab(page, 'Expenses');
     await page.getByText('Cab', { exact: true }).click();
     await button(page, 'Delete expense').click();
     await button(page, 'Yes, delete this expense').click();
     await expect(page.getByText('No expenses yet')).toBeVisible();
     await expect(page.getByText('Nothing yet. Add the first one below.')).toBeVisible();
-    await expect(page.getByText('Who pays whom', { exact: true })).toHaveCount(0);
+    // Nothing to settle, so nothing to choose between.
+    await expect(page.getByRole('tab')).toHaveCount(0);
   });
 
   test('a double tap on Save adds one', async ({ person }) => {
