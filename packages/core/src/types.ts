@@ -613,6 +613,11 @@ export interface LinkPayment {
   amount?: number;
   /** What was paid for it, in another currency than the group's. Rupees, for UPI in a group kept in anything else. */
   original?: ForeignAmount;
+  /**
+   * `amount` was all of the debt when it was paid. It has to be said as an amount, to go with
+   * `original`; with this, a debt that has got smaller since is settled in full, not refused.
+   */
+  all?: true;
 }
 
 /** Only what the group page may show. Names and amounts, no member or group ids. */

@@ -1154,10 +1154,10 @@ export class MockClient implements SattleClient {
   }
 
   /** The page's word on a debt, as the server's sayPaid: settled at once, all of it or the part said, marked as said on a link. */
-  private sayPaidFromGroupLink(owed: Debt, { amount, original }: LinkPayment, anotherWay: boolean) {
-    const debt = partOf(owed, amount);
+  private sayPaidFromGroupLink(owed: Debt, { amount, original, all }: LinkPayment, anotherWay: boolean) {
+    const debt = all && amount !== undefined && amount > owed.amount ? owed : partOf(owed, amount);
     const { currency } = this.findGroup(debt.groupId);
-    const foreign = foreignPaymentProblem(debt.amount, original, currency);
+    const foreign = foreignPaymentProblem(amount ?? debt.amount, original, currency);
     if (foreign) throw new SattleError('invalid_input', foreign);
     if (
       this.settlements.some(

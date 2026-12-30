@@ -90,19 +90,20 @@ const REFRESH_MS = 4000;
 /**
  * What useBackFromUpi keeps of the debt someone left to pay in a UPI app: its
  * ref, the part, when it was part, and the rupees and their rate, when the
- * group isn't in them, so a tab reloaded meanwhile still asks about the amount
- * they paid.
+ * group isn't in them, with whether that was all of it, so a tab reloaded
+ * meanwhile still asks about the amount they paid.
  */
-const leftFor = (ref: string, { amount, original }: LinkPayment) =>
-  [ref, ...(amount === undefined ? [] : [amount]), ...(original ? [original.amount, original.rate] : [])].join('@');
+const leftFor = (ref: string, { amount, original, all }: LinkPayment) =>
+  [ref, ...(amount === undefined ? [] : [amount]), ...(original ? [original.amount, original.rate, ...(all ? ['all'] : [])] : [])].join('@');
 const cameBackFrom = (left: string | null): { ref: string; paid: LinkPayment } | null => {
   if (left === null) return null;
-  const [ref, amount, rupees, rate] = left.split('@');
+  const [ref, amount, rupees, rate, all] = left.split('@');
   return {
     ref,
     paid: {
       ...(amount && { amount: Number(amount) }),
       ...(rupees && rate && { original: { currency: UPI_CURRENCY, amount: Number(rupees), rate: Number(rate) } }),
+      ...(all && { all: true as const }),
     },
   };
 };
@@ -500,7 +501,9 @@ function DebtCard({
     (choice.amount !== null && typeof rupeeRate.rate === 'number' ? payInstead(choice.amount, UPI_CURRENCY, rupeeRate.rate) : null);
   /** What's chosen, for the server. All of it, in the group's own currency, is sent as nothing: that settles what is owed then. */
   const paid = (original = choice.original): LinkPayment =>
-    choice.amount === null || (!choice.part && !original) ? {} : { amount: choice.amount, ...(original && { original }) };
+    choice.amount === null || (!choice.part && !original)
+      ? {}
+      : { amount: choice.amount, ...(original && { original }), ...(!choice.part && { all: true as const }) };
   const byUpi = inRupees ? choice.amount : (rupees?.amount ?? null);
   const paidByUpi = inRupees ? paid() : paid(rupees ?? undefined);
   const fmt = (minor: number) => formatAmount(minor, currency);

@@ -225,6 +225,21 @@ describe('a debt on the link of a group kept in rials', () => {
     expect(await page()).toMatchObject([{ amount: 1_545 }]);
   });
 
+  it('settles what’s left when all of it was paid and it has got smaller since', async () => {
+    const { call, base, group, expense, page, say, settled } = await shared();
+    // Kabir pays OMR 0.100 for the two of them while his UPI app is open: he owes OMR 1.495 now.
+    await call('POST', `${base}/expenses`, { ...expense(100), paidByMemberId: group.memberIds[1] });
+    expect(await page()).toMatchObject([{ amount: 1_495 }]);
+
+    // Said as an amount and no more, it's refused, as a part would be. So are rupees that aren't what it came to.
+    expect(await say('paid-by-upi', { amount: 1_545, original: inRupees })).toMatchObject({ status: 409 });
+    expect(await say('paid-by-upi', { amount: 1_545, original: { ...inRupees, amount: 100 }, all: true })).toMatchObject({ status: 400 });
+
+    expect((await say('paid-by-upi', { amount: 1_545, original: inRupees, all: true })).status).toBe(201);
+    expect(await page()).toEqual([]);
+    expect(await settled()).toMatchObject([{ rail: 'upi', amount: 1_495, original: inRupees }]);
+  });
+
   it('another way, can have been paid in another currency, for part of it', async () => {
     const { say, page, settled } = await shared();
     const inDollars = { currency: 'USD', amount: 200, rate: 384.5 };

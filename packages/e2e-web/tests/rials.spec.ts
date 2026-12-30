@@ -231,7 +231,7 @@ test.describe('a debt paid in another currency', () => {
     const [settlement] = await b.api.settlements(group.id);
     expect(settlement).toMatchObject({ currency: 'OMR', amount: 1_545, original: { currency: 'USD', amount: 402, rate: 384.5 } });
 
-    await button(page, 'See all').click();
+    await seeAll(page);
     await page.getByText('Yash settled with Priya', { exact: true }).click();
     await expect(sheet(page).getByText('$4.02', { exact: true })).toBeVisible();
     await expect(sheet(page).getByText(/^1 OMR = \$2\.60$/)).toBeVisible();
@@ -300,12 +300,12 @@ test.describe('the link of a group kept in rials', () => {
   /** Om owes Yash OMR 1.545. Yash takes UPI and Lightning, and Om has the group's link and no app. */
   async function shared(person: (name: string) => Promise<Person>, device: DeviceFn) {
     const yash = await person('Yash');
-    const { group } = await groupWhereGhostOwesMe(yash.api, { name: 'Muscat', me: 'Yash', debtor: 'Om', spent: 3_090, currency: 'OMR' });
+    const { group, idOf } = await groupWhereGhostOwesMe(yash.api, { name: 'Muscat', me: 'Yash', debtor: 'Om', spent: 3_090, currency: 'OMR' });
     await yash.api.setUpiId('yash@okaxis');
     const { page } = await device();
     const state = await rates(page);
     await openGroupPage(page, await groupLinkToken(yash.api, group.id));
-    return { yash, group, page, state };
+    return { yash, group, page, state, idOf };
   }
 
   test('has every way Yash can be paid, and UPI says what it comes to in rupees', async ({ person, device }) => {
@@ -330,6 +330,23 @@ test.describe('the link of a group kept in rials', () => {
     expect(await yash.api.settlements(group.id)).toMatchObject([
       { rail: 'upi', amount: 1_545, currency: 'OMR', original: { currency: 'INR', amount: 37_622, rate: 4.1066 }, viaLink: true },
     ]);
+  });
+
+  test('all of it, paid by UPI, still settles it when less is owed by the time they’re back', async ({ person, device }) => {
+    const { yash, group, page, idOf } = await shared(person, device);
+    await button(page, 'Pay by UPI').click();
+    await expect(page.getByText('₹376.22', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Copy UPI ID' }).click();
+    // Om pays OMR 0.100 for the two of them meanwhile, and the tab was closed and opened again.
+    await yash.api.addExpense({
+      groupId: group.id, description: 'Karak', amount: 100, paidByMemberId: idOf('Om'), splitMode: 'equal',
+      parts: [{ memberId: idOf('Om') }, { memberId: idOf('Yash') }],
+    });
+    await page.reload();
+    await expect(page.getByText(/If you paid Yash the ₹376\.22, say so here\./)).toBeVisible();
+    await button(page, 'Yes, I’ve paid').click();
+    await expect(page.getByText('All settled. Nobody owes anything.')).toBeVisible();
+    expect(await yash.api.settlements(group.id)).toMatchObject([{ rail: 'upi', amount: 1_495, original: { currency: 'INR', amount: 37_622 } }]);
   });
 
   test('part of it can be typed in rupees, and paying another way can be in any currency', async ({ person, device }) => {

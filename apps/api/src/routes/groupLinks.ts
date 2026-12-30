@@ -67,7 +67,7 @@ import { newPayLinkToken } from './payLinks';
 import { takesUpiOnLinks, upiIdFor } from './upi';
 
 /** What the page sends to pay part of a debt, or to say it was paid in another currency. Nothing, for all of it. */
-const PaidBody = z.object({ amount: minor.optional(), original: ForeignAmountBody.optional() });
+const PaidBody = z.object({ amount: minor.optional(), original: ForeignAmountBody.optional(), all: z.literal(true).optional() });
 
 /** What the request says is paid. */
 const paidAsked = async (c: Context<AppEnv>): Promise<LinkPayment> => parse(PaidBody, await c.req.json().catch(() => ({})));
@@ -253,9 +253,11 @@ export function groupLinkRoutes({ db, repo, payments, wallets }: Ctx) {
    * currency. Not while a Lightning payment for it is under way, which could
    * still be paid, and then it's paid twice.
    */
-  const sayPaid = (g: Group, owed: Debt, { amount, original }: LinkPayment, anotherWay: boolean) => {
-    const debt = partOf(owed, amount);
-    const foreign = foreignPaymentProblem(debt.amount, original, g.currency);
+  const sayPaid = (g: Group, owed: Debt, { amount, original, all }: LinkPayment, anotherWay: boolean) => {
+    // All of it, and it has got smaller since: they've paid already, so what's left of it is settled.
+    const debt = all && amount !== undefined && amount > owed.amount ? owed : partOf(owed, amount);
+    // What was paid is for the amount they were shown, whatever is owed now.
+    const foreign = foreignPaymentProblem(amount ?? debt.amount, original, g.currency);
     if (foreign) throw new SattleError('invalid_input', foreign);
     if (inProgressFor(repo, g, debt)) {
       throw new SattleError('conflict', 'A payment for this is already in progress. Wait for it to finish.');
@@ -275,7 +277,7 @@ export function groupLinkRoutes({ db, repo, payments, wallets }: Ctx) {
    *   as for /upi above
    *   not in rupees, and no `original` in them   → 400 invalid_input
    *   `original` isn't what `amount` comes to    → 400 invalid_input
-   *   more than is owed                          → 409 conflict
+   *   more than is owed, and not said to be all  → 409 conflict
    *   a Lightning payment for it is under way    → 409 conflict
    * Also at /g/:token/debts/:ref/upi-claims, where app builds up to v0.2.9,
    * which open group links themselves, send it.
@@ -305,7 +307,7 @@ export function groupLinkRoutes({ db, repo, payments, wallets }: Ctx) {
    *   unknown group link                         → 404 not_found
    *   that debt is no longer owed                → 410 link_expired
    *   the person owed hasn't joined              → 409 conflict: nobody could undo it
-   *   more than is owed                          → 409 conflict
+   *   more than is owed, and not said to be all  → 409 conflict
    *   `original` isn't what `amount` comes to    → 400 invalid_input
    *   a Lightning payment for it is under way    → 409 conflict
    */
