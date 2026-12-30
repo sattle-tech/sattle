@@ -88,7 +88,14 @@ const WAYS = [
 ] as const;
 
 /** All of it, or a part typed in, with what that leaves owed. */
-export function SettleAmount({ choice }: { choice: AmountChoice }) {
+export function SettleAmount({
+  choice,
+  comesTo,
+}: {
+  choice: AmountChoice;
+  /** Under an amount in the group's own currency: what it comes to in the one it has to be paid in. */
+  comesTo?: React.ReactNode;
+}) {
   const color = useColors();
   const s = useStyles();
   const { owed, currency, part, text, most, paidIn } = choice;
@@ -146,6 +153,7 @@ export function SettleAmount({ choice }: { choice: AmountChoice }) {
           <Text style={s.amount}>{formatAmount(owed, currency)}</Text>
         </View>
       )}
+      {!foreign && comesTo}
       {foreign && (
         <Converted
           from={shown}

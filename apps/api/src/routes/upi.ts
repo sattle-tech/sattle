@@ -112,13 +112,16 @@ const upiOnLinkOf = (wallets: WalletStore, member: Member): UpiOnGroupLink => {
   return { on: choice ?? wallets.upiOnLinks(upiAccountOf(wallets, member) ?? member.claimedByUserId!), choice };
 };
 
-/** Whether this member can be paid by UPI from their group's shared link: they have an ID and haven't turned that off. */
+/**
+ * Whether this member can be paid by UPI from their group's shared link: they have an ID and haven't turned that off.
+ * Whatever the group is kept in: the group's page turns a debt in anything else into rupees.
+ */
 export const takesUpiOnLinks = (wallets: WalletStore, member: Member) =>
   takesUpi(wallets, member) && upiOnLinkOf(wallets, member).on;
 
 /**
- * Whether a link with no login, the group's or a pay link, can offer UPI for
- * a debt owed to this member: the group is in rupees, and the above.
+ * Whether a pay link can offer UPI for a debt owed to this member: the group
+ * is in rupees, and the above. A pay link asks for what is owed as it stands.
  */
 export const upiOnLink = (wallets: WalletStore, g: Group, member: Member) =>
   g.currency === UPI_CURRENCY && takesUpiOnLinks(wallets, member);
@@ -189,8 +192,7 @@ export function upiRoutes({ db, repo, wallets }: Ctx) {
    * The same choice for one group, which wins over the one for all of them:
    * off here while on everywhere else, or the other way round. `on: null`
    * goes back to following it. Returns UpiOnGroupLink. Like the one above it
-   * is only a choice: the link offers UPI when they also have an ID and the
-   * group is in rupees.
+   * is only a choice: the link offers UPI when they also have an ID.
    */
   r.put('/me/upi/group-links/:groupId', async (c) => {
     const user = c.get('user');

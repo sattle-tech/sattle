@@ -140,6 +140,7 @@ test.describe('a group kept in dollars', () => {
     const guest = await device();
     await openGroupPage(guest.page, token);
     await expect(button(guest.page, 'Pay with Lightning')).toBeVisible();
+    // Yash has given no UPI ID.
     await expect(button(guest.page, 'Pay by UPI')).toHaveCount(0);
     await button(guest.page, 'Mark as paid').click();
     await expect(guest.page.getByText('Paid Yash?', { exact: true })).toBeVisible();

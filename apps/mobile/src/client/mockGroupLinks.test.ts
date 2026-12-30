@@ -176,10 +176,10 @@ describe('MockClient group links', () => {
     const debt = await fromPriya();
     expect(debt.amount).toBeGreaterThan(300);
 
-    await expect(c.markPaidFromGroupLink('demo-group', debt.ref, debt.amount + 1)).rejects.toMatchObject({ code: 'conflict' });
-    await expect(c.markPaidFromGroupLink('demo-group', debt.ref, 0)).rejects.toMatchObject({ code: 'invalid_input' });
-    await c.markPaidFromGroupLink('demo-group', debt.ref, 100);
-    await c.groupLinkPaidByUpi('demo-group', debt.ref, 100);
+    await expect(c.markPaidFromGroupLink('demo-group', debt.ref, { amount: debt.amount + 1 })).rejects.toMatchObject({ code: 'conflict' });
+    await expect(c.markPaidFromGroupLink('demo-group', debt.ref, { amount: 0 })).rejects.toMatchObject({ code: 'invalid_input' });
+    await c.markPaidFromGroupLink('demo-group', debt.ref, { amount: 100 });
+    await c.groupLinkPaidByUpi('demo-group', debt.ref, { amount: 100 });
     expect(await fromPriya()).toMatchObject({ ref: debt.ref, amount: debt.amount - 200 });
 
     const { token } = await c.payFromGroupLink('demo-group', debt.ref, 100);

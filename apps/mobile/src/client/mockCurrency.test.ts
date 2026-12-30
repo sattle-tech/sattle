@@ -113,13 +113,29 @@ describe('MockClient and a group kept in dollars', () => {
     expect(await c.getDebts(group.id)).toEqual([]);
   });
 
-  it('can be paid from the group’s link, never by UPI', async () => {
+  it('can be paid from the group’s link, by UPI in rupees too once the person owed takes it', async () => {
     const { c, group } = await nyc();
     const { token } = await c.createGroupLink(group.id);
     const [debt] = (await c.getGroupGuestView(token)).debts;
     expect(debt.payable).toBe(true);
     expect(debt.upi).toBeUndefined();
     expect((await c.payFromGroupLink(token, debt.ref)).token).toBeTruthy();
+
+    // Dev's debt to Yash, who is the one with a UPI ID here.
+    const [yash, dev] = group.memberIds;
+    await c.setUpiId('yash@okaxis');
+    await c.addExpense({
+      groupId: group.id, description: 'Hotel', amount: 10_000, paidByMemberId: yash,
+      splitMode: 'equal', parts: [{ memberId: yash }, { memberId: dev }],
+    });
+    const [owed] = (await c.getGroupGuestView(token)).debts;
+    expect(owed).toMatchObject({ amount: 2_900, upiInRupees: true });
+    expect(owed.upi).toBeUndefined();
+    const { rate } = await c.getConversionRate('INR', 'USD');
+    const original = payInstead(owed.amount, 'INR', rate);
+    await expect(c.groupLinkPaidByUpi(token, owed.ref)).rejects.toMatchObject({ code: 'invalid_input' });
+    await c.groupLinkPaidByUpi(token, owed.ref, { amount: owed.amount, original });
+    expect(await c.getDebts(group.id)).toEqual([]);
   });
 });
 

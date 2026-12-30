@@ -250,6 +250,7 @@ const CONVERSION_FAQS: Faq[] = [
     answer: [
       'Yes. Where Mark as settled asks how much, tap the currency sign beside the amount and pick what you’re paying in, from the currencies you use. It shows what the debt comes to at today’s rate. Pay that however you like, then mark it settled.',
       'The debt goes down in the group’s own currency. What was paid and the rate are kept with it, in the group’s History.',
+      'On a group’s link, Mark as paid asks the same way. Someone who takes UPI can be paid by it there whatever the group is kept in: the page turns the debt into rupees.',
     ],
   },
 ];

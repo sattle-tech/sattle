@@ -360,7 +360,7 @@ export function GroupDetailScreen({
   // Then what is a screen further off: the history behind See all, and what Manage shows of the
   // link and the backup, each only where Manage shows it. Asked again only once what was read
   // is a minute old.
-  const showsUpiOnLink = snap?.group.currency === UPI_CURRENCY && Boolean(upiProfile?.upiId);
+  const showsUpiOnLink = Boolean(snap && upiProfile?.upiId);
   const showsBackup = useShowsNostr();
   useReadAhead(
     (warm) => {

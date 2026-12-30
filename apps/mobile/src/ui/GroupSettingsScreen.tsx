@@ -24,7 +24,6 @@ import {
   isHeldBy,
   isInProgress,
   isSettledUp,
-  UPI_CURRENCY,
   type GroupLink,
   type UpiOnGroupLink,
 } from '@sattle/core';
@@ -85,8 +84,7 @@ interface Settings {
   /** Group.approveJoins: whether the link lets people in, or lets them ask. */
   approveJoins: boolean;
   /**
-   * Whether that link may show the user's UPI ID. Null where there's nothing
-   * to choose: the group isn't in rupees, or they have no UPI ID.
+   * Whether that link may show the user's UPI ID. Null when they have none.
    */
   linkUpi: UpiOnGroupLink | null;
 }
@@ -132,7 +130,7 @@ export function GroupSettingsScreen({ groupId, onBack, onGone, onReadBack }: Gro
       approveJoins: group.approveJoins,
     };
   }, [snap, view?.user.id]);
-  const upiShown = snap?.group.currency === UPI_CURRENCY && Boolean(view?.upiProfile.upiId);
+  const upiShown = Boolean(snap && view?.upiProfile.upiId);
   const refresh = () => void appData.sync();
 
   if (!data) {
@@ -323,10 +321,9 @@ function SettlingUp({
  * where it is replaced or turned off: that is how a link that went to the
  * wrong place is taken back.
  *
- * In a rupee group, someone with a UPI ID also chooses here whether this
- * group's link may show it. Account holds that choice for all their groups,
- * on from the start; this is the same choice for this group alone, and it
- * wins.
+ * Someone with a UPI ID also chooses here whether this group's link may show
+ * it. Account holds that choice for all their groups, on from the start; this
+ * is the same choice for this group alone, and it wins.
  */
 function GroupLinkSection({
   groupId,

@@ -425,7 +425,7 @@ function UpiIdCard() {
           <View style={{ gap: space.xs }}>
             <Text style={s.label}>You’re paid at</Text>
             <Text style={s.address}>{upiId}</Text>
-            <Text style={s.rowBody}>In every rupee group.</Text>
+            <Text style={s.rowBody}>{onLinks ? 'In rupee groups, and on every group’s link.' : 'In every rupee group.'}</Text>
           </View>
         )}
 

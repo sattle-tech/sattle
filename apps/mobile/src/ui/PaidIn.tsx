@@ -4,11 +4,11 @@
  * beside the amount is a button, the currencies are picked from a dialog, and
  * what it comes to is under the amount with the rate.
  *
- * Only the currencies someone uses are offered. With nothing to pick, the sign
- * is only a sign.
+ * Only the currencies someone uses are offered, or on a group's page, which is
+ * read by anyone, all of them. With nothing to pick, the sign is only a sign.
  */
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, Text, View, type StyleProp, type TextStyle } from 'react-native';
 
 import { currencySign, currencyWord, foreignCurrenciesFor, formatConversion, type ForeignAmount } from '@sattle/core';
@@ -33,8 +33,11 @@ export interface PaidIn {
   retry: () => void;
 }
 
-/** `start` for something that was paid in another already: it keeps the rate it has. */
-export function usePaidIn(groupCurrency: string, start?: ForeignAmount): PaidIn {
+/**
+ * `start` for something that was paid in another already: it keeps the rate it has. `offered` where
+ * what can be picked doesn't go by what someone uses.
+ */
+export function usePaidIn(groupCurrency: string, start?: ForeignAmount, offered?: readonly string[]): PaidIn {
   const client = useClient();
   const { uses } = useCurrencyPrefs();
   const [currency, setCurrency] = useState(start?.currency ?? groupCurrency);
@@ -52,7 +55,7 @@ export function usePaidIn(groupCurrency: string, start?: ForeignAmount): PaidIn 
   };
   return {
     currency,
-    options: [groupCurrency, ...foreignCurrenciesFor(groupCurrency).filter((c) => uses.includes(c) || c === currency)],
+    options: [groupCurrency, ...foreignCurrenciesFor(groupCurrency).filter((c) => (offered ?? uses).includes(c) || c === currency)],
     rate,
     pick: (next) => {
       if (next === currency) return;
@@ -61,6 +64,26 @@ export function usePaidIn(groupCurrency: string, start?: ForeignAmount): PaidIn 
     },
     retry: () => ask(currency),
   };
+}
+
+/** What one whole unit of `from` is worth in the smallest of `to`, asked again each time there's a `from`. */
+export function useRate(from: string | null, to: string): { rate: PaidInRate; retry: () => void } {
+  const client = useClient();
+  const [rate, setRate] = useState<PaidInRate>('asking');
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    if (from === null) return;
+    let live = true;
+    setRate('asking');
+    client.getConversionRate(from, to).then(
+      (r) => live && setRate(r.rate),
+      () => live && setRate('failed')
+    );
+    return () => {
+      live = false;
+    };
+  }, [client, from, to, tries]);
+  return { rate, retry: () => setTries((n) => n + 1) };
 }
 
 /** The sign beside an amount. A button when there's another currency to pick. */

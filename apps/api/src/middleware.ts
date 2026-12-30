@@ -18,7 +18,8 @@ import { newId, nowIso, type Repo } from './repo';
  * /groups/:id/link.
  */
 // /admin/ isn't open to anyone: adminOnly below checks the admin token, not an account's.
-const PUBLIC_PREFIXES = ['/health', '/s/', '/g/', '/join/', '/accounts', '/auth/', '/analytics/', '/messages', '/admin/'];
+// /rates/ is the price of money, the same for everyone: a group's page asks it with no account.
+const PUBLIC_PREFIXES = ['/health', '/rates/', '/s/', '/g/', '/join/', '/accounts', '/auth/', '/analytics/', '/messages', '/admin/'];
 
 /** Where a sign-in key is replaced. The one route an old key can reach, and only for a replay. */
 export const REPLACE_KEY_PATH = '/me/token';

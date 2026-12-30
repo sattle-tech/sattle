@@ -24,6 +24,7 @@ import {
 import type { Api } from '../src/api';
 import { API_URL } from '../src/env';
 import { expect, test, type Person } from '../src/fixtures';
+import { groupLinkToken, groupWhereGhostOwesMe, openGroupPage } from '../src/links.helpers';
 import { duo, intoGroup, type DeviceFn } from '../src/settle.helpers';
 
 /** What one of a currency is worth in another, in the smallest unit of that one: ₹243.51 to a rial, ₹93.63 to a dollar. */
@@ -292,5 +293,94 @@ test.describe('a debt paid in another currency', () => {
     await button(page, 'Try again').click();
     await expect(page.getByText('4.02', { exact: true })).toBeVisible();
     await expect(button(page, 'Mark as settled')).toBeEnabled();
+  });
+});
+
+test.describe('the link of a group kept in rials', () => {
+  /** Om owes Yash OMR 1.545. Yash takes UPI and Lightning, and Om has the group's link and no app. */
+  async function shared(person: (name: string) => Promise<Person>, device: DeviceFn) {
+    const yash = await person('Yash');
+    const { group } = await groupWhereGhostOwesMe(yash.api, { name: 'Muscat', me: 'Yash', debtor: 'Om', spent: 3_090, currency: 'OMR' });
+    await yash.api.setUpiId('yash@okaxis');
+    const { page } = await device();
+    const state = await rates(page);
+    await openGroupPage(page, await groupLinkToken(yash.api, group.id));
+    return { yash, group, page, state };
+  }
+
+  test('has every way Yash can be paid, and UPI says what it comes to in rupees', async ({ person, device }) => {
+    const { yash, group, page } = await shared(person, device);
+    for (const way of ['Pay by UPI', 'Pay with Lightning', 'Mark as paid']) await expect(button(page, way)).toBeVisible();
+
+    await button(page, 'Pay by UPI').click();
+    // The debt as the group has it, and under it what UPI has to move.
+    await expect(page.getByRole('button', { name: 'Paid in rials. Change', exact: true })).toBeVisible();
+    await expect(page.getByText('1.545', { exact: true })).toBeVisible();
+    await expect(page.getByText('₹376.22', { exact: true })).toBeVisible();
+    await expect(page.getByText(/^1 OMR = ₹243\.51$/)).toBeVisible();
+    await expect(page.getByText(/paste it and pay ₹376\.22\. Then come back and tap I’ve paid\. That settles it/)).toBeVisible();
+
+    // Copying is leaving for the UPI app. The tab is reloaded while they're away, and still knows what they went to pay.
+    await page.getByRole('button', { name: 'Copy UPI ID' }).click();
+    await page.reload();
+    await expect(page.getByText(/If you paid Yash the ₹376\.22, say so here\. That settles it/)).toBeVisible();
+    await button(page, 'Yes, I’ve paid').click();
+    await expect(page.getByText(/^Om paid Yash ₹376\.22 for OMR\s1\.545\. Yash can undo it if it didn’t arrive\.$/)).toBeVisible();
+    await expect(page.getByText('All settled. Nobody owes anything.')).toBeVisible();
+    expect(await yash.api.settlements(group.id)).toMatchObject([
+      { rail: 'upi', amount: 1_545, currency: 'OMR', original: { currency: 'INR', amount: 37_622, rate: 4.1066 }, viaLink: true },
+    ]);
+  });
+
+  test('part of it can be typed in rupees, and paying another way can be in any currency', async ({ person, device }) => {
+    const { yash, group, page } = await shared(person, device);
+    await button(page, 'Pay by UPI').click();
+    await paidIn(page, 'rials', 'Rupees');
+    await expect(page.getByText('376.22', { exact: true })).toBeVisible();
+    await expect(page.getByText(/^OMR\s1\.545$/)).toHaveCount(2);
+    await page.getByRole('radio', { name: 'Part of it' }).click();
+    await page.getByRole('textbox', { name: 'How much, in rupees' }).fill('100');
+    await expect(page.getByText(/^The other OMR\s1\.134 stays owed\.$/)).toBeVisible();
+    await button(page, 'I’ve paid').click();
+    await expect(page.getByText(/^Om paid Yash ₹100 for OMR\s0\.411, and OMR\s1\.134 is still owed\./)).toBeVisible();
+
+    // Dollars can't go by UPI or Lightning, so there it's rials again, with nothing typed.
+    await button(page, 'Mark as paid').click();
+    await paidIn(page, 'rials', 'Dollars');
+    await expect(page.getByText('2.95', { exact: true })).toBeVisible();
+    await button(page, 'Pay with Lightning').click();
+    await expect(page.getByRole('button', { name: /^Paid in/ })).toHaveCount(0);
+    await expect(page.getByText(/^OMR\s1\.134$/)).toHaveCount(2);
+
+    await button(page, 'Mark as paid').click();
+    await paidIn(page, 'rials', 'Dollars');
+    await button(page, 'Yes, I’ve paid').click();
+    await expect(page.getByText(/^Om paid Yash \$2\.95 for OMR\s1\.134\./)).toBeVisible();
+    expect((await yash.api.settlements(group.id)).map((s) => [s.rail, s.amount, s.original?.currency]).sort()).toEqual([
+      ['manual', 1_134, 'USD'],
+      ['upi', 411, 'INR'],
+    ]);
+  });
+
+  test('over Lightning, asks for the rials in sats', async ({ person, device }) => {
+    const { yash, group, page } = await shared(person, device);
+    await button(page, 'Pay with Lightning').click();
+    await button(page, 'Continue').click();
+    await expect(page.getByText('Om, you owe Yash')).toBeVisible();
+    await expect(page.getByText('Paid', { exact: true })).toBeVisible({ timeout: 20_000 });
+    expect(await yash.api.settlements(group.id)).toMatchObject([{ status: 'confirmed', amount: 1_545, quote: { currency: 'OMR', amountSat: 4_179 } }]);
+  });
+
+  test('can’t be paid by UPI without a rate, and asks again', async ({ person, device }) => {
+    const { page, state } = await shared(person, device);
+    state.up = false;
+    await button(page, 'Pay by UPI').click();
+    await expect(page.getByText('Couldn’t get today’s rate.', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Copy UPI ID' })).toHaveCount(0);
+    await expect(button(page, 'I’ve paid')).toHaveCount(0);
+    state.up = true;
+    await button(page, 'Try again').click();
+    await expect(page.getByText('₹376.22', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Copy UPI ID' })).toBeVisible();
   });
 });

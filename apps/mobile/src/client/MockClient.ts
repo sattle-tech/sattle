@@ -12,6 +12,7 @@ import {
   NWC_REQUIRED_METHODS,
   SattleError,
   TERMINAL_STATUSES,
+  UPI_CURRENCY,
   buildHistory,
   buildQuote,
   accountsOf,
@@ -56,6 +57,7 @@ import {
   type JoinAs,
   type JoinRequest,
   type LedgerBackup,
+  type LinkPayment,
   type MarkSettledInput,
   type Member,
   type PayLink,
@@ -1053,7 +1055,7 @@ export class MockClient implements SattleClient {
           to: member(d.toMemberId).displayName,
           amount: d.amount,
           payable: canReceive(member(d.toMemberId)),
-          ...(this.upiOnLink(g.id, member(d.toMemberId)) ? { upi: true } : {}),
+          ...(!this.takesUpiOnLinks(member(d.toMemberId)) ? {} : g.currency === UPI_CURRENCY ? { upi: true } : { upiInRupees: true as const }),
           ...(member(d.toMemberId).claimedByUserId ? { markable: true as const } : {}),
         })),
       };
@@ -1090,9 +1092,14 @@ export class MockClient implements SattleClient {
     }, idempotencyKey);
   }
 
-  /** Same rule as the server: a rupee group, and a payee who has an ID and hasn't turned it off for links. */
+  /** Same rule as the server, for a group's page: they have an ID and haven't turned it off for links. */
+  private takesUpiOnLinks(payee: Member) {
+    return this.takesUpi(payee) && this.upiOnLinkOf(payee).on;
+  }
+
+  /** And for a pay link, which asks for the debt as it stands: only in a rupee group. */
   private upiOnLink(groupId: string, payee: Member) {
-    return this.findGroup(groupId).currency === 'INR' && this.takesUpi(payee) && this.upiOnLinkOf(payee).on;
+    return this.findGroup(groupId).currency === UPI_CURRENCY && this.takesUpiOnLinks(payee);
   }
 
   /** What applies to this member's group: what they chose for it, or else what they chose for all their groups. */
@@ -1106,7 +1113,7 @@ export class MockClient implements SattleClient {
     const debt = this.debtsOf(link.groupId).find((d) => this.debtRef(token, d) === ref);
     if (!debt) throw new SattleError('link_expired', 'This has already been settled.');
     const payee = this.members.find((m) => m.id === debt.toMemberId)!;
-    if (!this.upiOnLink(link.groupId, payee)) {
+    if (!this.takesUpiOnLinks(payee)) {
       throw new SattleError('member_cannot_receive', `${payee.displayName} can’t be paid by UPI from here.`);
     }
     return { debt, payee };
@@ -1119,15 +1126,18 @@ export class MockClient implements SattleClient {
     });
   }
 
-  groupLinkPaidByUpi(token: string, ref: string, amount?: number, idempotencyKey?: string) {
-    return this.call(
-      () => this.sayPaidFromGroupLink(partOf(this.groupLinkUpiDebt(token, ref).debt, amount), false),
-      idempotencyKey
-    );
+  groupLinkPaidByUpi(token: string, ref: string, paid: LinkPayment = {}, idempotencyKey?: string) {
+    return this.call(() => {
+      const { debt } = this.groupLinkUpiDebt(token, ref);
+      if ((paid.original?.currency ?? this.findGroup(debt.groupId).currency) !== UPI_CURRENCY) {
+        throw new SattleError('invalid_input', 'UPI moves only rupees. Say how many were paid.');
+      }
+      this.sayPaidFromGroupLink(debt, paid, false);
+    }, idempotencyKey);
   }
 
   /** Same rule as the server: any debt to someone who has joined, whatever they've set up to get paid. */
-  markPaidFromGroupLink(token: string, ref: string, amount?: number, idempotencyKey?: string) {
+  markPaidFromGroupLink(token: string, ref: string, paid: LinkPayment = {}, idempotencyKey?: string) {
     return this.call(() => {
       const link = this.findGroupLink(token);
       const debt = this.debtsOf(link.groupId).find((d) => this.debtRef(token, d) === ref);
@@ -1139,12 +1149,16 @@ export class MockClient implements SattleClient {
           `${payee.displayName} hasn’t joined Sattle, so it can’t be marked from here. Settle with them directly.`
         );
       }
-      this.sayPaidFromGroupLink(partOf(debt, amount), true);
+      this.sayPaidFromGroupLink(debt, paid, true);
     }, idempotencyKey);
   }
 
   /** The page's word on a debt, as the server's sayPaid: settled at once, all of it or the part said, marked as said on a link. */
-  private sayPaidFromGroupLink(debt: Debt, anotherWay: boolean) {
+  private sayPaidFromGroupLink(owed: Debt, { amount, original }: LinkPayment, anotherWay: boolean) {
+    const debt = partOf(owed, amount);
+    const { currency } = this.findGroup(debt.groupId);
+    const foreign = foreignPaymentProblem(debt.amount, original, currency);
+    if (foreign) throw new SattleError('invalid_input', foreign);
     if (
       this.settlements.some(
         (s) => s.groupId === debt.groupId && s.fromMemberId === debt.fromMemberId && s.toMemberId === debt.toMemberId && isInProgress(s)
@@ -1158,10 +1172,11 @@ export class MockClient implements SattleClient {
       fromMemberId: debt.fromMemberId,
       toMemberId: debt.toMemberId,
       amount: debt.amount,
-      currency: this.findGroup(debt.groupId).currency,
+      currency,
       rail: anotherWay ? 'manual' : 'upi',
       status: 'manually_confirmed',
       note: anotherWay ? 'Paid another way' : 'Paid by UPI',
+      original,
       viaLink: true,
       createdAt: this.now(),
       updatedAt: this.now(),

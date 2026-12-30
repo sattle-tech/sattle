@@ -468,7 +468,7 @@ describe('UPI on a group link', () => {
     expect(res).toEqual({ status: 200, body: { upiId: 'riya@okhdfcbank', name: 'Riya' } });
   });
 
-  it('stops when they turn it off, or the group isn’t in rupees', async () => {
+  it('stops when they turn it off, and says so apart in a group that isn’t in rupees', async () => {
     const { call, riya, debtOf, payee, onLinks } = await shared();
     await onLinks(false);
     expect((await debtOf('Kabir')).upi).toBeUndefined();
@@ -484,7 +484,12 @@ describe('UPI on a group link', () => {
     );
     const token = (await call<{ token: string }>('POST', `/groups/${usd.id}/link`, undefined, riya.token)).body.token;
     const debt = (await call<GroupGuestView>('GET', `/g/${token}`)).body.debts[0];
+    // Not `upi`: an app from before this would ask for the cents as if they were paise.
     expect(debt.upi).toBeUndefined();
+    expect(debt.upiInRupees).toBe(true);
+    expect((await call('GET', `/g/${token}/debts/${debt.ref}/upi`)).status).toBe(200);
+    await onLinks(false);
+    expect((await call<GroupGuestView>('GET', `/g/${token}`)).body.debts[0].upiInRupees).toBeUndefined();
     expect((await call('GET', `/g/${token}/debts/${debt.ref}/upi`)).status).toBe(409);
   });
 

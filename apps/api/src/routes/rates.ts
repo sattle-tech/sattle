@@ -2,7 +2,9 @@
  * GET /rates/convert?from=OMR&to=INR → ConversionRate: what a rial is in paise
  * now, for an expense paid in rials in a group kept in rupees. The app shows
  * it before the expense is saved, and the expense keeps it (ForeignAmount), so
- * what anyone owes doesn't move with the market afterwards.
+ * what anyone owes doesn't move with the market afterwards. A debt paid in
+ * another currency goes by it too, in the app and on a group's page, which has
+ * no account to ask with, so this is public.
  *   a pair no expense can have           → 400 invalid_input
  *   no source has a rate for it now      → 503 network
  */

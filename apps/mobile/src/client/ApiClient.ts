@@ -30,6 +30,7 @@ import {
   type PendingJoin,
   type JoinAs,
   type LedgerBackup,
+  type LinkPayment,
   type MarkSettledInput,
   type Member,
   type PayLink,
@@ -392,19 +393,19 @@ export class ApiClient implements SattleClient {
   getGroupLinkUpi(token: string, ref: string) {
     return this.request<UpiPayee>('GET', `/g/${encodeURIComponent(token)}/debts/${encodeURIComponent(ref)}/upi`);
   }
-  async groupLinkPaidByUpi(token: string, ref: string, amount?: number, idempotencyKey = newIdempotencyKey()) {
+  async groupLinkPaidByUpi(token: string, ref: string, paid: LinkPayment = {}, idempotencyKey = newIdempotencyKey()) {
     await this.request(
       'POST',
       `/g/${encodeURIComponent(token)}/debts/${encodeURIComponent(ref)}/paid-by-upi`,
-      partBody(amount),
+      paid,
       idempotencyKey
     );
   }
-  async markPaidFromGroupLink(token: string, ref: string, amount?: number, idempotencyKey = newIdempotencyKey()) {
+  async markPaidFromGroupLink(token: string, ref: string, paid: LinkPayment = {}, idempotencyKey = newIdempotencyKey()) {
     await this.request(
       'POST',
       `/g/${encodeURIComponent(token)}/debts/${encodeURIComponent(ref)}/paid-another-way`,
-      partBody(amount),
+      paid,
       idempotencyKey
     );
   }

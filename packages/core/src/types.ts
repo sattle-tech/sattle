@@ -594,11 +594,25 @@ export interface GroupGuestDebt {
    */
   upi?: boolean;
   /**
+   * The same, in a group that isn't in rupees. UPI moves only rupees, so the page turns the debt
+   * into them, and says what was paid (LinkPayment.original). Apart from `upi`, since an app from
+   * before this would ask for a debt of 10 rials as if it were rupees.
+   */
+  upiInRupees?: true;
+  /**
    * Whether the page can mark it as paid, for a payment made outside Sattle (cash, UPI to a phone
    * number). Whatever the person owed has set up, or hasn't: it only needs them to have joined, so
    * there is someone who can undo it if it wasn't paid.
    */
   markable?: true;
+}
+
+/** What the group page says was paid of a debt. Nothing in it, for all of what's owed in the group's own currency. */
+export interface LinkPayment {
+  /** What it settles, in the group's currency, when that's part of the debt or it was paid in another. */
+  amount?: number;
+  /** What was paid for it, in another currency than the group's. Rupees, for UPI in a group kept in anything else. */
+  original?: ForeignAmount;
 }
 
 /** Only what the group page may show. Names and amounts, no member or group ids. */

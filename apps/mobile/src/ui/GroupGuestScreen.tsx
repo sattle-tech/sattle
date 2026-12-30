@@ -18,9 +18,14 @@
  * that they've joined, so there is someone to undo it, and it settles the
  * debt at once too. The page can't change the group's spends, and it can't
  * tell who is looking, so every debt gets the same buttons: paying someone
- * else's is allowed. In a group kept in dollars or rials (settledByMarking)
- * Mark as paid is as good a way as any, beside Lightning where the person
- * owed can be paid that way.
+ * else's is allowed.
+ *
+ * Every way the person owed has set up is there, whatever the group is kept
+ * in. A debt starts out in the group's own currency. UPI moves only rupees, so
+ * in any other group it says what the debt comes to in them, at the day's
+ * rate, and that's what is paid. Lightning turns it into sats on the pay page.
+ * And money that went another way can have gone in another currency, picked
+ * from the sign beside the amount (PaidIn.tsx).
  *
  * Each of those asks how much first, as Settle up does in the app: all of
  * it, which is where it starts, or part of it, typed in (SettleAmount). The
@@ -44,12 +49,17 @@ import { Platform, StyleSheet, Text, View } from 'react-native';
 
 import {
   SattleError,
+  UPI_CURRENCY,
+  foreignCurrenciesFor,
   formatAmount,
   joinPath,
+  payInstead,
   settledByMarking,
   upiPayUri,
+  type ForeignAmount,
   type GroupGuestDebt,
   type GroupGuestExpense,
+  type LinkPayment,
   type UpiPayee,
 } from '@sattle/core';
 import { useScreenView } from '../analytics/useScreenView';
@@ -60,6 +70,7 @@ import { useActionKeys, useClient, useRead } from '../react/SattleProvider';
 import { useBackFromUpi } from '../react/useBackFromUpi';
 import { useBack } from './backNavigation';
 import { GuestPayScreen } from './GuestPayScreen';
+import { Converted, usePaidIn, useRate } from './PaidIn';
 import { SettleAmount, useAmountChoice } from './SettleAmount';
 import { copyToPayLine, UpiPanel } from './UpiPanel';
 import { Amount, Avatar, Button, Card, Divider, ErrorState, Loading, Screen, SectionLabel } from './primitives';
@@ -78,15 +89,25 @@ const REFRESH_MS = 4000;
 
 /**
  * What useBackFromUpi keeps of the debt someone left to pay in a UPI app: its
- * ref, and the part, when it was part, so a tab reloaded meanwhile still asks
- * about the amount they paid.
+ * ref, the part, when it was part, and the rupees and their rate, when the
+ * group isn't in them, so a tab reloaded meanwhile still asks about the amount
+ * they paid.
  */
-const leftFor = (ref: string, part: number | undefined) => (part === undefined ? ref : `${ref}@${part}`);
-const cameBackFrom = (left: string | null) => {
+const leftFor = (ref: string, { amount, original }: LinkPayment) =>
+  [ref, ...(amount === undefined ? [] : [amount]), ...(original ? [original.amount, original.rate] : [])].join('@');
+const cameBackFrom = (left: string | null): { ref: string; paid: LinkPayment } | null => {
   if (left === null) return null;
-  const [ref, part] = left.split('@');
-  return { ref, part: part ? Number(part) : undefined };
+  const [ref, amount, rupees, rate] = left.split('@');
+  return {
+    ref,
+    paid: {
+      ...(amount && { amount: Number(amount) }),
+      ...(rupees && rate && { original: { currency: UPI_CURRENCY, amount: Number(rupees), rate: Number(rate) } }),
+    },
+  };
 };
+
+const takesUpi = (debt: GroupGuestDebt) => Boolean(debt.upi || debt.upiInRupees);
 
 /** Who the link offers to join as is asked for again, on coming back to this page, only once it's this old. */
 const JOIN_AHEAD_FRESH_MS = 30_000;
@@ -130,7 +151,7 @@ export function GroupGuestScreen({ token, onBack, onJoin }: GroupGuestScreenProp
    * What was just said to be paid here. All of it settles the debt, which goes from the list; part
    * of it leaves `left` owed under it. Either way the page says what happened.
    */
-  const [said, setSaid] = useState<{ from: string; to: string; amount: number; left: number } | null>(null);
+  const [said, setSaid] = useState<{ from: string; to: string; amount: number; original?: ForeignAmount; left: number } | null>(null);
   /** The debt someone left this page to pay in a UPI app, once they're back: the one to ask about. */
   const back = useBackFromUpi(`g/${token}`);
   const cameBack = cameBackFrom(back.back);
@@ -216,31 +237,32 @@ export function GroupGuestScreen({ token, onBack, onJoin }: GroupGuestScreenProp
   useEffect(() => {
     if (cameBackFor === null || !data) return;
     const debt = data.debts.find((d) => d.ref === cameBackFor);
-    if (!debt?.upi) return back.answered();
+    if (!debt || !takesUpi(debt)) return back.answered();
     if (upi?.ref !== cameBackFor) void openUpi(cameBackFor);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cameBackFor, data]);
 
   /** The debt as the page shows it, for saying what was settled once it has gone from the list. */
   const debtOf = (ref: string) => data?.debts.find((d) => d.ref === ref);
-  /** What was paid of `debt`: all of it, unless `part` says otherwise. */
-  const paidOf = (debt: GroupGuestDebt, part: number | undefined) => ({
+  /** What was paid of `debt`: all of it, unless `amount` says otherwise. */
+  const paidOf = (debt: GroupGuestDebt, { amount = debt.amount, original }: LinkPayment) => ({
     from: debt.from,
     to: debt.to,
-    amount: part ?? debt.amount,
-    left: part === undefined ? 0 : debt.amount - part,
+    amount,
+    original,
+    left: debt.amount - amount,
   });
 
   // Settles it at once, all of it or the part. The person owed can undo it if it never arrived.
-  const sayPaid = async (ref: string, part: number | undefined) => {
+  const sayPaid = async (ref: string, paid: LinkPayment) => {
     setSaying(true);
     setFailed(null);
     const debt = debtOf(ref);
     try {
-      await keys.run('upi-paid', { token, ref, part }, (k) => client.groupLinkPaidByUpi(token, ref, part, k));
+      await keys.run('upi-paid', { token, ref, paid }, (k) => client.groupLinkPaidByUpi(token, ref, paid, k));
       setUpi(null);
       back.answered();
-      if (debt) setSaid(paidOf(debt, part));
+      if (debt) setSaid(paidOf(debt, paid));
     } catch (e) {
       setFailed({ ref, message: e instanceof Error ? e.message : 'Couldn’t send that. Try again.' });
     } finally {
@@ -262,14 +284,14 @@ export function GroupGuestScreen({ token, onBack, onJoin }: GroupGuestScreenProp
   };
 
   // Settles it at once too.
-  const markPaid = async (ref: string, part: number | undefined) => {
+  const markPaid = async (ref: string, paid: LinkPayment) => {
     setSaying(true);
     setFailed(null);
     const debt = debtOf(ref);
     try {
-      await keys.run('mark-paid', { token, ref, part }, (k) => client.markPaidFromGroupLink(token, ref, part, k));
+      await keys.run('mark-paid', { token, ref, paid }, (k) => client.markPaidFromGroupLink(token, ref, paid, k));
       setMarking(null);
-      if (debt) setSaid(paidOf(debt, part));
+      if (debt) setSaid(paidOf(debt, paid));
     } catch (e) {
       setFailed({ ref, message: e instanceof Error ? e.message : 'Couldn’t send that. Try again.' });
     } finally {
@@ -335,7 +357,9 @@ export function GroupGuestScreen({ token, onBack, onJoin }: GroupGuestScreenProp
           <View style={[s.asked, { marginBottom: space.sm }]}>
             <Text style={s.askedTitle}>Marked as paid</Text>
             <Text style={s.caption}>
-              {said.from} paid {said.to} {formatAmount(said.amount, data.currency)}
+              {said.from} paid {said.to}{' '}
+              {said.original && `${formatAmount(said.original.amount, said.original.currency)} for `}
+              {formatAmount(said.amount, data.currency)}
               {said.left > 0 ? `, and ${formatAmount(said.left, data.currency)} is still owed` : ''}. {said.to} can undo
               it if it didn’t arrive.
             </Text>
@@ -361,16 +385,16 @@ export function GroupGuestScreen({ token, onBack, onJoin }: GroupGuestScreenProp
                 onSettle={(part) => settle(debt.ref, part)}
                 upi={
                   upi?.ref === debt.ref
-                    ? { payee: upi.payee, saying, asked: cameBack?.ref === debt.ref ? { part: cameBack.part } : null }
+                    ? { payee: upi.payee, saying, asked: cameBack?.ref === debt.ref ? cameBack.paid : null }
                     : null
                 }
                 onUpi={() => openUpi(debt.ref)}
-                onLeftForUpi={(part) => back.leaving(leftFor(debt.ref, part))}
-                onPaidByUpi={(part) => sayPaid(debt.ref, part)}
+                onLeftForUpi={(paid) => back.leaving(leftFor(debt.ref, paid))}
+                onPaidByUpi={(paid) => sayPaid(debt.ref, paid)}
                 onNotPaid={back.answered}
                 marking={marking === debt.ref ? { saying } : null}
                 onMark={() => openMarking(debt.ref)}
-                onMarkedPaid={(part) => markPaid(debt.ref, part)}
+                onMarkedPaid={(paid) => markPaid(debt.ref, paid)}
               />
             ))}
           </View>
@@ -430,43 +454,59 @@ function DebtCard({
   onSettle: (part: number | undefined) => void;
   /**
    * Open when this debt is being paid by UPI; `payee` is null while the page asks who to pay.
-   * `asked` once they are back from a UPI app the page handed them to, with the part they left
-   * to pay, if it was part: it asks what happened.
+   * `asked` once they are back from a UPI app the page handed them to, with what they left to
+   * pay: it asks what happened.
    */
-  upi: { payee: UpiPayee | null; saying: boolean; asked: { part: number | undefined } | null } | null;
+  upi: { payee: UpiPayee | null; saying: boolean; asked: LinkPayment | null } | null;
   onUpi: () => void;
-  /** The link is being handed to a UPI app, for all of it or the part. */
-  onLeftForUpi: (part: number | undefined) => void;
-  onPaidByUpi: (part: number | undefined) => void;
+  /** The link is being handed to a UPI app, for this. */
+  onLeftForUpi: (paid: LinkPayment) => void;
+  onPaidByUpi: (paid: LinkPayment) => void;
   /** They came back and the payment hadn't gone through. Back to paying. */
   onNotPaid: () => void;
   /** Open when Mark as paid is asking whether it was paid another way. */
   marking: { saying: boolean } | null;
   /** Opens that question, or closes it. */
   onMark: () => void;
-  onMarkedPaid: (part: number | undefined) => void;
+  onMarkedPaid: (paid: LinkPayment) => void;
 }) {
   const color = useColors();
   const s = useStyles();
-  const canPay = debt.payable || debt.upi;
+  const canPay = debt.payable || takesUpi(debt);
   const canMark = debt.markable;
   // Dollars are paid outside Sattle, as a rule: marking it paid isn't the other way, it's a way.
   const byMarking = settledByMarking(currency);
+  const open = upi ? 'upi' : lightning ? 'lightning' : marking && canMark ? 'mark' : null;
+  // What the amount can be put in, besides the group's own currency. UPI only moves rupees, and
+  // Lightning turns what's owed into sats itself. Anything can have gone another way.
+  const offered = open === 'mark' ? foreignCurrenciesFor(currency) : open === 'upi' ? [UPI_CURRENCY] : [];
+  const paidIn = usePaidIn(currency, undefined, offered);
   // How much: each way to pay asks as it opens. Moving from one to another keeps what was
-  // chosen; once none is open it is all of it again.
-  const choice = useAmountChoice(debt.amount, currency);
-  const open = Boolean(upi || lightning || (marking && canMark));
+  // chosen, unless the next can't be paid in that; once none is open it is all of it again.
+  const choice = useAmountChoice(debt.amount, currency, paidIn);
   useEffect(() => {
+    const kept = paidIn.currency === currency || offered.some((c) => c === paidIn.currency);
+    if (!kept) paidIn.pick(currency);
     if (!open) choice.reset();
+    else if (!kept) choice.setText('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   const ready = choice.amount !== null;
-  /** The part chosen, for the server. All of it is sent as nothing, which settles what is owed then. */
-  const part = choice.part && choice.amount !== null ? choice.amount : undefined;
+  const inRupees = currency === UPI_CURRENCY;
+  const rupeeRate = useRate(open === 'upi' && !inRupees ? UPI_CURRENCY : null, currency);
+  /** What UPI has to move for that much of the debt, in a group that isn't in rupees. Null until there's a rate. */
+  const rupees =
+    (choice.original?.currency === UPI_CURRENCY ? choice.original : undefined) ??
+    (choice.amount !== null && typeof rupeeRate.rate === 'number' ? payInstead(choice.amount, UPI_CURRENCY, rupeeRate.rate) : null);
+  /** What's chosen, for the server. All of it, in the group's own currency, is sent as nothing: that settles what is owed then. */
+  const paid = (original = choice.original): LinkPayment =>
+    choice.amount === null || (!choice.part && !original) ? {} : { amount: choice.amount, ...(original && { original }) };
+  const byUpi = inRupees ? choice.amount : (rupees?.amount ?? null);
+  const paidByUpi = inRupees ? paid() : paid(rupees ?? undefined);
   const fmt = (minor: number) => formatAmount(minor, currency);
   /** Said under a payment, once they've paid: what it does. */
-  const settles = (paid: number | undefined) =>
-    paid === undefined
+  const settles = ({ amount = debt.amount }: LinkPayment) =>
+    amount === debt.amount
       ? `That settles it, and ${debt.to} can undo it if it didn’t arrive.`
       : `${debt.to} can undo it if it didn’t arrive.`;
   return (
@@ -480,7 +520,7 @@ function DebtCard({
           <Amount minor={debt.amount} currency={currency} size="sm" />
         </View>
       </View>
-      {!debt.payable && !debt.upi && (
+      {!canPay && (
         <Text style={s.indented}>
           {byMarking
             ? debt.markable
@@ -493,13 +533,13 @@ function DebtCard({
       )}
       {(canPay || canMark) && (
         <View style={[s.payButtons, s.indentedBlock]}>
-          {canPay && debt.upi && (
+          {takesUpi(debt) && (
             <Button label="Pay by UPI" variant={upi ? 'secondary' : 'primary'} disabled={disabled} onPress={onUpi} />
           )}
-          {canPay && debt.payable && (
+          {debt.payable && (
             <Button
               label="Pay with Lightning"
-              variant={debt.upi || lightning ? 'secondary' : 'primary'}
+              variant={takesUpi(debt) || lightning ? 'secondary' : 'primary'}
               disabled={disabled}
               onPress={onLightning}
             />
@@ -523,7 +563,7 @@ function DebtCard({
             variant="primary"
             busy={busy}
             disabled={disabled || !ready}
-            onPress={() => onSettle(part)}
+            onPress={() => onSettle(paid().amount)}
           />
         </View>
       )}
@@ -536,33 +576,47 @@ function DebtCard({
               <Text style={s.askedTitle}>Did the payment go through?</Text>
               <Text style={s.caption}>
                 Your UPI app doesn’t tell this page what happened. If you paid {debt.to} the{' '}
-                {fmt(upi.asked.part ?? debt.amount)}, say so here. {settles(upi.asked.part)}
+                {upi.asked.original ? formatAmount(upi.asked.original.amount, UPI_CURRENCY) : fmt(upi.asked.amount ?? debt.amount)}, say so
+                here. {settles(upi.asked)}
               </Text>
               <Button
                 label="Yes, I’ve paid"
                 variant="primary"
                 busy={upi.saying}
-                onPress={() => onPaidByUpi(upi.asked?.part)}
+                onPress={() => upi.asked && onPaidByUpi(upi.asked)}
               />
               <Button label="No, it didn’t go through" variant="quiet" disabled={upi.saying} onPress={onNotPaid} />
             </View>
           ) : upi.payee ? (
             <>
-              <SettleAmount choice={choice} />
-              {choice.amount !== null && (
+              <SettleAmount
+                choice={choice}
+                comesTo={
+                  !inRupees && (
+                    <Converted
+                      from={UPI_CURRENCY}
+                      to={currency}
+                      rate={rupeeRate.rate}
+                      amount={rupees && formatAmount(rupees.amount, UPI_CURRENCY)}
+                      onRetry={rupeeRate.retry}
+                    />
+                  )
+                }
+              />
+              {byUpi !== null && (
                 <>
                   <UpiPanel
                     payee={upi.payee}
-                    uri={upiPayUri({ upiId: upi.payee.upiId, name: upi.payee.name, amount: choice.amount, note: groupName })}
-                    onOpened={() => onLeftForUpi(part)}
+                    uri={upiPayUri({ upiId: upi.payee.upiId, name: upi.payee.name, amount: byUpi, note: groupName })}
+                    onOpened={() => onLeftForUpi(paidByUpi)}
                   />
                   <Text style={s.caption}>
                     {Platform.OS === 'web'
-                      ? copyToPayLine(fmt(choice.amount))
-                      : `Pay ${fmt(choice.amount)}, then tap below.`}{' '}
-                    {settles(part)}
+                      ? copyToPayLine(formatAmount(byUpi, UPI_CURRENCY))
+                      : `Pay ${formatAmount(byUpi, UPI_CURRENCY)}, then tap below.`}{' '}
+                    {settles(paidByUpi)}
                   </Text>
-                  <Button label="I’ve paid" variant="primary" busy={upi.saying} onPress={() => onPaidByUpi(part)} />
+                  <Button label="I’ve paid" variant="primary" busy={upi.saying} onPress={() => onPaidByUpi(paidByUpi)} />
                 </>
               )}
             </>
@@ -584,7 +638,7 @@ function DebtCard({
             variant="primary"
             busy={marking.saying}
             disabled={!ready}
-            onPress={() => onMarkedPaid(part)}
+            onPress={() => onMarkedPaid(paid())}
           />
           <Button label="Cancel" variant="quiet" disabled={marking.saying} onPress={onMark} />
         </View>

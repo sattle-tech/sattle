@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { conversionRate, convertForeign, type Debt, type Expense, type ExpenseInput, type Group, type GroupGuestView, type GroupLink, type GuestView, type HistoryEntry, type JoinView, type Member, type Settlement, type User } from '@sattle/core';
+import { conversionRate, convertForeign, type Debt, type Expense, type ExpenseInput, type Group, type GroupGuestView, type GroupLink, type GuestView, type HistoryEntry, type JoinView, type LinkPayment, type Member, type Settlement, type User } from '@sattle/core';
 
 import { createApp } from './app';
 import { openDb } from './db';
@@ -92,7 +92,8 @@ describe('GET /rates/convert', () => {
   it('says what one is worth in the other’s smallest unit', async () => {
     const { call } = await setup('INR');
     expect(await call('GET', '/rates/convert?from=OMR&to=INR')).toMatchObject({ status: 200, body: { rate: 24351.1, provider: 'Test' } });
-    expect(await call('GET', '/rates/convert?from=USD&to=OMR')).toMatchObject({ status: 200, body: { rate: 384.5 } });
+    // With no account too: a group's page asks it.
+    expect(await call('GET', '/rates/convert?from=USD&to=OMR', undefined, 'nobody')).toMatchObject({ status: 200, body: { rate: 384.5 } });
   });
 
   it('refuses a pair no expense can have', async () => {
@@ -183,5 +184,62 @@ describe('a debt paid in another currency', () => {
   it('has nothing of the kind when it was paid in the group’s own', async () => {
     const { mark } = await owing();
     expect((await mark(1_545)).body).not.toHaveProperty('original');
+  });
+});
+
+describe('a debt on the link of a group kept in rials', () => {
+  /** Kabir owes Riya OMR 1.545, and she takes UPI. */
+  async function shared() {
+    const at = await setup('OMR');
+    await at.call('POST', `${at.base}/expenses`, at.expense(3_090));
+    await at.call('PUT', '/me/upi', { upiId: 'riya@okhdfcbank' });
+    const { token } = (await at.call<GroupLink>('POST', `${at.base}/link`)).body;
+    const page = async () => (await at.call<GroupGuestView>('GET', `/g/${token}`)).body.debts;
+    const [debt] = await page();
+    const say = (how: 'paid-by-upi' | 'paid-another-way', paid: LinkPayment = {}) => at.call('POST', `/g/${token}/debts/${debt!.ref}/${how}`, paid);
+    const settled = async () => (await at.call<Settlement[]>('GET', `${at.base}/settlements`)).body;
+    return { ...at, token, page, debt: debt!, say, settled };
+  }
+  // ₹376.22 at 4.1066 baisa a rupee.
+  const inRupees = { currency: 'INR', amount: 37_622, rate: 4.1066 };
+
+  it('can be paid every way she has set up', async () => {
+    const { debt } = await shared();
+    expect(debt).toMatchObject({ payable: true, upiInRupees: true, markable: true });
+    expect(debt).not.toHaveProperty('upi');
+  });
+
+  it('by UPI, settles the rials and keeps the rupees that were paid', async () => {
+    const { say, page, settled } = await shared();
+    expect((await say('paid-by-upi', { amount: 1_545, original: inRupees })).status).toBe(201);
+    expect(await page()).toEqual([]);
+    expect(await settled()).toMatchObject([{ rail: 'upi', amount: 1_545, currency: 'OMR', original: inRupees, viaLink: true }]);
+  });
+
+  it('by UPI, isn’t taken without the rupees, or with ones that aren’t what it comes to', async () => {
+    const { say, page } = await shared();
+    for (const paid of [{}, { amount: 1_545 }, { amount: 1_545, original: { currency: 'USD', amount: 402, rate: 384.5 } }, { amount: 1_545, original: { ...inRupees, amount: 100 } }]) {
+      expect(await say('paid-by-upi', paid)).toMatchObject({ status: 400, body: { code: 'invalid_input' } });
+    }
+    expect(await say('paid-by-upi', { amount: 3_090, original: { ...inRupees, amount: 75_245 } })).toMatchObject({ status: 409 });
+    expect(await page()).toMatchObject([{ amount: 1_545 }]);
+  });
+
+  it('another way, can have been paid in another currency, for part of it', async () => {
+    const { say, page, settled } = await shared();
+    const inDollars = { currency: 'USD', amount: 200, rate: 384.5 };
+    expect((await say('paid-another-way', { amount: 769, original: inDollars })).status).toBe(201);
+    expect(await page()).toMatchObject([{ amount: 776 }]);
+    expect(await settled()).toMatchObject([{ rail: 'manual', amount: 769, original: inDollars }]);
+    // And in the group's own, as an app from before this says it.
+    expect((await say('paid-another-way')).status).toBe(201);
+    expect(await page()).toEqual([]);
+  });
+
+  it('is over Lightning alone on its pay link, which asks for the debt as it stands', async () => {
+    const { call, token, debt } = await shared();
+    const link = (await call<{ token: string }>('POST', `/g/${token}/debts/${debt.ref}/pay-link`)).body.token;
+    expect((await call<GuestView>('GET', `/s/${link}`)).body).not.toHaveProperty('upi');
+    expect((await call('GET', `/s/${link}/upi`)).status).toBe(409);
   });
 });

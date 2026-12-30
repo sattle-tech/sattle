@@ -29,6 +29,7 @@ import type {
   JoinAs,
   JoinRequest,
   LedgerBackup,
+  LinkPayment,
   MarkSettledInput,
   Member,
   PayLink,
@@ -233,26 +234,27 @@ export interface SattleClient {
   payFromGroupLink(token: string, ref: string, amount?: number, idempotencyKey?: string): Promise<{ token: string }>;
   /**
    * Public. Where to pay the debt `ref` by UPI, when the person owed allows it
-   * from shared links (the debt's `upi`). Throws `member_cannot_receive` when
-   * they don't, `link_expired` if the debt is gone.
+   * from shared links (the debt's `upi` or `upiInRupees`). Throws
+   * `member_cannot_receive` when they don't, `link_expired` if the debt is gone.
    */
   getGroupLinkUpi(token: string, ref: string): Promise<UpiPayee>;
   /**
-   * Public. Says the debt `ref` was paid by UPI: all of it, or the part
-   * `amount`. That settles it at once; the person owed can undo it if it
-   * never arrived. Throws `conflict` for more than is owed.
+   * Public. Says the debt `ref` was paid by UPI: all of it, or what `paid`
+   * says, which has the rupees when the group isn't kept in them. That settles
+   * it at once; the person owed can undo it if it never arrived. Throws
+   * `conflict` for more than is owed.
    */
-  groupLinkPaidByUpi(token: string, ref: string, amount?: number, idempotencyKey?: string): Promise<void>;
+  groupLinkPaidByUpi(token: string, ref: string, paid?: LinkPayment, idempotencyKey?: string): Promise<void>;
   /**
-   * Public. Marks the debt `ref` as paid another way, all of it or the part
-   * `amount`: cash, or UPI to the person's phone number. Needs no UPI ID or
+   * Public. Marks the debt `ref` as paid another way, all of it or what `paid`
+   * says: cash, or UPI to the person's phone number. Needs no UPI ID or
    * Lightning address, only the debt's `markable`, which says the person owed
    * has joined, so someone can undo it if it never arrived. It settles the
    * debt at once. Throws `conflict` when they haven't joined, for more than
    * is owed, or while a Lightning payment for it is under way, `link_expired`
    * if the debt is gone.
    */
-  markPaidFromGroupLink(token: string, ref: string, amount?: number, idempotencyKey?: string): Promise<void>;
+  markPaidFromGroupLink(token: string, ref: string, paid?: LinkPayment, idempotencyKey?: string): Promise<void>;
 
   // -- changing and removing ------------------------------------------------
   //
