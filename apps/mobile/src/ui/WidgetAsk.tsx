@@ -1,6 +1,7 @@
 /**
- * What a home screen widget opened the app for, or a bill shared with it
- * (widgets/links.ts), on its way to a group: neither can say which one it's for,
+ * What a home screen widget opened the app for, a bill shared with it, or a
+ * screen in a group that a message's button opens (widgets/links.ts), on its
+ * way to a group: none of them can say which one it's for,
  * so with more than one to choose from, this asks. With one, it goes straight
  * there, unless that would lose something they were typing. And with an expense
  * open that they may only have been looking at, it asks whether the bill is for
@@ -23,7 +24,7 @@ import { analytics } from '../analytics/analytics';
 import { stopWords } from '../bill/scanning';
 import { scansBills } from '../bill/useBillScan';
 import { useView } from '../data/useAppData';
-import { groupsFor, type Ask } from '../widgets/links';
+import { groupsFor, isBill, type Ask } from '../widgets/links';
 import { GroupTile } from './GroupsListScreen';
 import { Button, Popup } from './primitives';
 import { makeStyles, space, type, useColors } from './theme';
@@ -44,6 +45,27 @@ export interface WidgetAskProps {
   onUp: (up: boolean) => void;
 }
 
+/** Before something they've tapped takes them off a page with something typed on it. */
+export function LeaveAsk({ label = 'Leave', onLeave, onStay }: { label?: string; onLeave: () => void; onStay: () => void }) {
+  const s = useStyles();
+  return (
+    <Popup
+      title="Leave this page?"
+      onClose={onStay}
+      buttons={
+        <>
+          <Button label={label} variant="primary" onPress={onLeave} />
+          <Button label="Stay here" variant="quiet" onPress={onStay} />
+        </>
+      }
+    >
+      <Text style={s.body}>What you’ve typed here isn’t saved, and won’t be kept.</Text>
+    </Popup>
+  );
+}
+
+const LEAVE_FOR: Partial<Record<Ask, string>> = { addExpense: 'Add an expense', scanBill: 'Scan the bill', sharedBill: 'Read the bill' };
+
 export function WidgetAsk({ ask, staysIn, open, onGroup, onNewGroup, onClose, onUp }: WidgetAskProps) {
   const color = useColors();
   const s = useStyles();
@@ -54,7 +76,7 @@ export function WidgetAsk({ ask, staysIn, open, onGroup, onNewGroup, onClose, on
   // As it was when they came back to it.
   const [typed] = useState(hasUnsaved);
 
-  const can = ask === 'addExpense' || scansBills('INR');
+  const can = !isBill(ask) || scansBills('INR');
   const only = groups?.length === 1 ? groups[0]! : null;
   const straight = can && only !== null && !open && (!typed || only.group.id === staysIn);
   useEffect(() => {
@@ -93,29 +115,24 @@ export function WidgetAsk({ ask, staysIn, open, onGroup, onNewGroup, onClose, on
         }
       >
         <Text style={s.body}>
-          {ask === 'addExpense' ? 'An expense goes in a group.' : `Bills can be ${ask === 'sharedBill' ? 'read' : 'scanned'} in a group kept in rupees.`}
+          {isBill(ask)
+            ? `Bills can be ${ask === 'sharedBill' ? 'read' : 'scanned'} in a group kept in rupees.`
+            : ask === 'addExpense'
+              ? 'An expense goes in a group.'
+              : 'You need a group for this.'}
         </Text>
       </Popup>
     );
   }
   if (only && !open) {
-    return (
-      <Popup
-        title="Leave this page?"
-        onClose={onClose}
-        buttons={
-          <>
-            <Button label={ask === 'addExpense' ? 'Add an expense' : ask === 'sharedBill' ? 'Read the bill' : 'Scan the bill'} variant="primary" onPress={() => pick(only)} />
-            <Button label="Stay here" variant="quiet" onPress={onClose} />
-          </>
-        }
-      >
-        <Text style={s.body}>What you’ve typed here isn’t saved, and won’t be kept.</Text>
-      </Popup>
-    );
+    return <LeaveAsk label={LEAVE_FOR[ask]} onLeave={() => pick(only)} onStay={onClose} />;
   }
   return (
-    <Popup title={open ? 'What is the bill for?' : ask === 'addExpense' ? 'Which group is it for?' : 'Which group is the bill for?'} onClose={onClose} buttons={notNow}>
+    <Popup
+      title={open ? 'What is the bill for?' : isBill(ask) ? 'Which group is the bill for?' : ask === 'addExpense' ? 'Which group is it for?' : 'Which group?'}
+      onClose={onClose}
+      buttons={notNow}
+    >
       {typed && (
         <Text style={s.body}>
           What you’ve typed here isn’t saved, and won’t be kept

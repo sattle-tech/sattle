@@ -17,6 +17,8 @@
  * has no close button, and neither the backdrop nor the back button closes
  * it: only its own button, which leads where it says and leaves the popup
  * up, since an update that has to be made is made in the store, not here. A
+ * button can open one of the app's own screens instead of a link (`onScreen`),
+ * and then the popup goes whatever it says, or it would be over that screen. A
  * banner is a card along the top, with its button as a link in the app's
  * blue and an ×. The app moves down to make room for it rather than go under
  * it: everything below is told the top of the screen is clear (its safe
@@ -52,7 +54,7 @@ import React, { createContext, useContext, useEffect, useRef, useState } from 'r
 import { AppState, Image, Linking, Platform, Pressable, Text, View } from 'react-native';
 import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { OPEN_AFTER_AWAY_MS, type AppMessageView } from '@sattle/core';
+import { OPEN_AFTER_AWAY_MS, type AppMessageView, type AppScreen } from '@sattle/core';
 
 import { readToken } from '../account/tokenStore';
 import { analytics } from '../analytics/analytics';
@@ -62,17 +64,20 @@ import { Button, Glyph, Popup } from '../ui/primitives';
 import { makeStyles, radius, shadow, space, type, useColors } from '../ui/theme';
 import { MessageBook, fetchMessages } from './messages';
 import { readMessages, writeMessages } from './messageStore';
+import { screensHere } from './screens';
 
 /** How often a popup that can't be closed asks whether it's still meant to be up, while the app is open on it. */
 const RECALL_CHECK_MS = 60_000;
 
+/** This app, as the server is told of it, and as what it sends is checked against. */
+const thisApp = () => ({ platform: appPlatform, version: appVersion, screens: screensHere() });
+
 let book: MessageBook | null = null;
-const theBook = () =>
-  (book ??= new MessageBook({ read: readMessages, write: writeMessages }, { platform: appPlatform, version: appVersion }));
+const theBook = () => (book ??= new MessageBook({ read: readMessages, write: writeMessages }, thisApp()));
 
 /** As whoever is signed in, for what's been answered to them. A token that can't be read leaves what's for everyone. */
 const askServer = async () =>
-  fetchMessages(API_URL, { platform: appPlatform, version: appVersion }, fetch, await readToken().catch(() => null));
+  fetchMessages(API_URL, thisApp(), fetch, await readToken().catch(() => null));
 
 /** One that's up, as the latest list has it, or null once it's no longer sent to this app. */
 const stillUp = (up: AppMessageView | null) => (up ? (theBook().current(up.id) ?? null) : null);
@@ -119,7 +124,16 @@ const DonateUrl = createContext<string | undefined>(undefined);
 /** The link for Account's Donate row, while the admin site has one set for this platform. */
 export const useDonateUrl = () => useContext(DonateUrl);
 
-export function MessageHost({ children, held = false }: { children: React.ReactNode; held?: boolean }) {
+export function MessageHost({
+  children,
+  held = false,
+  onScreen,
+}: {
+  children: React.ReactNode;
+  held?: boolean;
+  /** A button that opens one of the app's own screens was tapped. */
+  onScreen: (screen: AppScreen) => void;
+}) {
   const insets = useSafeAreaInsets();
   const client = useClient();
   // Read when it's needed, not something an open waits on: a new sign-in key makes a new client with
@@ -206,6 +220,11 @@ export function MessageHost({ children, held = false }: { children: React.ReactN
     if (!m.action) return;
     record('message tapped', m);
     theBook().tapped(m.id);
+    if (m.action.screen) {
+      close();
+      onScreen(m.action.screen);
+      return;
+    }
     openLink(m.action.url);
     if (m.dismissible) close();
   };

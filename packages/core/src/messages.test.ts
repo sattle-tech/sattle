@@ -84,6 +84,15 @@ describe('showsFor', () => {
     expect(showsFor(message({ endsAt: new Date(NOW).toISOString() }), audience)).toBe(false);
     expect(showsFor(message({ endsAt: new Date(NOW + 1).toISOString() }), audience)).toBe(true);
   });
+
+  it('goes only to an app that has the screen its button opens', () => {
+    const scan = message({ action: { label: 'Try it', screen: 'scanBill' } });
+    expect(showsFor(scan, { ...audience, screens: ['groups', 'scanBill'] })).toBe(true);
+    expect(showsFor(scan, { ...audience, screens: ['groups'] })).toBe(false);
+    // An app from before a button could open a screen doesn't say which it has.
+    expect(showsFor(scan, audience)).toBe(false);
+    expect(showsFor(message({ action: { label: 'Look', url: 'https://example.com' } }), audience)).toBe(true);
+  });
 });
 
 describe('isDue', () => {

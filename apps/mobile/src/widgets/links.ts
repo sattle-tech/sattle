@@ -7,7 +7,9 @@
  * The widgets are drawn outside the app, by ios-widgets on an iPhone and
  * modules/home-widgets on Android. They hold nothing of anyone's, so they can't
  * say which group it's for, and nor can what's shared: the app asks
- * (ui/WidgetAsk.tsx).
+ * (ui/WidgetAsk.tsx). A message from the admin site, which goes to everyone,
+ * can't say either, so one whose button opens a screen that's in a group asks
+ * the same way.
  *
  * The phone isn't told that the app takes these links, so no web page can open
  * it with one. Another app on an Android phone could, by naming the app's own
@@ -19,8 +21,11 @@
 
 import type { GroupSnapshot } from '@sattle/core';
 
-/** `sharedBill` is a file that's waiting to be read (BillScanner.receive). */
-export type Ask = 'addExpense' | 'scanBill' | 'sharedBill';
+/** `sharedBill` is a file that's waiting to be read (BillScanner.receive). From `group` on, a group's own screens, which only a message opens. */
+export type Ask = 'addExpense' | 'scanBill' | 'sharedBill' | 'group' | 'history' | 'groupSettings';
+
+/** Whether it's for a bill, which needs a group kept in rupees and a phone that can read one. */
+export const isBill = (ask: Ask): ask is 'scanBill' | 'sharedBill' => ask === 'scanBill' || ask === 'sharedBill';
 
 /** As each widget has them written, and modules/bill-scanner for what's shared on Android. */
 const LINKS: ReadonlyMap<string, Ask> = new Map([
@@ -46,6 +51,6 @@ export function groupsFor(ask: Ask, groups: readonly GroupSnapshot[]): GroupSnap
   // A group's expenses come oldest first. One with none yet was last used when it was made.
   const used = ({ group, expenses }: GroupSnapshot) => expenses[expenses.length - 1]?.createdAt ?? group.createdAt;
   return groups
-    .filter((g) => ask === 'addExpense' || g.group.currency === 'INR')
+    .filter((g) => !isBill(ask) || g.group.currency === 'INR')
     .sort((a, b) => Date.parse(used(b)) - Date.parse(used(a)));
 }

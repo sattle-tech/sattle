@@ -14,7 +14,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { canChangeExpense, type Debt, type Expense, type GroupSnapshot, type HistoryEntry, type Member, type PayWays } from '@sattle/core';
+import { canChangeExpense, type AppScreen, type Debt, type Expense, type GroupSnapshot, type HistoryEntry, type Member, type PayWays } from '@sattle/core';
 import { billScanner } from '../bill/scanner';
 import { isScanning, type ScanAsk } from '../bill/useBillScan';
 import type { SattleClient } from '../client/SattleClient';
@@ -23,7 +23,7 @@ import { GROUP_PAGE_HEAD_MS, JOIN_HEAD_MS, readNow, reads, warm } from '../data/
 import { useAppData, useNotices, useView } from '../data/useAppData';
 import { MessageHost } from '../messages/MessageHost';
 import { SattleProvider, isMock, useClient, useWarmPaymentMode } from '../react/SattleProvider';
-import { AccountPageScreen, type AccountPage } from './AccountPages';
+import { AccountPageScreen, useGetPaid, type AccountPage } from './AccountPages';
 import { AccountScreen } from './AccountScreen';
 import { ActivityScreen } from './ActivityScreen';
 import { AddExpenseScreen, type ExpenseStart } from './AddExpenseScreen';
@@ -42,14 +42,14 @@ import { AboveBottomBar, Loading, Screen, Sheet, Toast, useKeyboardUp, useToast 
 import { RestoreScreen } from './RestoreScreen';
 import { siriAvailable, useSiri, type SiriOpens } from '../siri/siri';
 import { homeWidgets } from '../widgets/homeWidgets';
-import { askedBy, groupsFor, type Ask } from '../widgets/links';
+import { askedBy, groupsFor, isBill, type Ask } from '../widgets/links';
 import { watchOpened } from '../widgets/opened';
 import { SettleUpSheet } from './SettleUpSheet';
 import { StatsScreen } from './StatsScreen';
 import { OfflineBanner } from './OfflineBanner';
 import { UpdateBanner } from './UpdateBanner';
 import { hasUnsaved } from './unsaved';
-import { WidgetAsk } from './WidgetAsk';
+import { LeaveAsk, WidgetAsk } from './WidgetAsk';
 import { TabBar, useTabBarSpace, type TabItem } from './TabBar';
 import { makeStyles, radius, space, type } from './theme';
 
@@ -87,7 +87,8 @@ type Route =
   | { name: 'history'; groupId: string }
   | { name: 'stats'; groupId: string }
   | { name: 'activity' }
-  | { name: 'faq'; ways: PayWays }
+  /** `ways`: the ways to get paid that Account shows. A message's button opens it without having been there. */
+  | { name: 'faq'; ways?: PayWays }
   /** Without `page`, the list of settings; with one, that setting's page. */
   | { name: 'account'; page?: AccountPage }
   | { name: 'join'; token?: string }
@@ -188,9 +189,11 @@ function Navigator({
   // Which payments the server makes decides who has a Pay button and what the sheet behind it
   // offers: asked now, so the first group opened is drawn on the answer.
   useWarmPaymentMode();
-  // What a home screen widget opened the app for, or a bill shared with it, until there's a group for it (WidgetAsk).
+  // What a home screen widget opened the app for, a bill shared with it, or a message's screen in a group, until there's a group for it (WidgetAsk).
   const [asked, setAsked] = useState<{ ask: Ask; tap: number } | null>(null);
   const [asking, setAsking] = useState(false);
+  // Where a message's button goes, while they're asked about what's typed on the page it would take them off.
+  const [leaving, setLeaving] = useState<Route | null>(null);
   // From then until it's done, nothing else comes up: they opened the app for the one thing.
   const [errand, setErrand] = useState(false);
   // Once, over the groups list at launch, for someone with nowhere yet to be paid. See GetPaidSheet.
@@ -272,15 +275,55 @@ function Navigator({
       ? route
       : null;
   /** That one, when it's saved already and nothing on it is changed. They may only have been looking at it, so WidgetAsk asks. */
-  const lookingAt = asked && asked.ask !== 'addExpense' && onExpenseIn?.name === 'editExpense' && onExpenseIn.currency === 'INR' && !hasUnsaved() ? onExpenseIn : null;
+  const lookingAt = asked && isBill(asked.ask) && onExpenseIn?.name === 'editExpense' && onExpenseIn.currency === 'INR' && !hasUnsaved() ? onExpenseIn : null;
   const goFor = (ask: Ask, { group, members }: GroupSnapshot, userId: string, onto = onExpenseIn) => {
     leaveLink();
     if (ask === 'addExpense') {
       setRoute({ name: 'addExpense', groupId: group.id, groupName: group.name, members, currency: group.currency, userId });
       return;
     }
+    if (!isBill(ask)) {
+      const itsOwn: Route = { name: ask, groupId: group.id };
+      setRoute(itsOwn);
+      return;
+    }
     const scan: ScanAsk = { from: ask === 'sharedBill' ? 'shared' : 'camera' };
     setRoute(onto && onto.groupId === group.id ? { ...onto, scan } : { name: 'group', groupId: group.id, scan });
+  };
+  const leaveFor = (to: Route) => {
+    setLeaving(null);
+    leaveLink();
+    // The second tap of a double tap on the message's button would land on the page it opens.
+    guard();
+    setRoute(to);
+  };
+  /** Opens the screen a message's button is for (MessageHost): APP_SCREENS in @sattle/core has them all. */
+  const openScreen = (screen: AppScreen) => {
+    const go = (to: Route) => {
+      const there = to.name === 'account' ? route.name === 'account' && route.page === to.page : route.name === to.name;
+      if (there) return;
+      if (hasUnsaved()) setLeaving(to);
+      else leaveFor(to);
+    };
+    switch (screen) {
+      // In a group: which one is asked, and about what's typed, as for a widget.
+      case 'group':
+      case 'addExpense':
+      case 'scanBill':
+      case 'history':
+      case 'groupSettings':
+        return onAsk.current(screen);
+      case 'groups':
+      case 'newGroup':
+      case 'join':
+      case 'activity':
+      case 'account':
+      case 'faq':
+        return go({ name: screen });
+      // The rest are Account's pages, by the same names. One that's neither doesn't compile.
+      default:
+        return go({ name: 'account', page: screen });
+    }
   };
   // A phone that can't scan isn't offered the widget for it.
   useEffect(() => {
@@ -363,7 +406,7 @@ function Navigator({
         return (
           <NewGroupScreen
             example={route.example}
-            forBill={route.then !== undefined && route.then !== 'addExpense'}
+            forBill={route.then !== undefined && isBill(route.then)}
             onBack={() => setRoute({ name: 'groups' })}
             onCreated={(groupId) => {
               refresh();
@@ -497,7 +540,11 @@ function Navigator({
         return <ActivityScreen onOpenGroup={(groupId) => setRoute({ name: 'group', groupId, from: 'activity', tab: 'activity' })} />;
 
       case 'faq':
-        return <FaqScreen ways={route.ways} onBack={() => setRoute({ name: 'account' })} />;
+        return route.ways ? (
+          <FaqScreen ways={route.ways} onBack={() => setRoute({ name: 'account' })} />
+        ) : (
+          <FaqOnItsOwn onBack={() => setRoute({ name: 'account' })} />
+        );
 
       case 'account':
         return route.page ? (
@@ -529,13 +576,13 @@ function Navigator({
   // so the screen is told how much of its bottom the bar covers, and keeps its last row clear.
   const tab = tabOf(route);
   // Android has no modal views: while something's asked over it, the page is out of a screen reader's reach.
-  const under = asking && Platform.OS === 'android' ? 'no-hide-descendants' : 'auto';
+  const under = (asking || leaving) && Platform.OS === 'android' ? 'no-hide-descendants' : 'auto';
   return (
     // What the admin site has to say to everyone using the app, once they're in it: waiting while
     // the launch's own question about getting paid is up, or may yet come up, so the two never
     // stack and nothing goes up only to be taken down for it. And while they're on what a widget
     // opened the app for.
-    <MessageHost held={getPaid.asking || getPaid.deciding || errand}>
+    <MessageHost held={getPaid.asking || getPaid.deciding || errand || leaving !== null} onScreen={openScreen}>
       {siriAvailable && <SiriBridge opens={siriOpens} />}
       <TakesShares />
       <View style={{ flex: 1 }}>
@@ -599,7 +646,7 @@ function Navigator({
             // Another tap of a widget starts over.
             key={asked.tap}
             ask={asked.ask}
-            staysIn={asked.ask === 'addExpense' ? undefined : onExpenseIn?.groupId}
+            staysIn={isBill(asked.ask) ? onExpenseIn?.groupId : undefined}
             open={
               lookingAt
                 ? {
@@ -624,6 +671,7 @@ function Navigator({
             onUp={setAsking}
           />
         )}
+        {leaving && <LeaveAsk onLeave={() => leaveFor(leaving)} onStay={() => setLeaving(null)} />}
       </View>
     </MessageHost>
   );
@@ -758,6 +806,11 @@ function SharedGroup({
     );
   }
   return <GroupGuestScreen token={token} onBack={onBack} onJoin={onJoin} />;
+}
+
+/** The FAQ from a message's button. From Account, Account says which ways to get paid it's for; here that's asked. */
+function FaqOnItsOwn({ onBack }: { onBack: () => void }) {
+  return <FaqScreen ways={useGetPaid().ways} onBack={onBack} />;
 }
 
 /**

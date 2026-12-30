@@ -265,6 +265,77 @@ test.describe('a message from the admin site', () => {
     expect(await page.evaluate(() => JSON.parse(localStorage.getItem('sattle.tips') ?? '{}') as Record<string, boolean>)).not.toHaveProperty('scanCamera');
   });
 
+  test('its button opens a page of the app, and one that can’t be closed goes with the tap', async ({ api, person }) => {
+    await makeMessage(api, { title: 'Get paid by UPI', action: { label: 'Add your UPI ID', screen: 'upi' }, dismissible: false, frequency: 'until_tapped' });
+    const { page, context } = await person('Yash');
+    await button(popup(page), 'Add your UPI ID').click();
+    await expect(popup(page)).toHaveCount(0);
+    await expect(page.getByPlaceholder('name@okhdfcbank')).toBeVisible();
+    // In the app itself, not in a new tab.
+    expect(context.pages()).toHaveLength(1);
+    // Back is to where that page is kept.
+    await page.goBack();
+    await expect(page.getByText('Signed in on this device')).toBeVisible();
+
+    await page.reload();
+    await expect(page.getByText('What are you splitting?')).toBeVisible();
+    await page.waitForTimeout(1500);
+    await expect(popup(page)).toHaveCount(0);
+  });
+
+  test('a banner’s button does too, and the FAQ opens without Account having been there', async ({ api, person }) => {
+    await makeMessage(api, { style: 'banner', title: 'Questions?', action: { label: 'Read the FAQ', screen: 'faq' } });
+    const { page } = await person('Yash');
+    await page.getByRole('link', { name: 'Read the FAQ' }).click();
+    await expect(page.getByText('FAQ', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('Questions?', { exact: true })).toHaveCount(0);
+  });
+
+  test('a screen that’s in a group asks which one, and goes straight there when there’s one', async ({ api, person }) => {
+    await makeMessage(api, { title: 'See who changed what', action: { label: 'Open History', screen: 'history' }, frequency: 'every_open' });
+    const { page, api: theirs } = await person('Yash', { seed: async (api) => void (await api.seedGroup({ name: 'Goa trip', people: ['Bob'] })) });
+    await button(popup(page), 'Open History').click();
+    await expect(page.getByText('History', { exact: true }).first()).toBeVisible();
+
+    await theirs.seedGroup({ name: 'Flat 4B', people: ['Asha'] });
+    await page.reload();
+    await button(popup(page), 'Open History').click();
+    const which = popup(page).filter({ hasText: 'Which group?' });
+    await expect(which.getByRole('button')).toHaveText([/Flat 4B/, /Goa trip/, 'Not now']);
+    await which.getByText('Goa trip', { exact: true }).click();
+    await expect(page.getByText('History', { exact: true }).first()).toBeVisible();
+  });
+
+  test('with no groups yet, says it takes one', async ({ api, person }) => {
+    await makeMessage(api, { title: 'See who changed what', action: { label: 'Open History', screen: 'history' } });
+    const { page } = await person('Yash');
+    await button(popup(page), 'Open History').click();
+    await expect(popup(page)).toContainText('You need a group for this.');
+    await button(popup(page), 'Not now').click();
+    await expect(page.getByText('What are you splitting?')).toBeVisible();
+  });
+
+  test('asks before leaving what’s typed on the page it comes up over', async ({ api, person }) => {
+    await makeMessage(api, { style: 'banner', title: 'Get paid by UPI', action: { label: 'Add your UPI ID', screen: 'upi' }, frequency: 'every_open' });
+    const { page } = await person('Yash');
+    const add = page.getByRole('link', { name: 'Add your UPI ID' });
+    await expect(add).toBeVisible();
+    await button(page, 'New group').click();
+    await page.getByPlaceholder('Name your group').fill('Goa trip');
+    await add.click();
+    await expect(popup(page)).toContainText('Leave this page?');
+    await button(popup(page), 'Stay here').click();
+    await expect(page.getByPlaceholder('Name your group')).toHaveValue('Goa trip');
+  });
+
+  test('isn’t sent to an app without the screen its button opens: a browser scans no bill', async ({ api, person }) => {
+    await makeMessage(api, { title: 'Scan a bill', action: { label: 'Try it', screen: 'scanBill' }, priority: 5 });
+    await makeMessage(api, { title: 'For everyone' });
+    const { page } = await person('Yash');
+    await expect(popup(page).getByText('For everyone')).toBeVisible();
+    await expect(page.getByText('Scan a bill', { exact: true })).toHaveCount(0);
+  });
+
   test('isn’t sent where it isn’t meant to go: another platform, a version, paused, or not yet', async ({ api, person }) => {
     await makeMessage(api, { title: 'For phones', platforms: ['android', 'ios'] });
     // The web app under test says its version is "e2e", which is no version: a message naming versions passes it by.

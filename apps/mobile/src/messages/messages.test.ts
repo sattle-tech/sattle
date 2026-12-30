@@ -207,6 +207,10 @@ describe('fetchMessages', () => {
     expect(await fetchMessages('https://api.example', { platform: 'android', version: '1.3.0' }, ok)).toEqual({ messages: [message()] });
     expect(asked).toBe('https://api.example/messages?platform=android&version=1.3.0');
 
+    // And says which screens a button could open here.
+    await fetchMessages('https://api.example', { platform: 'web', screens: ['groups', 'upi'] }, ok);
+    expect(new URL(asked).searchParams.get('screens')).toBe('groups,upi');
+
     const donating = (async () => new Response('{"messages":[],"donateUrl":"https://example.com/give"}', { status: 200 })) as unknown as typeof fetch;
     expect(await fetchMessages('https://api.example', { platform: 'web' }, donating)).toEqual({ messages: [], donateUrl: 'https://example.com/give' });
 

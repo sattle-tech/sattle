@@ -37,6 +37,7 @@ describe('The groups it could be for', () => {
 
   it('start with the one used last: spent in, or made', () => {
     expect(names(groupsFor('addExpense', groups))).toEqual(['Office', 'Trip', 'Flat', 'Old']);
+    expect(names(groupsFor('history', groups))).toEqual(['Office', 'Trip', 'Flat', 'Old']);
   });
 
   it('are only those in rupees for a bill', () => {

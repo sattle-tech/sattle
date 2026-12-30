@@ -88,6 +88,9 @@ describe('/admin/messages', () => {
     ['a range that ends before it starts', { versionFrom: '1.4.0', versionBelow: '1.2.0' }, 'versionBelow'],
     ['an end before the start', { startsAt: '2026-12-10T00:00:00Z', endsAt: '2026-12-01T00:00:00Z' }, 'endsAt'],
     ['a button that runs a script', { action: { label: 'Go', url: 'javascript:alert(1)' } }, 'action.url'],
+    ['a button that opens nothing', { action: { label: 'Go' } as never }, 'action'],
+    ['a button that opens a link and a screen', { action: { label: 'Go', url: 'https://example.com', screen: 'upi' } as never }, 'action'],
+    ['a button for a screen the app doesn’t have', { action: { label: 'Go', screen: 'settings' } as never }, 'action.screen'],
     ['an image over plain http', { imageUrl: 'http://example.com/a.png' }, 'imageUrl'],
     ['no title', { title: '  ' }, 'title'],
   ])('refuses %s', async (_, over, path) => {
@@ -129,6 +132,18 @@ describe('GET /messages', () => {
     await make({ name: 'Over', endsAt: new Date(Date.now() - hour).toISOString() });
     const now = await make({ name: 'Now', startsAt: new Date(Date.now() - hour).toISOString(), endsAt: new Date(Date.now() + hour).toISOString() });
     expect((await shown('platform=android&version=1.0.0')).messages.map((m) => m.id)).toEqual([now.id]);
+  });
+
+  it('sends one whose button opens a screen only to an app that says it has that screen', async () => {
+    const { make, shown } = setup();
+    const scan = await make({ action: { label: 'Try it', screen: 'scanBill' }, versionBelow: undefined });
+    expect(scan.action).toEqual({ label: 'Try it', screen: 'scanBill' });
+    const sentTo = async (query: string) => (await shown(`platform=android&version=1.5.0${query}`)).messages.map((m) => m.id);
+    // A newer app may have screens this server hasn't heard of.
+    expect(await sentTo('&screens=groups,scanBill,later')).toEqual([scan.id]);
+    expect(await sentTo('&screens=groups,upi')).toEqual([]);
+    // An app from before a button could open a screen.
+    expect(await sentTo('')).toEqual([]);
   });
 
   it('asks for a platform it knows, and isn’t kept by a cache', async () => {

@@ -19,6 +19,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 
 import {
+  APP_SCREENS,
   MESSAGE_FREQUENCIES,
   MESSAGE_LIMITS,
   MESSAGE_PLATFORMS,
@@ -31,6 +32,7 @@ import {
   showsFor,
   toMessageView,
   type DonateLink,
+  type MessageAction,
   type MessageInput,
 } from '@sattle/core';
 
@@ -46,7 +48,7 @@ const version = z
   .refine((v) => parseVersion(v) !== null, 'expected a version like 1.4.0');
 const time = z.string().refine((t) => Number.isFinite(Date.parse(t)), 'expected a date and time').transform((t) => new Date(t).toISOString());
 
-/** What a button may open: a web page, a store listing, an email or a call. Never a script. */
+/** What a button's link may be: a web page, a store listing, an email or a call. Never a script. */
 const LINK_SCHEMES = ['https:', 'http:', 'market:', 'itms-apps:', 'mailto:', 'tel:'];
 const link = z
   .string()
@@ -59,6 +61,10 @@ const link = z
       return false;
     }
   }, `expected a link starting with ${LINK_SCHEMES.join(', ')}`);
+const action = z
+  .object({ label: text(MESSAGE_LIMITS.label), url: link.optional(), screen: z.enum(APP_SCREENS, 'pick one of the app’s screens').optional() })
+  .refine((a) => (a.url === undefined) !== (a.screen === undefined), 'needs a link or a screen to open, and not both')
+  .transform(({ label, url, screen }): MessageAction => (screen ? { label, screen } : { label, url: url! }));
 const image = z
   .string()
   .trim()
@@ -72,7 +78,7 @@ export const MessageBody = z
     title: text(MESSAGE_LIMITS.title),
     body: z.string().trim().max(MESSAGE_LIMITS.body).default(''),
     imageUrl: image.optional(),
-    action: z.object({ label: text(MESSAGE_LIMITS.label), url: link }).optional(),
+    action: action.optional(),
     dismissible: z.boolean(),
     dismissLabel: text(MESSAGE_LIMITS.label).optional(),
     platforms: z.array(z.enum(MESSAGE_PLATFORMS)).min(1, 'pick at least one platform').transform((p) => [...new Set(p)]),
@@ -122,6 +128,8 @@ const DonateBody = z.object({
 const Audience = z.object({
   platform: z.enum(MESSAGE_PLATFORMS),
   version: z.string().trim().max(MESSAGE_LIMITS.version).optional(),
+  /** "groups,upi,…". A newer app may name some this server doesn't know. */
+  screens: z.string().max(2000).transform((s) => s.split(',')).optional(),
 });
 
 export function messageRoutes({ repo, feedback }: Pick<Ctx, 'repo' | 'feedback'>, messages: MessageStore) {
@@ -130,11 +138,16 @@ export function messageRoutes({ repo, feedback }: Pick<Ctx, 'repo' | 'feedback'>
   /**
    * Public. `{ messages, donateUrl? }`: the live ones for this platform and version now, newest first. With a
    * bearer token for a live account, the replies waiting for that account come before them. A token
-   * the server doesn't know gets what anyone does. `donateUrl` is there only when this platform's app
+   * the server doesn't know gets what anyone does. One whose button opens a screen the app doesn't
+   * say it has (`screens`) is left out. `donateUrl` is there only when this platform's app
    * has a donate link to show.
    */
   r.get('/messages', (c) => {
-    const audience = parse(Audience, { platform: c.req.query('platform'), version: c.req.query('version') || undefined });
+    const audience = parse(Audience, {
+      platform: c.req.query('platform'),
+      version: c.req.query('version') || undefined,
+      screens: c.req.query('screens') || undefined,
+    });
     const now = Date.now();
     const shown = messages.all().filter((m) => showsFor(m, { ...audience, now }));
     c.header('Cache-Control', 'no-store');

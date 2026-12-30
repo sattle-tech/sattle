@@ -83,11 +83,11 @@ export function serializeSaved({ messages, seen, donateUrl }: SavedMessages): st
 /** What the server has for this app now, and with an account's token, for that account. Throws when it can't be asked. */
 export async function fetchMessages(
   apiUrl: string,
-  { platform, version }: Pick<MessageAudience, 'platform' | 'version'>,
+  { platform, version, screens }: Omit<MessageAudience, 'now'>,
   fetchImpl: typeof fetch = fetch,
   token: string | null = null
 ): Promise<SentMessages> {
-  const query = new URLSearchParams({ platform, ...(version ? { version } : {}) });
+  const query = new URLSearchParams({ platform, ...(version ? { version } : {}), ...(screens ? { screens: screens.join() } : {}) });
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
