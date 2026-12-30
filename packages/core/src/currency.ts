@@ -3,18 +3,25 @@
  * and shown.
  *
  * Every amount is a whole number of the currency's smallest unit: paise for
- * rupees, cents for dollars, sats for bitcoin. A bitcoin group is counted in
+ * rupees, cents for dollars, baisa for Omani rials, sats for bitcoin. Most
+ * currencies have a hundred of them in one; a rial has a thousand baisa, so
+ * its amounts have three decimals (minorDigits). A bitcoin group is counted in
  * sats from end to end. That is the unit people who use it think in, and
  * whole coins would put eight decimals on a dinner.
  *
- * A group kept in dollars is only counted here (settledByMarking): Sattle
- * moves no dollars, so its debts are paid outside the app and marked settled.
+ * A group kept in dollars or rials is only counted here (settledByMarking):
+ * Sattle moves neither, so its debts are paid outside the app and marked settled.
+ *
+ * An expense can be paid in another currency than its group's (ForeignAmount).
+ * It's converted once, at the rate of the day, and what anyone owes stays in
+ * the group's currency.
  */
 
 import { numberFormat } from './formats';
+import type { ForeignAmount } from './types';
 
 /** What the app offers, in the order it lists them. The first is what a group was kept in before there was a choice. */
-export const SUPPORTED_CURRENCIES = ['INR', 'USD', 'BTC'] as const;
+export const SUPPORTED_CURRENCIES = ['INR', 'USD', 'OMR', 'BTC'] as const;
 
 export type SupportedCurrency = (typeof SUPPORTED_CURRENCIES)[number];
 
@@ -22,34 +29,51 @@ export const BITCOIN = 'BTC';
 
 export const DOLLARS = 'USD';
 
+export const RIALS = 'OMR';
+
 export const isBitcoin = (currency: string) => currency === BITCOIN;
 
 /**
  * Whether a debt in this currency is only ever settled by someone marking it
- * settled. Dollars are: Sattle moves no dollars, and doesn't turn a dollar
+ * settled. Dollars and rials are: Sattle moves neither, and doesn't turn such a
  * debt into sats over Lightning either. Nothing in such a group settles by
  * itself; a balance moves only when someone in the group says it was paid.
  */
-export const settledByMarking = (currency: string) => currency === DOLLARS;
+export const settledByMarking = (currency: string) => currency === DOLLARS || currency === RIALS;
+
+/** What a currency is called in a sentence: "kept in dollars". The code for one the app doesn't offer. */
+export const currencyWord = (currency: string): string => WORDS[currency] ?? currency;
+
+const WORDS: Record<string, string> = { INR: 'rupees', USD: 'dollars', OMR: 'rials', BTC: 'sats' };
 
 /** The sign written before an amount typed in a currency kept in coins and notes. Sats are written after, as a word. */
 const SIGNS: Record<string, string> = { INR: '₹', USD: '$' };
 
-/** "₹", "$". The code itself for a currency without one here. */
+/** "₹", "$". The code itself for a currency without one here, which is how rials are written in English: "OMR 0.330". */
 export const currencySign = (currency: string): string => SIGNS[currency] ?? currency;
 
 export const isSupportedCurrency = (value: unknown): value is SupportedCurrency =>
   SUPPORTED_CURRENCIES.includes(value as SupportedCurrency);
 
-/** ₹1,200 rather than ₹1,200.00; paise shown only when there are some. */
+/** Decimals an amount has, for a currency that hasn't two: a rial is a thousand baisa. Sats are counted whole. */
+const DIGITS: Record<string, number> = { OMR: 3, BTC: 0 };
+
+/** How many decimals an amount in this currency is typed and shown with. */
+export const minorDigits = (currency: string): number => DIGITS[currency] ?? 2;
+
+/** How many of the smallest unit make one of what people type: 100 paise in a rupee, 1,000 baisa in a rial. Sats are typed as they are. */
+export const minorPerTyped = (currency: string): number => 10 ** minorDigits(currency);
+
+/** ₹1,200 rather than ₹1,200.00, and OMR 0.330 rather than OMR 0.33: paise, or baisa, all of them or none. */
 export function formatFiat(minor: number, currency = 'INR'): string {
-  const major = minor / 100;
-  const hasFraction = minor % 100 !== 0;
+  const digits = minorDigits(currency);
+  const major = minor / minorPerTyped(currency);
+  const hasFraction = minor % minorPerTyped(currency) !== 0;
   return numberFormat(currency === 'INR' ? 'en-IN' : 'en-US', {
     style: 'currency',
     currency,
-    minimumFractionDigits: hasFraction ? 2 : 0,
-    maximumFractionDigits: 2,
+    minimumFractionDigits: hasFraction ? digits : 0,
+    maximumFractionDigits: digits,
   }).format(major);
 }
 
@@ -63,9 +87,6 @@ export function formatSats(sats: number): string {
 export function formatAmount(minor: number, currency = 'INR'): string {
   return isBitcoin(currency) ? formatSats(minor) : formatFiat(minor, currency);
 }
-
-/** How many of the smallest unit make one of what people type. Rupees are typed with paise after the point; sats as they are. */
-const minorPerTyped = (currency: string) => (isBitcoin(currency) ? 1 : 100);
 
 /**
  * An amount as typed, in minor units; 0 for anything that isn't a clean
@@ -87,3 +108,51 @@ export function parseAmount(text: string, currency = 'INR'): number {
 
 /** The reverse, for a field that opens on an amount already saved. */
 export const amountAsTyped = (minor: number, currency = 'INR') => String(minor / minorPerTyped(currency));
+
+// ---------------------------------------------------------------------------
+// An expense paid in another currency
+// ---------------------------------------------------------------------------
+
+/** What an expense in this group can be paid in besides its own currency. Not sats: nobody's receipt is in them. */
+export const foreignCurrenciesFor = (groupCurrency: string): SupportedCurrency[] =>
+  SUPPORTED_CURRENCIES.filter((c) => c !== groupCurrency && !isBitcoin(c));
+
+const SATS_PER_BTC = 100_000_000;
+
+/**
+ * What one whole unit of `from` (a dollar, a rial) is worth in the smallest unit of `to`, given
+ * what a dollar is worth in each: `perUsd` has OMR at 0.3845 and BTC at 0.00002. Null when it
+ * hasn't both. Both come from one table, so two sources that disagree can't skew it.
+ */
+export function conversionRate(from: string, to: string, perUsd: Record<string, number>): number | null {
+  const inOne = isBitcoin(to) ? SATS_PER_BTC : minorPerTyped(to);
+  const rate = (perUsd[to]! / perUsd[from]!) * inOne;
+  // Six figures: the sources agree on no more than that.
+  return Number.isFinite(rate) && rate > 0 ? Number(rate.toPrecision(6)) : null;
+}
+
+/** What was paid, in the group's smallest unit, at the rate it was added at. */
+export const convertForeign = (paid: ForeignAmount): number =>
+  Math.min(Math.round((paid.amount / minorPerTyped(paid.currency)) * paid.rate), Number.MAX_SAFE_INTEGER);
+
+/** What's wrong with an expense's `original`, in a group kept in `groupCurrency`, or null. The server and the mock refuse what this names. */
+export function foreignAmountProblem(amount: number, original: ForeignAmount | undefined, groupCurrency: string): string | null {
+  if (!original) return null;
+  if (!foreignCurrenciesFor(groupCurrency).includes(original.currency as SupportedCurrency)) {
+    return `An expense here can’t be paid in ${currencyWord(original.currency)}.`;
+  }
+  // What everyone owes is what was paid, at that rate: the two can't tell different stories.
+  return convertForeign(original) === amount ? null : 'The amount doesn’t match what was paid at that rate.';
+}
+
+/**
+ * "1 USD = ₹93.63". Said of whichever is worth more, whichever way it was converted: a rupee is
+ * four baisa and a bit, and "1 INR = OMR 0.004" would tell nobody the rate.
+ */
+export function formatConversion({ currency: from, rate }: Pick<ForeignAmount, 'currency' | 'rate'>, to: string): string {
+  if (isBitcoin(to)) return `1 ${from} = ${formatSats(rate)}`;
+  const worth = rate / minorPerTyped(to);
+  return worth >= 1
+    ? `1 ${from} = ${formatFiat(Math.round(rate), to)}`
+    : `1 ${to} = ${formatFiat(Math.round(minorPerTyped(from) / worth), from)}`;
+}

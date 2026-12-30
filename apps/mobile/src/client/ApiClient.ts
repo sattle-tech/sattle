@@ -12,6 +12,7 @@ import {
   NOSTR_AUTH_PATHS,
   SattleError,
   TERMINAL_STATUSES,
+  type ConversionRate,
   type CreateGroupInput,
   type CreateSettlementInput,
   type Debt,
@@ -134,7 +135,9 @@ export class ApiClient implements SattleClient {
 
   constructor(
     private readonly baseUrl: string,
-    private readonly getToken: () => string | null = () => null
+    private readonly getToken: () => string | null = () => null,
+    /** Said when joining: an app from before rials can't count in them, and doesn't say (checkCanCount in the server's joining.ts). */
+    private readonly appVersion?: string
   ) {}
 
   private async request<T>(
@@ -279,6 +282,9 @@ export class ApiClient implements SattleClient {
   addExpense(input: ExpenseInput, idempotencyKey = newIdempotencyKey()) {
     return this.request<Expense>('POST', `/groups/${input.groupId}/expenses`, input, idempotencyKey);
   }
+  getConversionRate(from: string, to: string) {
+    return this.request<ConversionRate>('GET', `/rates/convert?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+  }
   getDebts(groupId: string) {
     return this.request<Debt[]>('GET', `/groups/${groupId}/debts`);
   }
@@ -341,10 +347,10 @@ export class ApiClient implements SattleClient {
     return this.request<Group | null>('GET', `/links/${encodeURIComponent(token)}/group`);
   }
   join(token: string, as: JoinAs, idempotencyKey = newIdempotencyKey()) {
-    return this.request<Member>('POST', '/join', { token, ...as }, idempotencyKey);
+    return this.request<Member>('POST', '/join', { token, appVersion: this.appVersion, ...as }, idempotencyKey);
   }
   askToJoin(token: string, as: JoinAs, idempotencyKey = newIdempotencyKey()) {
-    return this.request<JoinRequest>('POST', '/join-requests', { token, ...as }, idempotencyKey);
+    return this.request<JoinRequest>('POST', '/join-requests', { token, appVersion: this.appVersion, ...as }, idempotencyKey);
   }
   getMyJoinRequests() {
     return this.request<JoinRequest[]>('GET', '/me/join-requests');

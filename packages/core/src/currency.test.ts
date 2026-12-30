@@ -2,11 +2,18 @@ import { describe, expect, it } from 'vitest';
 
 import {
   amountAsTyped,
+  conversionRate,
+  convertForeign,
   currencySign,
+  currencyWord,
+  foreignAmountProblem,
+  foreignCurrenciesFor,
   formatAmount,
+  formatConversion,
   formatFiat,
   formatSats,
   isSupportedCurrency,
+  minorDigits,
   parseAmount,
   settledByMarking,
 } from './currency';
@@ -28,6 +35,14 @@ describe('formatAmount', () => {
     expect(formatAmount(120_000, 'USD')).toBe('$1,200');
     expect(formatAmount(4_050, 'USD')).toBe('$40.50');
     expect(formatAmount(1_200_000_00, 'USD')).toBe('$1,200,000');
+  });
+
+  it('shows a rial group with three decimals, and with none for whole rials', () => {
+    // Intl puts a no-break space after a code.
+    const shown = (baisa: number) => formatAmount(baisa, 'OMR').replace(/\u00a0/g, ' ');
+    expect([330, 489, 765, 1_005, 5_000, 1_234_567].map(shown)).toEqual([
+      'OMR 0.330', 'OMR 0.489', 'OMR 0.765', 'OMR 1.005', 'OMR 5', 'OMR 1,234.567',
+    ]);
   });
 
   it('shows a bitcoin group in whole sats, never as a fraction of a coin', () => {
@@ -63,6 +78,12 @@ describe('parseAmount', () => {
     expect(parseAmount('$1,200.75', 'USD')).toBe(120_075);
   });
 
+  it('reads rials into baisa, all three decimals of them', () => {
+    expect(['0.330', '0.33', '0.489', '0.765', '1.005', '12', '1,250.5'].map((t) => parseAmount(t, 'OMR'))).toEqual([
+      330, 330, 489, 765, 1_005, 12_000, 1_250_500,
+    ]);
+  });
+
   it('reads sats as they are', () => {
     expect(parseAmount('15000', 'BTC')).toBe(15_000);
     expect(parseAmount('15,000 sats', 'BTC')).toBe(15_000);
@@ -91,7 +112,7 @@ describe('parseAmount', () => {
   });
 
   it('reads back what amountAsTyped wrote, so an edit opens on the amount saved', () => {
-    for (const [minor, currency] of [[120_075, 'INR'], [120_000, 'INR'], [4_050, 'USD'], [15_000, 'BTC']] as const) {
+    for (const [minor, currency] of [[120_075, 'INR'], [120_000, 'INR'], [4_050, 'USD'], [330, 'OMR'], [1_005, 'OMR'], [15_000, 'BTC']] as const) {
       expect(parseAmount(amountAsTyped(minor, currency), currency)).toBe(minor);
     }
     expect(amountAsTyped(120_000, 'INR')).toBe('1200');
@@ -100,9 +121,10 @@ describe('parseAmount', () => {
 });
 
 describe('isSupportedCurrency', () => {
-  it('knows rupees, dollars and bitcoin, and nothing else', () => {
+  it('knows rupees, dollars, rials and bitcoin, and nothing else', () => {
     expect(isSupportedCurrency('INR')).toBe(true);
     expect(isSupportedCurrency('USD')).toBe(true);
+    expect(isSupportedCurrency('OMR')).toBe(true);
     expect(isSupportedCurrency('BTC')).toBe(true);
     expect(isSupportedCurrency('EUR')).toBe(false);
     expect(isSupportedCurrency('usd')).toBe(false);
@@ -111,8 +133,9 @@ describe('isSupportedCurrency', () => {
 });
 
 describe('settledByMarking', () => {
-  it('is dollars alone: rupees and bitcoin have ways to pay in the app', () => {
+  it('is dollars and rials: rupees and bitcoin have ways to pay in the app', () => {
     expect(settledByMarking('USD')).toBe(true);
+    expect(settledByMarking('OMR')).toBe(true);
     expect(settledByMarking('INR')).toBe(false);
     expect(settledByMarking('BTC')).toBe(false);
   });
@@ -122,6 +145,60 @@ describe('currencySign', () => {
   it('gives the sign typed before an amount, and the code where there is none', () => {
     expect(currencySign('INR')).toBe('₹');
     expect(currencySign('USD')).toBe('$');
+    expect(currencySign('OMR')).toBe('OMR');
     expect(currencySign('EUR')).toBe('EUR');
+    expect(currencyWord('OMR')).toBe('rials');
+    expect(minorDigits('EUR')).toBe(2);
+  });
+});
+
+describe('an expense paid in another currency', () => {
+  /** What a dollar is worth in each. */
+  const perUsd = { USD: 1, INR: 93.63, OMR: 0.3845, BTC: 0.00002 };
+  const paid = (currency: string, amount: number, to: string) => ({ currency, amount, rate: conversionRate(currency, to, perUsd)! });
+  const said = (text: string) => text.replace(/\u00a0/g, ' ');
+
+  it('can be in any of the app’s other currencies, but not in sats', () => {
+    expect(foreignCurrenciesFor('INR')).toEqual(['USD', 'OMR']);
+    expect(foreignCurrenciesFor('OMR')).toEqual(['INR', 'USD']);
+    expect(foreignCurrenciesFor('BTC')).toEqual(['INR', 'USD', 'OMR']);
+  });
+
+  it('is converted between each two of them, whatever decimals they have', () => {
+    const cases: [string, number, string, string][] = [
+      ['USD', 10_00, 'INR', '₹936.30'],
+      ['INR', 936_30, 'USD', '$10'],
+      ['USD', 10_00, 'OMR', 'OMR 3.845'],
+      ['OMR', 3_845, 'USD', '$10'],
+      ['OMR', 10_000, 'INR', '₹2,435.11'],
+      ['INR', 2_435_11, 'OMR', 'OMR 10'],
+      ['OMR', 330, 'INR', '₹80.36'],
+      ['USD', 10_00, 'BTC', '20,000 sats'],
+    ];
+    for (const [from, amount, to, comesTo] of cases) {
+      expect(said(formatAmount(convertForeign(paid(from, amount, to)), to))).toBe(comesTo);
+    }
+  });
+
+  it('has no rate when either end is missing', () => {
+    expect(conversionRate('OMR', 'INR', { INR: 93.63 })).toBeNull();
+    expect(conversionRate('OMR', 'BTC', { OMR: 0.3845 })).toBeNull();
+  });
+
+  it('says the rate of whichever is worth more, both ways round', () => {
+    expect(said(formatConversion(paid('OMR', 1, 'INR'), 'INR'))).toBe('1 OMR = ₹243.51');
+    expect(said(formatConversion(paid('INR', 1, 'OMR'), 'OMR'))).toBe('1 OMR = ₹243.51');
+    expect(said(formatConversion(paid('USD', 1, 'OMR'), 'OMR'))).toBe('1 OMR = $2.60');
+    expect(formatConversion(paid('INR', 1, 'USD'), 'USD')).toBe('1 USD = ₹93.63');
+    expect(formatConversion(paid('USD', 1, 'BTC'), 'BTC')).toBe('1 USD = 2,000 sats');
+  });
+
+  it('is refused in the group’s own currency, in one not offered, and when it doesn’t come to the amount', () => {
+    const ten = paid('OMR', 10_000, 'INR');
+    expect(foreignAmountProblem(2_435_11, ten, 'INR')).toBeNull();
+    expect(foreignAmountProblem(2_435_11, undefined, 'INR')).toBeNull();
+    expect(foreignAmountProblem(2_435_12, ten, 'INR')).toMatch(/doesn’t match/);
+    expect(foreignAmountProblem(10_000, ten, 'OMR')).toBe('An expense here can’t be paid in rials.');
+    expect(foreignAmountProblem(10_000, { ...ten, currency: 'EUR' }, 'INR')).toBe('An expense here can’t be paid in EUR.');
   });
 });

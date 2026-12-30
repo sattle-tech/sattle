@@ -27,7 +27,7 @@
  * rupees is never shown UPI, so what's left may be nothing: then they're
  * blocked, in words about the way they do use.
  *
- * A group kept in dollars has no way to pay in it at all (settledByMarking):
+ * A group kept in dollars or rials has no way to pay in it at all (settledByMarking):
  * no Lightning, no UPI, nothing that confirms a payment by itself. Mark as
  * settled is the whole of it, so it is what's offered, and nobody is blocked:
  * there is nothing for the person owed to set up.
@@ -77,14 +77,14 @@ const EVERY_WAY: PayWays = { lightning: true, upi: true };
 /**
  * What to show someone, from the currencies they said they use. Bitcoin
  * brings Lightning and rupees bring UPI, so choosing one alone hides the
- * other everywhere in the app. Dollars bring neither.
+ * other everywhere in the app. Dollars and rials bring neither.
  *
  * A group's own currency is the exception. One kept in bitcoin can only be
  * settled over Lightning, so there it shows whatever they chose: hiding it
  * would leave them a debt with no way to pay it. For the same reason a group
  * kept in rupees shows UPI to someone who uses neither rupees nor bitcoin,
  * who would otherwise be shown no way at all. UPI moves only rupees, so in any
- * other group it is hidden from everyone. A group kept in dollars is only
+ * other group it is hidden from everyone. A group kept in dollars or rials is only
  * ever marked settled, so it shows neither. `groupCurrency` is left out for a
  * screen that isn't about one group.
  */

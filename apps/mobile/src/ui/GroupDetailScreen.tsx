@@ -65,6 +65,7 @@ import {
   canReceive,
   dateFormat,
   formatAmount,
+  formatFiat,
   settledByMarking,
   UPI_CURRENCY,
   type Debt,
@@ -963,10 +964,13 @@ function Activity({
                       {expense.description}
                     </Text>
                     <Text style={s.expenseMeta} numberOfLines={1}>
-                      {paidByMe ? 'You' : nameOf(expense.paidByMemberId)} paid {fmt(expense.amount)} ·{' '}
+                      {paidByMe ? 'You' : nameOf(expense.paidByMemberId)} paid{' '}
+                      {expense.original ? formatFiat(expense.original.amount, expense.original.currency) : fmt(expense.amount)} ·{' '}
                       {markLine(marks.get(expense.id)) ?? clock(expense.createdAt)}
                     </Text>
                     <Text style={s.expenseMeta} numberOfLines={1}>
+                      {/* Paid in another currency: what it came to in the group's. */}
+                      {expense.original && `${fmt(expense.amount)} `}
                       {splitSummary(expense, nameOf)}
                     </Text>
                   </View>

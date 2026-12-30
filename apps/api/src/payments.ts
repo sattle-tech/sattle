@@ -41,7 +41,7 @@ export function receivable(payments: PaymentBackend, member: Member): boolean {
 
 /**
  * Whether a debt to this member in `g` can be paid over Lightning now. Never
- * in a group kept in dollars: those are only marked settled (settledByMarking).
+ * in a group kept in dollars or rials: those are only marked settled (settledByMarking).
  */
 export function payableIn(payments: PaymentBackend, g: Group, member: Member): boolean {
   return !settledByMarking(g.currency) && receivable(payments, member);

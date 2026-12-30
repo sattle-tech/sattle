@@ -21,8 +21,11 @@
 import React, { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
+import { settledByMarking } from '@sattle/core';
+
 import { useScreenView } from '../analytics/useScreenView';
 import { useCurrencyPrefs, usePayWays } from '../prefs/useCurrencyPrefs';
+import { currencyNames, markedKind } from './CurrencyPicker';
 import { Amount, Avatar, Badge, Button, Card, Divider, Screen } from './primitives';
 import { makeStyles, radius, space, type } from './theme';
 
@@ -86,19 +89,20 @@ function Step({ title, body, children }: { title: string; body: string; children
 }
 
 /**
- * The tour's money: in dollars for someone whose new groups start in them, a
- * tenth as many so a dinner costs what one does, and in rupees otherwise.
+ * The tour's money: in dollars or rials for someone whose new groups start in
+ * them, scaled so a dinner costs what one does, and in rupees otherwise.
  */
 function useTourMoney(): { currency: string; scale: number } {
   const { newGroups } = useCurrencyPrefs();
-  return newGroups === 'USD' ? { currency: 'USD', scale: 0.1 } : { currency: 'INR', scale: 1 };
+  // A tenth as many cents as paise, or baisa: $240, or OMR 24.
+  return settledByMarking(newGroups) ? { currency: newGroups, scale: 0.1 } : { currency: 'INR', scale: 1 };
 }
 
 /**
  * Two spends between three people, and what they come to. The amounts are
  * what the ledger gives: ₹3,000 in all is ₹1,000 each, so you, having paid
  * ₹2,400, are owed ₹1,400, and Riya, having paid ₹600, owes ₹400. In dollars,
- * each is a tenth of that.
+ * each is a tenth of that, and in rials a hundredth.
  */
 function Split() {
   const s = useStyles();
@@ -126,7 +130,7 @@ function Split() {
 function NoApp() {
   const s = useStyles();
   const { lightning, upi } = usePayWays();
-  // Dollars alone: nothing is paid from the link, only marked paid once it has been.
+  // Dollars or rials alone: nothing is paid from the link, only marked paid once it has been.
   const fromLink = lightning || upi ? 'pay it from their browser' : 'mark it paid from their browser once they have';
   return (
     <Step
@@ -151,10 +155,11 @@ function NoApp() {
 function Settle() {
   const s = useStyles();
   const { lightning, upi } = usePayWays();
-  const dollars = useCurrencyPrefs().uses.includes('USD');
+  const { uses } = useCurrencyPrefs();
+  const marked = markedKind(uses);
   // What they could add under Account to be paid, in the ways they use.
   const getPaid = [upi && 'a UPI ID', lightning && 'a Lightning wallet or a Lightning address'].filter(Boolean).join(', ');
-  // Dollars alone: nothing is paid in the app, so there is nothing to offer and nothing to set up.
+  // Dollars or rials alone: nothing is paid in the app, so there is nothing to offer and nothing to set up.
   if (!getPaid) {
     return (
       <Step
@@ -197,11 +202,11 @@ function Settle() {
             <Divider />
           </>
         )}
-        {dollars && (
+        {marked && (
           <>
             <Way
-              title="Dollars"
-              body="Pay however you like, then tap Mark as settled. Nothing in a dollar group settles by itself."
+              title={currencyNames(uses).filter((o) => settledByMarking(o.value)).map((o) => o.label).join(', ')}
+              body={`Pay however you like, then tap Mark as settled. Nothing in a ${marked} group settles by itself.`}
             />
             <Divider />
           </>

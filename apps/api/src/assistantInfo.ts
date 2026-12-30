@@ -10,9 +10,9 @@
  * "today" is today where their phone is (`tz`), not on the server.
  */
 
-import { formatAmount, isHeldBy, type Expense, type Group, type Member, type Settlement } from '@sattle/core';
+import { currencyWord, formatAmount, isHeldBy, type Expense, type Group, type Member, type Settlement } from '@sattle/core';
 
-import { andList, balance, CURRENCY_NAMES, digitsFor, fold, groupsOf, membersNamed, type AssistantAnswer } from './assistant';
+import { andList, balance, digitsFor, fold, groupsOf, membersNamed, type AssistantAnswer } from './assistant';
 import type { Repo } from './repo';
 import { debtsOf } from './settlementRules';
 
@@ -222,13 +222,12 @@ export function membersSaid({ repo, userId }: Asking, g: Group, person?: string)
 
 /** What a group is kept in, or each of the speaker's groups: "what currency is Goa trip". */
 export function currencySaid({ repo, userId }: Asking, g?: Group): AssistantAnswer {
-  const name = (c: string) => CURRENCY_NAMES[c] ?? c;
-  if (g) return { kind: 'done', say: `${g.name} is kept in ${name(g.currency)}. A group’s currency is set when it’s made.`, groupId: g.id };
+  if (g) return { kind: 'done', say: `${g.name} is kept in ${currencyWord(g.currency)}. A group’s currency is set when it’s made.`, groupId: g.id };
   const groups = groupsOf(repo, userId);
   if (groups.length === 0) return { kind: 'done', say: 'You’re not in any group yet. A group’s currency is set when it’s made.' };
   const kinds = [...new Set(groups.map((x) => x.currency))];
-  if (kinds.length === 1) return { kind: 'done', say: `${groups.length === 1 ? groups[0].name + ' is' : 'Your groups are all'} kept in ${name(kinds[0])}.` };
-  return { kind: 'done', say: `${andList(groups.slice(0, 6).map((x) => `${x.name} is in ${name(x.currency)}`))}.` };
+  if (kinds.length === 1) return { kind: 'done', say: `${groups.length === 1 ? groups[0].name + ' is' : 'Your groups are all'} kept in ${currencyWord(kinds[0])}.` };
+  return { kind: 'done', say: `${andList(groups.slice(0, 6).map((x) => `${x.name} is in ${currencyWord(x.currency)}`))}.` };
 }
 
 export function defaultSaid({ repo, userId }: Asking): AssistantAnswer {

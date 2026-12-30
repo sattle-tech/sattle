@@ -32,7 +32,14 @@
  * the shares behind it, so editing one split unevenly opens it as amounts.
  *
  * Amounts are typed in the group's currency: rupees with paise after the
- * point, dollars with cents, or whole sats in a group kept in bitcoin.
+ * point, dollars with cents, rials with baisa, or whole sats in a group kept
+ * in bitcoin.
+ *
+ * The total can be typed in another currency they use, when it was paid in
+ * that: the sign beside it is a button then, and picks which. What it comes to
+ * in the group's is under it, with the rate, and the expense keeps both
+ * (ForeignAmount). What each person owes stays in the group's currency, and so
+ * do a bill's lines: Split by item is only offered in it.
  *
  * Save is in the top bar, which stays put, and what it refuses is said right
  * under it: the page scrolls in a big group, and the end of it can be out of
@@ -53,15 +60,20 @@ import {
   amountAsTyped,
   dateFormat,
   canChangeExpense,
+  convertForeign,
   currencySign,
+  currencyWord,
+  foreignCurrenciesFor,
   whoCanChangeExpense,
   formatAmount,
+  formatConversion,
   isBitcoin,
   isHeldBy,
   parseAmount,
   resolveParts,
   type Expense,
   type ExpenseInput,
+  type ForeignAmount,
   type Member,
   type ResolvedPart,
 } from '@sattle/core';
@@ -70,6 +82,8 @@ import { useScreenView } from '../analytics/useScreenView';
 import { addTo, blank, fromBills, replaceWith, written, type Itemised } from '../bill/itemised';
 import { placeOf, scansBills, type ScanAsk, type ScanEnd } from '../bill/useBillScan';
 import { useAppData, useGroupSnapshot } from '../data/useAppData';
+import { useCurrencyPrefs } from '../prefs/useCurrencyPrefs';
+import { useClient } from '../react/SattleProvider';
 import { useBack } from './backNavigation';
 import { Coachmarks, type Coachmark } from './Coachmarks';
 import { currencyName } from './CurrencyPicker';
@@ -77,6 +91,7 @@ import { ItemSplit, type ItemisedSoFar, type ItemisedSplit } from './ItemSplit';
 import {
   Avatar,
   ConfirmButton,
+  Dialog,
   ErrorState,
   Glyph,
   KeyboardBar,
@@ -132,6 +147,9 @@ const WAYS: ReadonlyArray<{ value: Way; label: string; title: string; hint: stri
   { value: 'percent', label: 'Percent', title: 'by percent', hint: 'Type each person’s percent.' },
 ];
 
+/** The rate for a total paid in another currency: `from` is which, so one asked for another isn't used. */
+type Rate = { from: string; rate: number } | 'asking' | 'failed';
+
 export function AddExpenseScreen({
   groupId,
   groupName,
@@ -152,6 +170,8 @@ export function AddExpenseScreen({
   // Too narrow for a name, a field and an amount side by side: the amount goes under the name.
   const narrow = useWindowDimensions().width < 380;
   const appData = useAppData();
+  const client = useClient();
+  const { uses } = useCurrencyPrefs();
   // The group's people as they are now, not as they were when the form opened: someone taken out
   // on another phone meanwhile drops out of the split, rather than have the server refuse it.
   const members = useGroupSnapshot(groupId)?.members ?? given;
@@ -166,8 +186,16 @@ export function AddExpenseScreen({
   const seed = expense ?? draft?.expense;
   // Where a bill is from is what it was for, until someone says better.
   const [description, setDescription] = useState(seed?.description ?? (scanned ? placeOf(scanned) : ''));
+  /** What the total is typed in: the group's currency, or the one it was paid in. */
+  const [paidIn, setPaidIn] = useState(seed?.original?.currency ?? currency);
+  const foreign = paidIn !== currency;
+  // Reopened, an expense keeps the rate it was added at.
+  const [rate, setRate] = useState<Rate>(seed?.original ? { from: seed.original.currency, rate: seed.original.rate } : 'asking');
+  const [picking, setPicking] = useState(false);
   const [amountText, setAmountText] = useState(
-    seed ? amountAsTyped(seed.amount, currency) : scanned?.kind === 'total' ? amountAsTyped(scanned.total, currency) : ''
+    seed?.original
+      ? amountAsTyped(seed.original.amount, seed.original.currency)
+      : seed ? amountAsTyped(seed.amount, currency) : scanned?.kind === 'total' ? amountAsTyped(scanned.total, currency) : ''
   );
   const me = userId ? members.find((m) => isHeldBy(m, userId)) : undefined;
   const [paidBy, setPaidBy] = useState(seed?.paidByMemberId ?? me?.id ?? members[0]?.id ?? '');
@@ -218,7 +246,7 @@ export function AddExpenseScreen({
   const nameField = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   // What's typed or read here since it opened, that leaving would lose.
-  const holds = JSON.stringify([description, amountText, paidBy, way, included, typed]);
+  const holds = JSON.stringify([description, amountText, paidIn, paidBy, way, included, typed]);
   const [opened] = useState(holds);
   useUnsaved(!busy && (holds !== opened || written(bill) > 0));
 
@@ -273,7 +301,36 @@ export function AddExpenseScreen({
     }
   };
 
-  const amountMinor = useMemo(() => parseAmount(amountText, currency), [amountText, currency]);
+  /** Only what they use, and what this was paid in already: with nothing to pick, the sign is only a sign. */
+  const payable = [currency, ...foreignCurrenciesFor(currency).filter((c) => uses.includes(c) || c === paidIn)];
+  const paidInNow = useRef(paidIn);
+  const askRate = (from: string) => {
+    setRate('asking');
+    client.getConversionRate(from, currency).then(
+      // Another may have been picked since: its own answer is the one to keep.
+      (r) => setRate((was) => (was === 'asking' && paidInNow.current === from ? { from, rate: r.rate } : was)),
+      () => setRate((was) => (was === 'asking' && paidInNow.current === from ? 'failed' : was))
+    );
+  };
+  const payIn = (next: string) => {
+    setPicking(false);
+    setError(null);
+    if (next === paidIn) return;
+    paidInNow.current = next;
+    setPaidIn(next);
+    if (next !== currency) askRate(next);
+    // Once the picker has gone: focused while it's still closing, the field loses the keyboard again.
+    setTimeout(() => amountField.current?.focus(), 300);
+  };
+
+  /** The total as typed, in what it was paid in. */
+  const typedMinor = useMemo(() => parseAmount(amountText, paidIn), [amountText, paidIn]);
+  const original: ForeignAmount | undefined =
+    foreign && typeof rate === 'object' && rate.from === paidIn && typedMinor > 0
+      ? { currency: paidIn, amount: typedMinor, rate: rate.rate }
+      : undefined;
+  /** The total in the group's currency: what is split, and owed. */
+  const amountMinor = !foreign ? typedMinor : original ? convertForeign(original) : 0;
   // Members in group order, so the remainder lands the same way every time.
   const inSplit = members.filter((m) => included.includes(m.id));
 
@@ -359,7 +416,7 @@ export function AddExpenseScreen({
 
   /** What goes to the server: equal and parts as they are, amounts and percents as the amounts they resolved to. */
   const toInput = (): ExpenseInput => {
-    const base = { groupId, description: description.trim(), amount: amountMinor, paidByMemberId: paidBy };
+    const base = { groupId, description: description.trim(), amount: amountMinor, paidByMemberId: paidBy, ...(original ? { original } : {}) };
     if (way === 'equal') return { ...base, splitMode: 'equal', parts: inSplit.map((m) => ({ memberId: m.id })) };
     if (way === 'shares') {
       return { ...base, splitMode: 'shares', parts: inSplit.map((m) => ({ memberId: m.id, weight: num(raw('shares', m.id)) })) };
@@ -390,6 +447,7 @@ export function AddExpenseScreen({
 
   const submit = () => {
     if (!description.trim()) return setError('Give it a name.');
+    if (foreign && typedMinor > 0 && !original) return setError(`There’s no rate for ${currencyWord(paidIn)} yet.`);
     if (amountMinor <= 0) return setError('Enter an amount.');
     if (split.bad) return setError(split.note);
     void save(toInput());
@@ -418,6 +476,11 @@ export function AddExpenseScreen({
   const openByItem = () => {
     setError(null);
     setNamedThere(!description.trim());
+    // A bill's lines are in the group's currency, and so is what they come to.
+    if (foreign) {
+      payIn(currency);
+      setAmountText(amountMinor > 0 ? amountAsTyped(amountMinor, currency) : '');
+    }
     // The form is drawn afresh on the way back, from the top.
     scrolled.current = 0;
     setByItem(true);
@@ -524,13 +587,17 @@ export function AddExpenseScreen({
       ],
       radius: 16,
     },
-    {
-      key: 'items',
-      target: byItemButton,
-      title: 'An itemised bill?',
-      body: `Split by item: ${scansBills(currency) ? 'scan the bill or add each line, then tick who had it.' : 'add each line and tick who had it.'}`,
-      radius: 999,
-    },
+    ...(foreign
+      ? []
+      : [
+          {
+            key: 'items',
+            target: byItemButton,
+            title: 'An itemised bill?',
+            body: `Split by item: ${scansBills(currency) ? 'scan the bill or add each line, then tick who had it.' : 'add each line and tick who had it.'}`,
+            radius: 999,
+          },
+        ]),
   ];
   const onOutStep = tour !== null && tourSteps[tour.at]?.key === 'out';
 
@@ -567,6 +634,26 @@ export function AddExpenseScreen({
       />
     );
   }
+
+  /** The total's sign: a button to say what it was paid in, for someone who uses more than one currency. */
+  const sign = (text: string) =>
+    payable.length > 1 && !locked ? (
+      <Pressable
+        onPress={() => {
+          analytics.tap('Paid in', { control: 'button' });
+          setPicking(true);
+        }}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel={`Paid in ${currencyWord(paidIn)}. Change`}
+        style={({ pressed }) => [s.signButton, pressed && { opacity: 0.6 }]}
+      >
+        <Text style={s.amountSymbol}>{text}</Text>
+        <Glyph name="chevronDown" ink={color.inkMuted} size={16} />
+      </Pressable>
+    ) : (
+      <Text style={s.amountSymbol}>{text}</Text>
+    );
 
   // Android has no modal views: while the tour is up, the form is out of a screen reader's reach.
   const underTour = tour && Platform.OS === 'android' ? 'no-hide-descendants' : 'auto';
@@ -618,7 +705,7 @@ export function AddExpenseScreen({
 
         <View pointerEvents={locked ? 'none' : 'auto'} style={[{ gap: space.md }, locked && { opacity: 0.55 }]}>
           <View style={s.amountRow}>
-            {!sats && <Text style={s.amountSymbol}>{currencySign(currency)}</Text>}
+            {!(sats && !foreign) && sign(currencySign(paidIn))}
             <TextInput
               ref={amountField}
               style={s.amountInput}
@@ -629,8 +716,8 @@ export function AddExpenseScreen({
               }}
               placeholder="0"
               placeholderTextColor={color.inkFaint}
-              keyboardType={keyboard}
-              accessibilityLabel={`Amount in ${sats ? 'sats' : currencyName(currency).toLowerCase()}`}
+              keyboardType={foreign ? 'decimal-pad' : keyboard}
+              accessibilityLabel={`Amount in ${currencyWord(paidIn)}`}
               // Back from Split by item with what the bill came to, there's nothing to type.
               autoFocus={focusAtOnce && !amountText}
               // Enter goes on to what it was for, with the keyboard still up.
@@ -638,8 +725,25 @@ export function AddExpenseScreen({
               submitBehavior="submit"
               onSubmitEditing={() => nameField.current?.focus()}
             />
-            {sats && <Text style={s.amountSymbol}>sats</Text>}
+            {sats && !foreign && sign('sats')}
           </View>
+          {foreign && (
+            <View style={s.converted} accessibilityLiveRegion="polite">
+              {typeof rate === 'object' ? (
+                <>
+                  {amountMinor > 0 && <Text style={s.convertedAmount}>{fmt(amountMinor)}</Text>}
+                  <Text style={s.note}>{formatConversion({ currency: paidIn, rate: rate.rate }, currency)}</Text>
+                </>
+              ) : rate === 'asking' ? (
+                <Text style={s.note}>Getting today’s rate…</Text>
+              ) : (
+                <>
+                  <Text style={[s.note, { color: color.danger }]}>Couldn’t get today’s rate.</Text>
+                  <Pill label="Try again" onPress={() => askRate(paidIn)} />
+                </>
+              )}
+            </View>
+          )}
 
           <TextInput
             ref={nameField}
@@ -714,16 +818,18 @@ export function AddExpenseScreen({
                   </View>
                   <View style={s.byItemRow}>
                     <Text style={[s.note, { flex: 1 }]}>{waySays}</Text>
-                    <View ref={byItemButton} collapsable={false}>
-                      <Pill
-                        label="Split by item"
-                        onPress={() => {
-                          // One that hadn't shown yet starts on the way back instead.
-                          if (tour && tourShown.current) endTour('closed');
-                          openByItem();
-                        }}
-                      />
-                    </View>
+                    {!foreign && (
+                      <View ref={byItemButton} collapsable={false}>
+                        <Pill
+                          label="Split by item"
+                          onPress={() => {
+                            // One that hadn't shown yet starts on the way back instead.
+                            if (tour && tourShown.current) endTour('closed');
+                            openByItem();
+                          }}
+                        />
+                      </View>
+                    )}
                   </View>
                 </>
               )}
@@ -836,6 +942,29 @@ export function AddExpenseScreen({
       </ScrollView>
       <KeyboardBar />
 
+      <Dialog visible={picking} title="Paid in" onClose={() => setPicking(false)}>
+        <View style={s.chips}>
+          {payable.map((c) => {
+            const on = c === paidIn;
+            return (
+              <Pressable
+                key={c}
+                onPress={() => {
+                  analytics.tap('Paid in', { control: 'chip', currency: c });
+                  payIn(c);
+                }}
+                accessibilityRole="radio"
+                aria-checked={on}
+                accessibilityState={{ selected: on }}
+                style={[s.chip, on && s.chipOn]}
+              >
+                <Text style={[s.chipText, on && s.chipTextOn]}>{currencyName(c)}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </Dialog>
+
       {tour && (
         <Coachmarks
           steps={tourSteps}
@@ -883,6 +1012,10 @@ const useStyles = makeStyles((color) => ({
   label: { fontSize: 13, fontWeight: '500', color: color.inkMuted },
 
   amountRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.xs, minHeight: 64 },
+  signButton: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 44 },
+  // Close under the amount it's of.
+  converted: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: space.sm, marginTop: -space.sm },
+  convertedAmount: { ...type.amountMd, fontSize: 15, color: color.ink },
   amountSymbol: { fontSize: 32, fontWeight: '600', color: color.inkMuted },
   amountInput: {
     minWidth: 80,

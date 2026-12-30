@@ -4,8 +4,8 @@
  *
  * Each currency says what comes with it, because that is what is really
  * being chosen: rupees bring UPI and bitcoin brings Lightning, and whatever
- * isn't ticked the app stops showing (payWays). Dollars bring no way to pay:
- * people pay each other outside Sattle and mark it settled. The last one
+ * isn't ticked the app stops showing (payWays). Dollars and rials bring no
+ * way to pay: people pay each other outside Sattle and mark it settled. The last one
  * left can't be unticked.
  *
  * CurrencyChips asks the same on the first screen, in a line of chips under
@@ -32,6 +32,13 @@ const OPTIONS: Array<{ currency: SupportedCurrency; mark: string; name: string; 
     chip: '$ · USD',
     detail: 'Keep bills in dollars. Pay each other however you like, then mark it settled.',
   },
+  {
+    currency: 'OMR',
+    mark: 'OMR',
+    name: 'Rials',
+    chip: 'OMR',
+    detail: 'Keep bills in Omani rials. Pay each other however you like, then mark it settled.',
+  },
   { currency: 'BTC', mark: 'sats', name: 'Bitcoin', chip: '₿ · BTC', detail: 'Keep bills in sats and settle up over Lightning.' },
 ];
 
@@ -39,7 +46,7 @@ const OPTIONS: Array<{ currency: SupportedCurrency; mark: string; name: string; 
 export const currencyNames = (uses: readonly SupportedCurrency[]) =>
   OPTIONS.filter((o) => uses.includes(o.currency)).map((o) => ({ value: o.currency, label: o.name }));
 
-/** "Rupees", "Dollars", "Bitcoin": a currency by the name the app gives it. The code for one it doesn't offer. */
+/** "Rupees", "Dollars", "Rials", "Bitcoin": a currency by the name the app gives it. The code for one it doesn't offer. */
 export const currencyName = (currency: string) => OPTIONS.find((o) => o.currency === currency)?.name ?? currency;
 
 export function CurrencyPicker({
@@ -198,24 +205,30 @@ function Chip({
   );
 }
 
+/** "dollar", "rial" or "dollar or rial": the kinds of group they use that are only marked settled. Null for none. */
+export function markedKind(uses: readonly SupportedCurrency[]): string | null {
+  const kinds = [uses.includes('USD') && 'dollar', uses.includes('OMR') && 'rial'].filter(Boolean);
+  return kinds.length > 0 ? kinds.join(' or ') : null;
+}
+
 /** What the choice so far does to the app, in a line or two. */
 export function outcome({ uses }: Pick<CurrencyPrefs, 'uses'>): string {
   const rupees = uses.includes('INR');
-  const dollars = uses.includes('USD');
+  const marked = markedKind(uses);
   const bitcoin = uses.includes('BTC');
   if (uses.length > 1) {
     return [
       'You pick the currency for each new group.',
       rupees && (bitcoin ? 'A rupee group is settled by UPI or over Lightning.' : 'A rupee group is settled by UPI.'),
-      dollars && 'A dollar group is marked settled once you’ve paid each other.',
+      marked && `A ${marked} group is marked settled once you’ve paid each other.`,
       bitcoin && 'A bitcoin group is settled over Lightning.',
     ]
       .filter(Boolean)
       .join(' ');
   }
   if (rupees) return 'Your groups are in rupees and settled by UPI. Sattle keeps everything to do with Bitcoin out of your way.';
-  if (dollars) {
-    return 'Your groups are in dollars. Pay each other however you like, then mark it settled: Sattle keeps the count and moves no money. UPI and Bitcoin stay out of your way.';
+  if (marked) {
+    return `Your groups are in ${marked}s. Pay each other however you like, then mark it settled: Sattle keeps the count and moves no money. UPI and Bitcoin stay out of your way.`;
   }
   return 'Your groups are in sats and settled over Lightning. Sattle keeps UPI out of your way.';
 }

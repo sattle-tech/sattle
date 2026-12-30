@@ -8,13 +8,14 @@
  *   links between them: one person can join as the same member from more
  *   than one device, each an account of its own (members.ts).
  * - Debt is in the group's currency, in its smallest unit: paise for a group
- *   kept in rupees, cents for dollars, sats for one kept in bitcoin
- *   (currency.ts). A rupee debt becomes sats only inside a Quote, pinned at
- *   quote time. A dollar debt never does: it is only marked settled.
+ *   kept in rupees, cents for dollars, baisa for rials, sats for one kept in
+ *   bitcoin (currency.ts). A rupee debt becomes sats only inside a Quote,
+ *   pinned at quote time. A dollar or rial debt never does: it is only marked
+ *   settled.
  */
 
-/** `INR`, `USD`, or `BTC` for a group counted in sats. */
-export type Currency = 'INR' | 'USD' | 'BTC' | string;
+/** `INR`, `USD`, `OMR`, or `BTC` for a group counted in sats. */
+export type Currency = 'INR' | 'USD' | 'OMR' | 'BTC' | string;
 
 export interface User {
   id: string;
@@ -100,6 +101,30 @@ export interface ExpensePartInput {
   amount?: number;
 }
 
+/**
+ * What was paid, when that wasn't in the group's currency: a dinner in Muscat, in a group kept in
+ * rupees. The expense's own amount is this converted (convertForeign), and is what everyone owes.
+ * This is kept beside it, to check against the receipt.
+ */
+export interface ForeignAmount {
+  /** One of foreignCurrenciesFor the group's. */
+  currency: string;
+  /** In minor units of `currency`. */
+  amount: number;
+  /** What one whole unit of `currency` was worth in the group's smallest unit, when it was added. */
+  rate: number;
+}
+
+/** What one whole unit of `from` is worth in the smallest unit of `to`, now. */
+export interface ConversionRate {
+  from: string;
+  to: string;
+  rate: number;
+  /** Who gave it, e.g. "Coinbase". */
+  provider: string;
+  fetchedAt: string;
+}
+
 export interface ExpenseInput {
   groupId: string;
   description: string;
@@ -108,6 +133,8 @@ export interface ExpenseInput {
   paidByMemberId: string;
   splitMode: SplitMode;
   parts: ExpensePartInput[];
+  /** Paid in another currency: `amount` is this, converted. */
+  original?: ForeignAmount;
 }
 
 export interface ResolvedPart {
@@ -127,6 +154,8 @@ export interface Expense {
   createdAt: string;
   /** Who put it in, which needn't be who paid. Absent for one added before that was kept. */
   addedByMemberId?: string;
+  /** Absent for one paid in the group's own currency. */
+  original?: ForeignAmount;
 }
 
 export interface Balance {

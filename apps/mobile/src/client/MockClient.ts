@@ -22,6 +22,9 @@ import {
   isSettledUp,
   canReceive,
   canUndo,
+  conversionRate,
+  currencyWord,
+  foreignAmountProblem,
   groupDebts,
   isInProgress,
   fixtures,
@@ -34,6 +37,7 @@ import {
   settledOutsideLink,
   toGuestSettlement,
   toGuestSettlementFromElsewhere,
+  type ConversionRate,
   type CreateGroupInput,
   type CreateSettlementInput,
   type Debt,
@@ -83,6 +87,9 @@ export interface MockClientOptions {
   /** INR per BTC used for quotes. */
   rateFiatPerBtc?: number;
 }
+
+/** What a dollar is worth in the demo, near enough to what it is that a converted bill looks right. */
+const DEMO_PER_USD = { USD: 1, INR: 93.6, OMR: 0.3845 };
 
 /** An encrypted ledger entry on nos.lol, published by sattle.axiosiiitl.dev. */
 const DEMO_LEDGER_EVENT =
@@ -405,6 +412,8 @@ export class MockClient implements SattleClient {
         (id) => !g.memberIds.includes(id)
       );
       if (bad) throw new SattleError('invalid_expense', 'Someone in that split isn’t in this group.');
+      const foreign = foreignAmountProblem(input.amount, input.original, g.currency);
+      if (foreign) throw new SattleError('invalid_expense', foreign);
 
       const expense: Expense = {
         id: this.id('e'),
@@ -416,6 +425,14 @@ export class MockClient implements SattleClient {
       this.expenses.push(expense);
       return expense;
     }, idempotencyKey);
+  }
+
+  getConversionRate(from: string, to: string) {
+    return this.call((): ConversionRate => {
+      const rate = conversionRate(from, to, { ...DEMO_PER_USD, BTC: DEMO_PER_USD.INR / this.opts.rateFiatPerBtc });
+      if (rate === null) throw new SattleError('network', `Couldn’t get today’s rate for ${currencyWord(from)}.`);
+      return { from, to, rate, provider: 'Demo prices', fetchedAt: this.now() };
+    });
   }
 
   setMemberPayoutAddress(memberId: string, address: string) {
@@ -475,9 +492,9 @@ export class MockClient implements SattleClient {
         throw new SattleError('invalid_input', 'Use reportUpiPayment for a UPI payment.');
       }
       const g = this.findGroup(input.groupId);
-      // As the server: nothing settles a dollar debt by itself.
+      // As the server: nothing settles a dollar or rial debt by itself.
       if (settledByMarking(g.currency)) {
-        throw new SattleError('invalid_input', 'A group kept in dollars is settled by marking it settled.');
+        throw new SattleError('invalid_input', `A group kept in ${currencyWord(g.currency)} is settled by marking it settled.`);
       }
       this.checkCaller(input, 'payer');
       const to = this.members.find((m) => m.id === input.toMemberId);
@@ -1080,7 +1097,7 @@ export class MockClient implements SattleClient {
     return this.findGroup(groupId).currency === 'INR' && this.takesUpi(payee) && this.upiOnLinkOf(payee).on;
   }
 
-  /** As the server's payableIn: can be paid over Lightning now, which nobody in a group kept in dollars can. */
+  /** As the server's payableIn: can be paid over Lightning now, which nobody in a group kept in dollars or rials can. */
   private payableIn(g: Group, payee: Member) {
     return !settledByMarking(g.currency) && canReceive(payee);
   }
@@ -1207,10 +1224,12 @@ export class MockClient implements SattleClient {
         (id) => !g.memberIds.includes(id)
       );
       if (bad) throw new SattleError('invalid_expense', 'Someone in that split isn’t in this group.');
+      const foreign = foreignAmountProblem(input.amount, input.original, g.currency);
+      if (foreign) throw new SattleError('invalid_expense', foreign);
       const current = this.findExpense(g.id, expenseId);
       this.checkExpenseOwner(current);
       const before = { ...current };
-      const next = { ...current, ...input, parts: resolveParts(input, g.currency) };
+      const next = { ...current, ...input, original: input.original, parts: resolveParts(input, g.currency) };
       // Saved as it already stood: that isn't a change, so nothing is noted.
       if (sameExpense(before, next)) return current;
       this.noteChange(g.id, { expenseId, before, after: next });

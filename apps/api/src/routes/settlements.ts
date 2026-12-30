@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 
-import { SattleError, canUndo, settledByMarking } from '@sattle/core';
+import { SattleError, canUndo, currencyWord, settledByMarking } from '@sattle/core';
 
 import type { AppEnv, Ctx } from '../context';
 import { transaction } from '../db';
@@ -45,9 +45,9 @@ export function settlementRoutes({ db, repo, payments }: Ctx) {
     if (body.rail === 'manual') {
       throw new SattleError('invalid_input', 'Use /settlements/manual for manual settlements.');
     }
-    // Nothing settles a dollar debt by itself: someone in the group marks it settled.
+    // Nothing settles a dollar or rial debt by itself: someone in the group marks it settled.
     if (settledByMarking(g.currency)) {
-      throw new SattleError('invalid_input', 'A group kept in dollars is settled by marking it settled.');
+      throw new SattleError('invalid_input', `A group kept in ${currencyWord(g.currency)} is settled by marking it settled.`);
     }
 
     const settlement = transaction(db, () => {

@@ -39,6 +39,8 @@ import {
   dateFormat,
   describeGroupChange,
   formatAmount,
+  formatConversion,
+  formatFiat,
   formatRate,
   formatSats,
   isBitcoin,
@@ -617,6 +619,10 @@ function ExpenseDetail({ entry, by, nameOf, currency }: { entry: ExpenseEntry; b
             {before && before.amount !== expense.amount && (
               <BreakdownRow label="Amount" value={`${money(before.amount)} → ${money(expense.amount)}`} numeric />
             )}
+            {expense.original && (
+              <BreakdownRow label="Paid" value={formatFiat(expense.original.amount, expense.original.currency)} numeric />
+            )}
+            {expense.original && <BreakdownRow label="Rate" value={formatConversion(expense.original, currency)} numeric />}
             <BreakdownRow
               label="Paid by"
               value={sides(before && nameOf(before.paidByMemberId), nameOf(expense.paidByMemberId))}

@@ -30,7 +30,7 @@ import { createHash, randomInt } from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
 
-import { SattleError, isHeldBy, type GroupLink, type JoinView, type JoinRequest, type Member, type PendingJoin } from '@sattle/core';
+import { SattleError, currencyWord, isHeldBy, minorDigits, type Group, type GroupLink, type JoinView, type JoinRequest, type Member, type PendingJoin } from '@sattle/core';
 
 import type { AppEnv, Ctx } from '../context';
 import { transaction } from '../db';
@@ -40,9 +40,20 @@ import { newId, nowIso, type Repo, type StoredJoinRequest } from '../repo';
 
 /** The token, and who they are: a `ref` from the join page, or their own name if they weren't on it. */
 const JoinBody = z.union([
-  z.object({ token: z.string().min(1), ref: z.string().min(1) }),
-  z.object({ token: z.string().min(1), displayName: z.string().trim().min(1).max(40) }),
+  z.object({ token: z.string().min(1), appVersion: z.string().optional(), ref: z.string().min(1) }),
+  z.object({ token: z.string().min(1), appVersion: z.string().optional(), displayName: z.string().trim().min(1).max(40) }),
 ]);
+
+/**
+ * An app from before rials takes every currency to have two decimals: it would
+ * show OMR 0.330 as OMR 3.30, and save what's typed as a tenth of it. Those
+ * don't say their version when joining, and the ones since do.
+ */
+function checkCanCount(group: Group, appVersion: string | undefined) {
+  if (minorDigits(group.currency) > 2 && !appVersion) {
+    throw new SattleError('conflict', `${group.name} is kept in ${currencyWord(group.currency)}. Update Sattle to join it.`);
+  }
+}
 
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
@@ -206,7 +217,7 @@ export function joinRoutes({ db, repo, wallets }: Ctx) {
    */
   r.post('/join', once, async (c) => {
     const user = c.get('user');
-    const { token, ...who } = parse(JoinBody, await c.req.json());
+    const { token, appVersion, ...who } = parse(JoinBody, await c.req.json());
 
     const member = transaction(db, () => {
       const link = live(token);
@@ -214,6 +225,7 @@ export function joinRoutes({ db, repo, wallets }: Ctx) {
         throw new SattleError('conflict', 'You’re already in this group.');
       }
       const group = repo.group(link.groupId)!;
+      checkCanCount(group, appVersion);
       if (group.approveJoins) {
         throw new SattleError('conflict', `Someone in ${group.name} has to let you in. Ask to join instead.`);
       }
@@ -275,13 +287,14 @@ export function joinRoutes({ db, repo, wallets }: Ctx) {
    */
   r.post('/join-requests', once, async (c) => {
     const user = c.get('user');
-    const { token, ...who } = parse(JoinBody, await c.req.json());
+    const { token, appVersion, ...who } = parse(JoinBody, await c.req.json());
 
     const req = transaction(db, () => {
       const link = live(token);
       if (repo.memberForUser(link.groupId, user.id)) {
         throw new SattleError('conflict', 'You’re already in this group.');
       }
+      checkCanCount(repo.group(link.groupId)!, appVersion);
       const picked = whoIs(link, who, repo.members(link.groupId));
       const mine = repo.joinRequestsOf(user.id).find((x) => x.groupId === link.groupId && x.status === 'pending');
       if (!mine && repo.pendingJoinCount(link.groupId) >= MAX_PENDING_JOINS) {

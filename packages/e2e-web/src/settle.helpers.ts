@@ -7,7 +7,7 @@ import { expect, type BrowserContext, type Page } from '@playwright/test';
 
 import { groupTab, openGroup } from './actions';
 import type { Api } from './api';
-import type { Device, DeviceOptions } from './fixtures';
+import type { Currency, Device, DeviceOptions } from './fixtures';
 
 export type DeviceFn = (opts?: DeviceOptions) => Promise<Device>;
 
@@ -42,7 +42,7 @@ export async function intoGroup(who: Who, group: string, tab?: 'Expenses' | 'Mem
 
 export interface Spend {
   description: string;
-  /** Minor units: paise, or sats. */
+  /** Minor units: paise, baisa, or sats. */
   amount: number;
   paidBy: string;
   between?: string[];
@@ -58,7 +58,7 @@ export async function duo(
   device: DeviceFn,
   input: {
     group?: string;
-    currency?: 'INR' | 'USD' | 'BTC';
+    currency?: Currency;
     simplifyDebts?: boolean;
     others?: string[];
     spends?: Spend[];

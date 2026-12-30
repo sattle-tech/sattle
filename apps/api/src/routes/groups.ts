@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import {
   SattleError,
+  foreignAmountProblem,
   isHeldBy,
   parseLightningAddress,
   resolveParts,
@@ -36,6 +37,8 @@ const ExpenseBody = z.object({
       })
     )
     .min(1),
+  // Paid in another currency: what was paid, and the rate the app converted it at.
+  original: z.object({ currency: z.string(), amount: minor, rate: z.number().positive() }).optional(),
 });
 
 export const CreateGroupBody = z.object({
@@ -43,7 +46,7 @@ export const CreateGroupBody = z.object({
   // Shaped like an ISO 4217 code. Anything else makes Intl.NumberFormat throw
   // when the app formats one of the group's amounts. BTC is a group counted
   // in sats: its amounts are whole sats, and settling it needs no rate. USD
-  // is only counted: its debts are marked settled (settledByMarking).
+  // and OMR are only counted: their debts are marked settled (settledByMarking).
   currency: z
     .string()
     .trim()
@@ -236,6 +239,8 @@ export function groupRoutes({ db, repo, wallets, payments }: Ctx) {
       (id) => !g.memberIds.includes(id)
     );
     if (bad) throw new SattleError('invalid_expense', 'Someone in that split isn’t in this group.');
+    const foreign = foreignAmountProblem(body.amount, body.original, g.currency);
+    if (foreign) throw new SattleError('invalid_expense', foreign);
     return { ...body, groupId: g.id };
   };
 
@@ -274,7 +279,8 @@ export function groupRoutes({ db, repo, wallets, payments }: Ctx) {
     const expense = transaction(db, () => {
       const current = findExpense(g, c.req.param('expenseId'));
       checkExpenseOwner(repo, current, user.id);
-      const next = { ...current, ...input, parts: resolveParts(input, g.currency) };
+      // `original` said each time: changed back to the group's own currency, it no longer has one.
+      const next = { ...current, ...input, original: input.original, parts: resolveParts(input, g.currency) };
       if (sameExpense(current, next)) return current;
       return repo.updateExpense(next, current, repo.memberForUser(g.id, user.id)!.id);
     });

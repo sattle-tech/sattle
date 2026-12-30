@@ -97,6 +97,21 @@ describe('ApiClient', () => {
     expect(sent[1]).toBe(sent[0]);
   });
 
+  it('says its version when joining, for a group older apps can’t count', async () => {
+    const sent: unknown[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) => {
+        sent.push(JSON.parse(init.body as string));
+        return new Response('{}', { status: 201 });
+      })
+    );
+    const client = new ApiClient('http://api.test', () => 't', '0.2.14');
+    await client.join('l-1', { ref: 'r-1' });
+    await client.askToJoin('l-1', { displayName: 'Dev' });
+    expect(sent).toEqual([{ token: 'l-1', appVersion: '0.2.14', ref: 'r-1' }, { token: 'l-1', appVersion: '0.2.14', displayName: 'Dev' }]);
+  });
+
   it('sends one request for a double tap, so the second doesn’t get a 409', async () => {
     let requests = 0;
     vi.stubGlobal(

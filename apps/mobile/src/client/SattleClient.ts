@@ -12,6 +12,7 @@
  */
 
 import type {
+  ConversionRate,
   CreateGroupInput,
   CreateSettlementInput,
   Debt,
@@ -69,6 +70,8 @@ export interface SattleClient {
 
   getExpenses(groupId: string): Promise<Expense[]>;
   addExpense(input: ExpenseInput, idempotencyKey?: string): Promise<Expense>;
+  /** What one `from` is worth now in the smallest unit of `to`, the group's currency: for an expense paid in another. */
+  getConversionRate(from: string, to: string): Promise<ConversionRate>;
 
   /** What is owed, simplified or not as the group chose (groupDebts), counting only confirmed settlements. */
   getDebts(groupId: string): Promise<Debt[]>;

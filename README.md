@@ -78,7 +78,7 @@ npm run db:reset -w @sattle/api   # wipe the API database; it reseeds on next st
 ```
 packages/core/src/           @sattle/core: pure, no I/O, imported by both app and API
   types.ts                   Domain vocabulary. Member ≠ User. Debt is in the group's currency.
-  currency.ts                The currencies a group can be kept in, and how an amount in each is typed and shown.
+  currency.ts                The currencies a group can be kept in, how an amount in each is typed and shown, and turning one into another.
   formats.ts                 Number and date formats, made once each and kept: making one costs fifty times using one.
   ledger.ts                  Pure maths: splits, balances, and who pays whom, simplified or not.
   history.ts                 A group's history, read off its expenses, the changes to them, its settlements and its log.
@@ -106,7 +106,7 @@ packages/e2e-web/            @sattle/e2e-web: the web app in a browser against t
 apps/api/src/                @sattle/api: Hono + node:sqlite
   server.ts                  Boot, env, and the payment backend choice.
   app.ts                     Assembly: CORS, auth, errors, route modules.
-  routes/                    One module per owner: groups, settlements, payLinks, groupLinks, joining, wallet, ledger, history, upi, analytics, sync, messages, feedback.
+  routes/                    One module per owner: groups, settlements, payLinks, groupLinks, joining, rates, wallet, ledger, history, upi, analytics, sync, messages, feedback.
   middleware.ts              Auth (with the public /s/, /g/, /join/, /analytics/ and /messages prefixes), idempotency, and the request log.
   messageStore.ts            The admin site's messages, in messages.db.
   feedbackStore.ts           Bugs, feedback, their screenshots and the replies, in feedback.db.
@@ -126,6 +126,7 @@ apps/api/src/                @sattle/api: Hono + node:sqlite
   safeFetch.ts               Every request to a typed address: https only, no private IPs, no redirects, capped.
   proof.ts                   Checks a preimage against the payment hash.
   rates.ts                   Live BTC price from CoinGecko, Blockchain.com or Coinbase, cached 30s.
+  fx.ts                      The day's exchange rates from Coinbase or ExchangeRate-API, for an expense paid in another currency. Cached 10 min.
   backup.ts                  Backups of sattle.db and messages.db: before every deploy, daily, or by hand.
   nostrLedger.ts             The ledger on Nostr: signing, encrypting and publishing entries. Reading them back is in core.
   scripts/ledgerVerify.ts    Rebuilds a group's balances from relays alone.
@@ -314,7 +315,7 @@ The app opens on what it has, as Splitwise does, and catches up behind it. Nothi
 
 **Members are not users.** A `Member` is a row in a group with a `status` of `ghost`, `joined`, or `nwc_linked`. Ghosts have never installed anything. They can pay by scanning, but they can't receive until someone adds their Lightning address. Until then `createSettlement` throws `member_cannot_receive`. Retrofitting this is miserable, which is why it is in the type from line one.
 
-**Debt is in the group's currency, in whole units of its smallest part.** `amount` is always minor units: paise in a group kept in rupees, cents in one kept in dollars, sats in one kept in bitcoin. A group has one currency from the day it is made, chosen from the ones its maker uses, and it never changes. A rupee debt becomes sats only inside a `Quote`, pinned at quote time with a 90-second TTL. A sats debt is paid as it stands: its quote names no rate, and the server never looks one up. A dollar debt is never paid in the app at all, so it never meets a rate either: it is marked settled (see [Dollars](#dollars)).
+**Debt is in the group's currency, in whole units of its smallest part.** `amount` is always minor units: paise in a group kept in rupees, cents in one kept in dollars, baisa (a thousandth) in one kept in Omani rials, sats in one kept in bitcoin. A group has one currency from the day it is made, chosen from the ones its maker uses, and it never changes. A rupee debt becomes sats only inside a `Quote`, pinned at quote time with a 90-second TTL. A sats debt is paid as it stands: its quote names no rate, and the server never looks one up. A dollar or rial debt is never paid in the app at all, so it never meets a rate either: it is marked settled (see [Dollars and rials](#dollars-and-rials)). An expense [paid in another currency](#paying-in-another-currency) is converted once, as it's added, and is owed in the group's from then on.
 
 **The ledger moves on preimage, never on optimism.** `computeBalances` only counts settlements in `confirmed` or `manually_confirmed`. The mock enforces the same rule, so you cannot accidentally build a screen that assumes otherwise.
 
@@ -347,7 +348,7 @@ Two rules the tests pin down: the blocked message names Aman rather than describ
 
 ## First launch and currencies
 
-The first screen (`WelcomeScreen.tsx`) asks two things, and can't be skipped: a name, and which currencies they use, as chips for **₹ · INR**, **$ · USD** and **₿ · BTC**. Rupees start ticked; any of them can be on, never none. **Continue as** the name makes the account and keeps the choice. Someone who ticked rupees is asked their UPI ID next (`UpiStepScreen.tsx`), with **Skip** at the top right; saving or skipping also answers the groups list's question about getting paid, below, so it isn't asked twice. Signing in with a sign-in key or Nostr instead skips the UPI step, since that account's UPI ID, if any, is already on it, and keeps the ticked currencies only if they were changed: left as they started, the device hasn't said, and shows them all. **Other ways to sign in** offers all three ways back in, the Nostr ones too, whatever is ticked: someone reaching for them is getting back in, and hiding one would strand whoever has no other.
+The first screen (`WelcomeScreen.tsx`) asks two things, and can't be skipped: a name, and which currencies they use, as chips for **₹ · INR**, **$ · USD**, **OMR** and **₿ · BTC**. Rupees start ticked; any of them can be on, never none. **Continue as** the name makes the account and keeps the choice. Someone who ticked rupees is asked their UPI ID next (`UpiStepScreen.tsx`), with **Skip** at the top right; saving or skipping also answers the groups list's question about getting paid, below, so it isn't asked twice. Signing in with a sign-in key or Nostr instead skips the UPI step, since that account's UPI ID, if any, is already on it, and keeps the ticked currencies only if they were changed: left as they started, the device hasn't said, and shows them all but rials. **Other ways to sign in** offers all three ways back in, the Nostr ones too, whatever is ticked: someone reaching for them is getting back in, and hiding one would strand whoever has no other.
 
 Once they're in comes a three-screen tour (`OnboardingScreen.tsx`): splitting, that only one person needs the app, and the ways to settle up, only those that go with the currencies they use. It asks nothing and is shown once: reaching the end or tapping **Skip** is what the device remembers (`tourStore`). A `/join/` link that opened the app is kept and followed afterwards. The guest pages (`/s/`, `/g/`) are for people without the app and never show it.
 
@@ -361,14 +362,14 @@ The first time a device adds an expense, a four-step tour (`Coachmarks.tsx`) run
 
 The camera on a group has a tip of its own, one card pointing at the button. It comes up once on a device, on the first group it opens that has a camera, and each tip is kept by itself, so someone who has had the app since before it could scan is told too. Using the camera counts as having seen it.
 
-A device that has never chosen, like one signed in before the first screen asked, uses all three currencies, so nothing is hidden. A way to pay is offered when the person owed has set it up: UPI for a UPI ID, Lightning for a wallet or a Lightning address.
+A device that has never chosen, like one signed in before the first screen asked, uses rupees, dollars and bitcoin, so no way to pay is hidden. Rials are only for someone who ticks them. A way to pay is offered when the person owed has set it up: UPI for a UPI ID, Lightning for a wallet or a Lightning address.
 
-A group is kept in one currency, picked when it is made and never changed: rupees, dollars or bitcoin. A group kept in bitcoin is counted in sats everywhere: amounts are typed and shown as whole sats, and settling one needs no exchange rate.
+A group is kept in one currency, picked when it is made and never changed: rupees, dollars, rials or bitcoin. A group kept in bitcoin is counted in sats everywhere: amounts are typed and shown as whole sats, and settling one needs no exchange rate.
 
 Under **Account**, **Currencies** changes what the first screen, or the join link, chose. Turning one off does three things.
 
 - **New groups aren't offered in it.** Someone who uses one currency is never asked which. Someone who uses more than one picks per group, starting from the one they said new groups start in.
-- **The app stops showing what goes with it.** Rupees bring UPI and bitcoin brings Lightning; dollars bring neither. With bitcoin off there is no wallet connection, Lightning address, invoice or sats anywhere, and the trust screen leaves out the rows about them. The group link stays either way: a debt on its page can be paid whichever ways the person owed can be paid (see [Paying by UPI](#paying-by-upi)). With rupees off there is no UPI. `payWays()` in `@sattle/core` is the whole rule, and `resolveSettlementOptions` takes its answer, so a payer left with no way to pay is told what to ask for in terms of the way they do use.
+- **The app stops showing what goes with it.** Rupees bring UPI and bitcoin brings Lightning; dollars and rials bring neither. With bitcoin off there is no wallet connection, Lightning address, invoice or sats anywhere, and the trust screen leaves out the rows about them. The group link stays either way: a debt on its page can be paid whichever ways the person owed can be paid (see [Paying by UPI](#paying-by-upi)). With rupees off there is no UPI. `payWays()` in `@sattle/core` is the whole rule, and `resolveSettlementOptions` takes its answer, so a payer left with no way to pay is told what to ask for in terms of the way they do use.
 - **Without bitcoin, nothing of Nostr shows either** (`showsNostr` in `prefs/currencyPrefs.ts`): no Nostr key under **Account** unless one is already linked, no backup card under **Manage**, and the FAQ and trust screen leave Nostr out. The group's backup still goes to the relays; only the app stops showing it.
 
 Three things are never hidden, because hiding them would strand someone:
@@ -377,11 +378,19 @@ Three things are never hidden, because hiding them would strand someone:
 - **UPI, in a group kept in rupees, for someone who uses neither rupees nor bitcoin** (dollars alone, say). Without it they would have no way to pay there. **Set up getting paid** turns rupees on for them the same way (`turnsOnToGetPaid`).
 - **Anything already set up.** A connected wallet, a Lightning address or a UPI ID stays under Account until its owner removes it, even with that currency turned off. Other people can still pay them that way, so they have to be able to see it and take it away.
 
-The last currency can't be turned off. The choice is kept on the device (`prefs/currencyStore`) and never sent to the server, which is why it changes what is shown and not what is allowed: the server still takes UPI for a rupee group and Lightning for any group but a dollar one, whoever asks.
+The last currency can't be turned off. The choice is kept on the device (`prefs/currencyStore`) and never sent to the server, which is why it changes what is shown and not what is allowed: the server still takes UPI for a rupee group and Lightning for any group but a dollar or rial one, whoever asks.
 
-### Dollars
+### Dollars and rials
 
-A group kept in dollars is only counted: Sattle moves no dollars, so nothing in it settles by itself. `settledByMarking` in `@sattle/core` names the currencies that work this way, dollars alone, and everything follows it. `payWays` shows neither Lightning nor UPI in such a group, whatever someone uses, and `resolveSettlementOptions` offers **Mark as settled** alone and blocks nobody, since there is nothing for the person owed to set up. On the group screen what the user owes has **Settle**, whose sheet says to pay however they like and has that one button; it records the debt as settled at once, with whoever marked it in the history. The server refuses a Lightning payment in a dollar group (`POST /groups/:id/settlements`, `400`), and neither the group's link nor a pay link offers one (`payableIn`): the group's page has only **Mark as paid**, which the person owed confirms in the app. Nobody who uses dollars alone is asked for a UPI ID or a Lightning address, at first launch or after.
+A group kept in dollars or Omani rials is only counted: Sattle moves neither, so nothing in it settles by itself. `settledByMarking` in `@sattle/core` names the currencies that work this way, and everything follows it. `payWays` shows neither Lightning nor UPI in such a group, whatever someone uses, and `resolveSettlementOptions` offers **Mark as settled** alone and blocks nobody, since there is nothing for the person owed to set up. On the group screen what the user owes has **Settle**, whose sheet says to pay however they like and has that one button; it records the debt as settled at once, with whoever marked it in the history. The server refuses a Lightning payment in one (`POST /groups/:id/settlements`, `400`), and neither the group's link nor a pay link offers one (`payableIn`): the group's page has only **Mark as paid**, which the person owed confirms in the app. Nobody who uses only these is asked for a UPI ID or a Lightning address, at first launch or after.
+
+A rial has three decimals: 1,000 baisa, so amounts are typed, split and shown to the baisa ("OMR 0.330"). `minorDigits` says how many a currency has, and nothing else should assume two. Apps from before rials do, and would show OMR 0.330 as OMR 3.30, so joining says the app's version, and the server turns away one that doesn't say (`409`, "Update Sattle to join it") from a group with more than two (`checkCanCount` in `routes/joining.ts`).
+
+### Paying in another currency
+
+On Add expense, the sign beside the amount is a button for someone who uses more than one currency: it says what the bill was paid in. The amount is typed in that, with what it comes to in the group's currency and the rate under it, and that is what is split and owed. The expense keeps what was paid and the rate (`Expense.original`, migration 034), which the group and its history show. Reopened, it keeps the rate it was added at. Bitcoin isn't one to pay in, and a bill split by item is in the group's own.
+
+`GET /rates/convert?from=OMR&to=INR` is the rate, in the smallest unit of `to` for one whole `from`. `fx.ts` reads both off one table of what a dollar is worth, from Coinbase, or ExchangeRate-API when that's down, so each pair agrees with the way back. A table is used for ten minutes, or up to a day when neither source answers (never for sats). With no rate the expense isn't saved. The server checks that the amount is what was paid at the rate given (`foreignAmountProblem`).
 
 ## The API
 
@@ -596,7 +605,7 @@ On iOS 27 and later, Sattle's actions are in Siri, Shortcuts and Spotlight (`app
 - **When it checks first.** Only before adding people to a group, making a group, or removing a spend: names are what Siri mishears most. A group named with nobody in it is asked "Who's in it?" first; "just me" is an answer. A spend and a payment are added at once, and Siri says what it did and in which group; a payment can be undone in History, as in the app.
 - **The default group.** `users.default_group_id` (migration 033), set with `PUT /me/default-group` and carried in `/sync` as `defaultGroupId`. A group the user left, or one that's gone, counts as none. The app shows it (Account, Manage group, and "Default" in the list) only where Siri can use it: iOS 27, signed in, not the demo.
 - **What Siri knows.** After each sync the app hands Siri the user's groups and the people in them (`apps/mobile/src/siri/catalogs.ts`), so "Pay Priya" or "Add a spend to Goa trip" match without opening it. A group made through Siri joins that list the next time the app opens.
-- **Words.** English only, with amounts in rupees, dollars or sats.
+- **Words.** English only, with amounts in rupees, dollars, rials or sats.
 - **What Siri hears.** Up to iOS 27.2, Siri reaches an app only through its App Shortcut phrases (`SattleShortcuts.swift`), said nearly as written, and only those that name Sattle: "Ask Sattle", then anything; or "Add a spend in Sattle", "Create a group in Sattle", "My groups in Sattle", then the rest when it asks. A phrase can carry a group or a person Siri already knows from the app, never a new name: "Add someone to Goa trip in Sattle", then "Tanish" when it asks who. A request with everything in one sentence said to Siri itself, or "What can you do in Sattle", still gets "I can't … in Sattle", since no app schema fits splitting bills: once a phrase has started Sattle, the whole sentence is understood. Apple requires the app's name in every app phrase, so to say one without "Sattle", make a personal shortcut in the Shortcuts app from Sattle's action and name it ("Split a bill"). Whole requests come with iOS 27.3's Siri AI developer preview, for intents marked as tools (Xcode 27.3), in development and internal TestFlight builds only.
 
 ### Scanning a bill

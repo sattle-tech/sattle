@@ -28,6 +28,7 @@ import { ANALYTICS_HEADERS, SattleError } from '@sattle/core';
 
 import type { AppEnv, Ctx } from './context';
 import { openDb, type Db } from './db';
+import { createFxService, type FxService } from './fx';
 import { STATUS } from './http';
 import { feedbackStore } from './feedbackStore';
 import { messageStore } from './messageStore';
@@ -49,6 +50,7 @@ import { messageRoutes } from './routes/messages';
 import { joinRoutes } from './routes/joining';
 import { ledgerRoutes } from './routes/ledger';
 import { payLinkRoutes } from './routes/payLinks';
+import { rateRoutes } from './routes/rates';
 import { settlementRoutes } from './routes/settlements';
 import { upiRoutes } from './routes/upi';
 import { syncRoutes } from './routes/sync';
@@ -69,6 +71,8 @@ export interface AppDeps {
   payments: (repo: Repo, wallets: WalletStore) => PaymentBackend;
   /** Checks a receive address answers before it's saved; without it, any well-formed address is kept. */
   lnurl?: Pick<LnurlClient, 'payParams'>;
+  /** Exchange rates, for an expense paid in another currency. Defaults to the real ones, fetched when first asked for. */
+  fx?: FxService;
   /** Defaults to a real NwcClient over the URI's relays. */
   nwc?: (uri: string) => NwcApi;
   /** Mirrors the ledger to Nostr. Defaults to one that signs entries but publishes nowhere. */
@@ -155,6 +159,7 @@ export function createApp(deps: AppDeps) {
   app.get('/health', (c) => c.json({ ok: true, payments: ctx.payments.mode ?? 'simulated' }));
   app.route('/', accountRoutes(ctx));
   app.route('/', groupRoutes(ctx));
+  app.route('/', rateRoutes(deps.fx ?? createFxService()));
   app.route('/', settlementRoutes(ctx));
   app.route('/', payLinkRoutes(ctx));
   app.route('/', joinRoutes(ctx));

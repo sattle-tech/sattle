@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { Settlement } from '@sattle/core';
+import { convertForeign, type Settlement } from '@sattle/core';
 import { MockClient } from './MockClient';
 
 /** A group kept in bitcoin: Yash, the mock's one user, and Dev, who paid 21,000 sats for both. */
@@ -110,5 +110,24 @@ describe('MockClient and a group kept in dollars', () => {
     expect(debt.payable).toBe(false);
     expect(debt.upi).toBeUndefined();
     await expect(c.payFromGroupLink(token, debt.ref)).rejects.toThrow('nowhere to receive');
+  });
+});
+
+describe('MockClient and an expense paid in another currency', () => {
+  it('converts it, keeps both, and drops what was paid once it’s changed back', async () => {
+    const c = new MockClient({ latencyMs: 0, settleDelayMs: 0 });
+    const group = await c.createGroup({ name: 'Muscat', currency: 'INR', memberNames: ['Dev'] });
+    const [yash, dev] = group.memberIds;
+    const { rate } = await c.getConversionRate('OMR', 'INR');
+    const original = { currency: 'OMR', amount: 765, rate };
+    const input = {
+      groupId: group.id, description: 'Karak', amount: convertForeign(original), paidByMemberId: yash,
+      splitMode: 'equal' as const, parts: [{ memberId: yash }, { memberId: dev }],
+    };
+    const added = await c.addExpense({ ...input, original });
+    // ₹93.60 / 0.3845 is ₹243.43 a rial.
+    expect(added).toMatchObject({ amount: 186_23, original });
+    await expect(c.addExpense({ ...input, amount: 1, original })).rejects.toMatchObject({ code: 'invalid_expense' });
+    expect((await c.updateExpense(added.id, input)).original).toBeUndefined();
   });
 });

@@ -20,7 +20,7 @@ import { Api } from './api';
 import { API_URL, WEB_URL } from './env';
 import { giveScanner, type ScannerOptions } from './scanner';
 
-export type Currency = 'INR' | 'USD' | 'BTC';
+export type Currency = 'INR' | 'USD' | 'OMR' | 'BTC';
 
 /**
  * Every one-time tip seen, as the app keeps it once Skip or Got it ends the
@@ -45,7 +45,7 @@ export interface DeviceOptions {
   getPaidDone?: boolean;
   /** An account's token, as a device signed in with it holds it. */
   token?: string;
-  /** The currencies this device's owner uses, as the Account screen stores them. Default: unset, which is all of them. */
+  /** The currencies this device's owner uses, as the Account screen stores them. Default: unset, which is all of them but rials. */
   currencies?: Currency[];
   /** Light or dark, as Account stores it. */
   appearance?: 'system' | 'light' | 'dark';

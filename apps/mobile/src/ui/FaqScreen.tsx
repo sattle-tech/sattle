@@ -15,7 +15,7 @@
  * have set up. Someone who never chose bitcoin isn't given the Lightning
  * questions, nor someone who never chose rupees the UPI ones, and the
  * questions that remain are worded for what they do use. Someone who uses
- * dollars gets how a dollar group is settled: by marking it, and only that. Nostr goes with
+ * dollars or rials gets how such a group is settled: by marking it, and only that. Nostr goes with
  * bitcoin (showsNostr): without it, the account answers leave out signing in
  * with a Nostr key and the group's backup on relays. Scanning a bill is there
  * for someone who uses rupees, on a phone that can (scansBills).
@@ -27,13 +27,14 @@
 import React, { useState } from 'react';
 import { Platform, Pressable, Text, View } from 'react-native';
 
-import type { PayWays } from '@sattle/core';
+import { isBitcoin, settledByMarking, type PayWays } from '@sattle/core';
 import { analytics } from '../analytics/analytics';
 import { useScreenView } from '../analytics/useScreenView';
 import { billScanner } from '../bill/scanner';
 import { scansBills } from '../bill/useBillScan';
 import { useCurrencyPrefs, useShowsNostr } from '../prefs/useCurrencyPrefs';
 import { homeWidgets } from '../widgets/homeWidgets';
+import { currencyNames, markedKind } from './CurrencyPicker';
 import { Card, Divider, Screen, SectionLabel } from './primitives';
 import { makeStyles, space, type } from './theme';
 
@@ -221,12 +222,22 @@ const BILL_FAQS: Faq[] = [
   },
 ];
 
-const DOLLAR_FAQS: Faq[] = [
+const markedFaqs = (kind: string): Faq[] => [
   {
-    question: 'How do I settle up in a dollar group?',
+    question: `How do I settle up in a ${kind} group?`,
     answer: [
-      'Pay the person you owe however you both like: cash, a bank transfer, any payment app. Sattle keeps the count and moves no dollars. Then tap Settle on the debt, and Mark as settled. The balance moves at once.',
-      'Nothing in a dollar group settles by itself, and it’s never paid over Lightning or by UPI. A balance moves only when someone in the group marks a debt settled. Anyone in the group can, the person owed included, and the group’s history says who did.',
+      'Pay the person you owe however you both like: cash, a bank transfer, any payment app. Sattle keeps the count and moves no money. Then tap Settle on the debt, and Mark as settled. The balance moves at once.',
+      `Nothing in a ${kind} group settles by itself, and it’s never paid over Lightning or by UPI. A balance moves only when someone in the group marks a debt settled. Anyone in the group can, the person owed included, and the group’s history says who did.`,
+    ],
+  },
+];
+
+const CONVERSION_FAQS: Faq[] = [
+  {
+    question: 'Can I add something paid for in another currency?',
+    answer: [
+      'Yes. Adding an expense, tap the currency sign beside the amount and pick what it was paid in, from the currencies you use. Type what the receipt says. It’s converted into the group’s currency, and that is what everyone owes.',
+      'The rate is the one at the moment you add it, and it’s shown before you save. It’s kept with the expense, so what anyone owes doesn’t move afterwards. Rates come from Coinbase, or from ExchangeRate-API (exchangerate-api.com) when Coinbase can’t be reached. A bank or card may have charged a different one.',
     ],
   },
 ];
@@ -311,11 +322,13 @@ export function FaqScreen({ onBack, ways }: FaqScreenProps) {
   const s = useStyles();
   const nostr = useShowsNostr();
   const { uses } = useCurrencyPrefs();
+  const marked = markedKind(uses);
   return (
     <Screen title="FAQ" onBack={onBack}>
       {ways.lightning && <Section title="Lightning" faqs={LIGHTNING_FAQS} />}
       {ways.upi && <Section title="UPI" faqs={UPI_FAQS} />}
-      {uses.includes('USD') && <Section title="Dollars" faqs={DOLLAR_FAQS} />}
+      {marked && <Section title={currencyNames(uses).filter((o) => settledByMarking(o.value)).map((o) => o.label).join(' and ')} faqs={markedFaqs(marked)} />}
+      {uses.filter((c) => !isBitcoin(c)).length > 1 && <Section title="Paying in another currency" faqs={CONVERSION_FAQS} />}
       {uses.includes('INR') && scansBills('INR') && <Section title="Scanning a bill" faqs={BILL_FAQS} />}
       <Section title="Groups and your account" faqs={groupFaqs(ways, nostr)} />
       <Text style={s.footer}>Every answer says what Sattle does today. If that changes, this changes with it.</Text>

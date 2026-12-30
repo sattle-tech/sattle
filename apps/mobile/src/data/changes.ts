@@ -89,6 +89,7 @@ export function draftExpense(
     parts,
     createdAt,
     ...(addedByMemberId ? { addedByMemberId } : {}),
+    ...(input.original ? { original: input.original } : {}),
   };
 }
 

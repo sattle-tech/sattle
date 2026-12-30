@@ -33,7 +33,7 @@
  * In a group kept in bitcoin the debt is in sats, so the invoice is for that
  * many and there is no rate to show.
  *
- * In a group kept in dollars there is nothing to pay with here
+ * In a group kept in dollars or rials there is nothing to pay with here
  * (settledByMarking): the sheet says to pay however they like, and Mark as
  * settled is its one button. That records it at once, like anywhere else.
  *
@@ -44,7 +44,7 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { formatAmount, isBitcoin, settledByMarking, type Debt, type Member, type PayWays } from '@sattle/core';
+import { currencyWord, formatAmount, isBitcoin, settledByMarking, type Debt, type Member, type PayWays } from '@sattle/core';
 import { useScreenView } from '../analytics/useScreenView';
 import { useSettleFlow } from '../react/useSettleFlow';
 import { InvoicePanel } from './InvoicePanel';
@@ -471,8 +471,8 @@ export function SettleUpSheet({
       <Text style={s.title}>Pay {recipient.displayName}</Text>
       {settledByMarking(currency) && (
         <Text style={s.body}>
-          Pay {recipient.displayName} however you like: cash, a bank transfer, any app. Sattle doesn’t move dollars, so
-          once you’ve paid, mark it settled.
+          Pay {recipient.displayName} however you like: cash, a bank transfer, any app. Sattle doesn’t move{' '}
+          {currencyWord(currency)}, so once you’ve paid, mark it settled.
         </Text>
       )}
       <SettleAmount choice={choice} />

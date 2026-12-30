@@ -80,6 +80,9 @@ describe('readSpend', () => {
     expect(readSpend('2.5k on groceries')).toMatchObject({ amount: 2500, description: 'Groceries' });
     expect(readSpend('15000 sats for the boat')).toMatchObject({ amount: 15000, currency: 'BTC', description: 'Boat' });
     expect(readSpend('$12.50 coffee')).toMatchObject({ amount: 12.5, currency: 'USD', description: 'Coffee' });
+    expect(readSpend('0.765 rials for karak')).toMatchObject({ amount: 0.765, currency: 'OMR', description: 'Karak' });
+    expect(readSpend('5 Omani riyals for the taxi')).toMatchObject({ amount: 5, currency: 'OMR', description: 'Taxi' });
+    expect(readSpend('OMR 1.250 lunch')).toMatchObject({ amount: 1.25, currency: 'OMR', description: 'Lunch' });
     // "rs" inside a word isn't rupees.
     expect(readSpend('drinks 400')).toMatchObject({ amount: 400, description: 'Drinks' });
   });

@@ -13,6 +13,8 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 
+import { SUPPORTED_CURRENCIES } from '@sattle/core';
+
 import type { AppEnv, Ctx } from '../context';
 import { addSpend, balance, settle, startGroup, undoLastSpend } from '../assistant';
 import { TOPICS, ask } from '../assistantAsk';
@@ -21,7 +23,7 @@ import { idempotency } from '../middleware';
 
 const said = z.string().trim().max(500);
 const name = z.string().trim().min(1).max(40);
-/** As said: whole rupees, dollars or sats, with a fraction if one was said. */
+/** As said: whole rupees, dollars, rials or sats, with a fraction if one was said. */
 const amountSaid = z.number().positive().max(1e12);
 
 const SpendBody = z.object({
@@ -32,7 +34,7 @@ const SpendBody = z.object({
   everyone: z.boolean().optional(),
   groupId: z.string().optional(),
   newGroup: z.boolean().optional(),
-  currency: z.enum(['INR', 'USD', 'BTC']).optional(),
+  currency: z.enum(SUPPORTED_CURRENCIES).optional(),
   confirmed: z.boolean().optional(),
 });
 
@@ -50,7 +52,7 @@ const GroupBody = z.object({
   text: said.optional(),
   name: z.string().trim().min(1).max(80).optional(),
   people: z.union([said, z.array(name).max(50)]).optional(),
-  currency: z.enum(['INR', 'USD', 'BTC']).optional(),
+  currency: z.enum(SUPPORTED_CURRENCIES).optional(),
 });
 
 /** One turn of a conversation: see AskRequest. */

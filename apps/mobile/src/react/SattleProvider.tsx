@@ -26,6 +26,7 @@ import { carriedRead } from '../data/carriedRead';
 import { isJoinView, JOIN_VIEW_KEY, type Read } from '../data/reads';
 import { savedStore } from '../data/savedStore';
 import { SattleError, type PaymentMode, type Settlement } from '@sattle/core';
+import { appVersion } from '../appInfo';
 import { MockWallet, UnavailableWallet, type WalletProvider } from '../wallet/WalletProvider';
 
 interface SattleContextValue {
@@ -49,7 +50,7 @@ export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:3000
 
 /** `token` is the device account's; the mock ignores it. */
 export function buildClient(token: string | null = null): SattleClient {
-  if (!isMock()) return new ApiClient(API_URL, () => token);
+  if (!isMock()) return new ApiClient(API_URL, () => token, appVersion);
   return new MockClient({
     latencyMs: num(process.env.EXPO_PUBLIC_MOCK_LATENCY, 400),
     failureRate: num(process.env.EXPO_PUBLIC_MOCK_FAILURE_RATE, 0),

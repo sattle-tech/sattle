@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  EVERY_CURRENCY,
+  NEVER_SAID,
   RUPEES_ONLY,
   onlyIn,
   parseCurrencyPrefs,
@@ -18,9 +18,9 @@ const dollars: CurrencyPrefs = { uses: ['USD'], newGroups: 'USD' };
 const bitcoin: CurrencyPrefs = { uses: ['BTC'], newGroups: 'BTC' };
 const rupeesAndBitcoin: CurrencyPrefs = { uses: ['INR', 'BTC'], newGroups: 'INR' };
 
-describe('EVERY_CURRENCY', () => {
-  it('is where a device that never said is: every currency, with new groups in rupees', () => {
-    expect(EVERY_CURRENCY).toEqual({ uses: ['INR', 'USD', 'BTC'], newGroups: 'INR' });
+describe('NEVER_SAID', () => {
+  it('is where a device that never said is: all but rials, with new groups in rupees', () => {
+    expect(NEVER_SAID).toEqual({ uses: ['INR', 'USD', 'BTC'], newGroups: 'INR' });
   });
 });
 
@@ -28,7 +28,7 @@ describe('RUPEES_ONLY', () => {
   it('is what the first screen starts with: rupees, and the others a tap away', () => {
     expect(RUPEES_ONLY).toEqual(rupees);
     expect(toggleCurrency(RUPEES_ONLY, 'BTC')).toEqual(rupeesAndBitcoin);
-    expect(toggleCurrency(toggleCurrency(RUPEES_ONLY, 'BTC'), 'USD')).toEqual(EVERY_CURRENCY);
+    expect(toggleCurrency(toggleCurrency(RUPEES_ONLY, 'BTC'), 'USD')).toEqual(NEVER_SAID);
   });
 });
 
@@ -36,6 +36,7 @@ describe('onlyIn', () => {
   it('is the one currency a group from a link is kept in', () => {
     expect(onlyIn('INR')).toEqual(rupees);
     expect(onlyIn('USD')).toEqual(dollars);
+    expect(onlyIn('OMR')).toEqual({ uses: ['OMR'], newGroups: 'OMR' });
     expect(onlyIn('BTC')).toEqual(bitcoin);
   });
 
@@ -46,7 +47,7 @@ describe('onlyIn', () => {
 
 describe('showsNostr', () => {
   it('goes with bitcoin', () => {
-    expect(showsNostr(EVERY_CURRENCY)).toBe(true);
+    expect(showsNostr(NEVER_SAID)).toBe(true);
     expect(showsNostr(bitcoin)).toBe(true);
     expect(showsNostr(rupees)).toBe(false);
     expect(showsNostr(dollars)).toBe(false);
@@ -58,7 +59,7 @@ describe('toggleCurrency', () => {
   it('turns one off, leaving new groups in the other', () => {
     expect(toggleCurrency(rupeesAndBitcoin, 'BTC')).toEqual(rupees);
     expect(toggleCurrency(rupeesAndBitcoin, 'INR')).toEqual(bitcoin);
-    expect(toggleCurrency(EVERY_CURRENCY, 'USD')).toEqual(rupeesAndBitcoin);
+    expect(toggleCurrency(NEVER_SAID, 'USD')).toEqual(rupeesAndBitcoin);
   });
 
   it('swaps rupees for dollars on the first screen, with new groups in dollars', () => {
@@ -105,8 +106,8 @@ describe('turnsOnToGetPaid', () => {
 
 describe('startNewGroupsIn', () => {
   it('picks between the currencies they use', () => {
-    expect(startNewGroupsIn(EVERY_CURRENCY, 'BTC')).toEqual({ uses: ['INR', 'USD', 'BTC'], newGroups: 'BTC' });
-    expect(startNewGroupsIn(EVERY_CURRENCY, 'USD')).toEqual({ uses: ['INR', 'USD', 'BTC'], newGroups: 'USD' });
+    expect(startNewGroupsIn(NEVER_SAID, 'BTC')).toEqual({ uses: ['INR', 'USD', 'BTC'], newGroups: 'BTC' });
+    expect(startNewGroupsIn(NEVER_SAID, 'USD')).toEqual({ uses: ['INR', 'USD', 'BTC'], newGroups: 'USD' });
   });
 
   it('won’t start groups in a currency they don’t use', () => {
@@ -116,7 +117,7 @@ describe('startNewGroupsIn', () => {
 
 describe('parseCurrencyPrefs', () => {
   it('reads back what was saved', () => {
-    for (const prefs of [rupees, dollars, bitcoin, EVERY_CURRENCY, { uses: ['INR', 'BTC'], newGroups: 'BTC' }] as CurrencyPrefs[]) {
+    for (const prefs of [rupees, dollars, bitcoin, NEVER_SAID, { uses: ['INR', 'BTC'], newGroups: 'BTC' }] as CurrencyPrefs[]) {
       expect(parseCurrencyPrefs(serializeCurrencyPrefs(prefs))).toEqual(prefs);
     }
   });

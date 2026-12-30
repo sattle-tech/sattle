@@ -35,7 +35,7 @@ import React, { useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { currencySign, isBitcoin, settledByMarking } from '@sattle/core';
+import { currencySign, currencyWord, isBitcoin, settledByMarking } from '@sattle/core';
 import { analytics } from '../analytics/analytics';
 import { useScreenView } from '../analytics/useScreenView';
 import { useCurrencyPrefs } from '../prefs/useCurrencyPrefs';
@@ -275,7 +275,7 @@ export function NewGroupScreen({ example, forBill, onBack, onCreated }: NewGroup
               {isBitcoin(currency)
                 ? 'Amounts are in sats, and people settle up over Lightning. This can’t be changed later.'
                 : settledByMarking(currency)
-                  ? 'Amounts are in dollars. People pay each other however they like and mark it settled. This can’t be changed later.'
+                  ? `Amounts are in ${currencyWord(currency)}. People pay each other however they like and mark it settled. This can’t be changed later.`
                   : 'Amounts are in rupees, and people settle up by UPI or over Lightning. This can’t be changed later.'}
             </Text>
           )}
@@ -413,5 +413,5 @@ const useStyles = makeStyles((color) => ({
   },
 }));
 
-/** What the chip on the cover says the group is kept in: "Rupees ₹", "Dollars $", "Bitcoin, in sats". */
+/** What the chip on the cover says the group is kept in: "Rupees ₹", "Dollars $", "Rials OMR", "Bitcoin, in sats". */
 const keptIn = (currency: string, name: string) => (isBitcoin(currency) ? `${name}, in sats` : `${name} ${currencySign(currency)}`);

@@ -210,7 +210,8 @@ export class Api {
     return this.call<JoinView>('GET', `/join/${encodeURIComponent(token)}`, undefined, { token: null });
   }
   join(token: string, as: { ref: string } | { displayName: string }) {
-    return this.post<Member>('/join', { token, ...as });
+    // The version, as the app says it: without one, a group kept in rials can't be joined.
+    return this.post<Member>('/join', { token, appVersion: 'e2e', ...as });
   }
   askToJoin(token: string, as: { ref: string } | { displayName: string }) {
     return this.post<JoinRequest>('/join-requests', { token, ...as });

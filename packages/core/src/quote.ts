@@ -6,7 +6,7 @@
  * bitcoin is in sats already, so there is nothing to convert.
  */
 
-import { isBitcoin } from './currency';
+import { isBitcoin, minorPerTyped } from './currency';
 import { numberFormat } from './formats';
 import type { Currency, Quote, RateSource } from './types';
 
@@ -22,7 +22,7 @@ export function buildQuote(
 ): Quote {
   if (isBitcoin(currency)) return buildSatsQuote(amount, now, rateSource);
   // amount is minor units; 1 BTC = 1e8 sats.
-  const amountSat = Math.round((amount / 100 / rateFiatPerBtc) * 1e8);
+  const amountSat = Math.round((amount / minorPerTyped(currency) / rateFiatPerBtc) * 1e8);
   return {
     amountFiat: amount,
     currency,

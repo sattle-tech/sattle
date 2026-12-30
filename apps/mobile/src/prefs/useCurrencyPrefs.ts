@@ -7,7 +7,7 @@
 import { useMemo, useSyncExternalStore } from 'react';
 
 import { payWays, type PayWays } from '@sattle/core';
-import { EVERY_CURRENCY, parseCurrencyPrefs, serializeCurrencyPrefs, showsNostr, type CurrencyPrefs } from './currencyPrefs';
+import { NEVER_SAID, parseCurrencyPrefs, serializeCurrencyPrefs, showsNostr, type CurrencyPrefs } from './currencyPrefs';
 import { readCurrencies, writeCurrencies } from './currencyStore';
 
 /** Undefined until the device has answered; null when they have never changed it. */
@@ -48,7 +48,7 @@ export function useCurrenciesRead(): boolean {
 
 /** What they use. Unless they have changed it, every currency. */
 export function useCurrencyPrefs(): CurrencyPrefs {
-  return useSyncExternalStore(subscribe, () => choice) ?? EVERY_CURRENCY;
+  return useSyncExternalStore(subscribe, () => choice) ?? NEVER_SAID;
 }
 
 /** Whether to show anything of Nostr (showsNostr): only to someone who uses bitcoin. */
