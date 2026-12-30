@@ -12,9 +12,15 @@ concurrency:
 
 # Both jobs ship the same commit to the same VM: the API, and the web app built for the
 # addresses in the EXPO_PUBLIC_* repository variables (or secrets). They don't depend on each other, so
-# they run side by side and one failing doesn't stop the other.
+# they run side by side and one failing doesn't stop the other. Neither starts until db-upgrade has
+# shown this commit works on the database the server has: migrations can't be undone.
 jobs:
+  db-upgrade:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/db-upgrade.yml
+
   api:
+    needs: db-upgrade
     # Only main is deployed. The api job would only fetch main, and the web job would
     # publish whatever branch the run is on.
     if: github.ref == 'refs/heads/main'
@@ -62,6 +68,7 @@ jobs:
             exit 1
 
   web:
+    needs: db-upgrade
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:

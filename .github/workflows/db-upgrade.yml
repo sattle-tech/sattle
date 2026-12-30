@@ -1,0 +1,29 @@
+name: db-upgrade
+
+# Whether this server works on the database the live one has: past releases write one, and this
+# commit opens it (scripts/db-upgrade.check.mjs). Apps can be told to update; the database can't.
+#
+# Never on a pull request. ci.yml runs it on every push to main, merges included, and first thing
+# in a publish; deploy.yml runs it before it touches the server.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: database upgrade
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Every release's code and tag, to run them.
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run test:upgrade

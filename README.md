@@ -36,6 +36,7 @@ Try these flows:
 npm test           # core ledger tests + API route tests (vitest)
 npm run e2e        # the web app in a headless browser against the real API (Playwright)
 npm run typecheck  # all workspaces
+npm run test:upgrade  # this server on a database past releases wrote (needs the tags: git fetch --tags)
 npm run db:reset -w @sattle/api   # wipe the API database; it reseeds on next start
 ```
 
@@ -692,6 +693,8 @@ Both halves run on one Oracle VM behind nginx:
 
 `.github/workflows/deploy.yml` deploys both, in two parallel jobs. Merging to `main` doesn't run it. [Publishing a release](#publishing-a-release) does, and so does running it by hand from the Actions tab, which ships a server fix without a new app. It deploys the commit the run started on, and only from `main`: on any other branch both jobs are skipped.
 
+Before either job, `db-upgrade` checks that the commit works on the database the server has, and nothing is deployed if it doesn't. `npm run test:upgrade` (`scripts/db-upgrade.check.mjs`) runs past releases in turn on one database, each writing groups, expenses and payments through its own API, then starts this commit on it. Everything has to be answered as the last release answered it, the schema has to be what a new database gets, and the old groups have to still take expenses, payments and people. It fails when a migration loses or changes something, can't run on rows that are there, or was edited after it shipped. It also runs on every push to `main`, and at the start of a publish, but not on pull requests. The data is made up, so it can't speak for something odd in the real database; the copy taken before each restart is for that.
+
 - `api` SSHes in, fast-forwards to that commit, runs `npm ci` for the API, restarts the unit and waits for `/health`, printing the unit's log if either step fails. If a later deploy already went past the commit, the fast-forward leaves it where it is.
 - `web` builds the web app in Actions against the API above, uploads it to `releases/<sha>` on the VM and repoints the `current` symlink, unless the live build already includes the commit. The five newest builds stay there; to roll back, point `current` at an older one.
 
@@ -738,7 +741,7 @@ gh workflow run publish.yml -f bump_type=patch -f track=internal -f update_prior
 
 It takes the three inputs of the [Android release](#releasing-the-android-app) and the two of the [iOS release](#releasing-the-ios-app), `ios_target` and `release_notes`, and runs four jobs, each once the one before has succeeded:
 
-1. `ci`: typecheck and tests.
+1. `ci`: typecheck and tests, and whether the server's database still works ([Deploying](#deploying)).
 2. `android`: the Android release, up to the Play upload.
 3. `wait`: until 30 minutes after the Android build started, to give Play's review a head start.
 4. `server`: [the deploy](#deploying) of the API and web app, from the commit the app was built from, even if `main` has moved on since.

@@ -20,6 +20,11 @@ jobs:
       - run: npm run typecheck
       - run: npm test
 
+  # On main and in a publish, not on pull requests: whether the database the server has still works.
+  db-upgrade:
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/db-upgrade.yml
+
   # The web app in a real browser against the real API: packages/e2e-web. Both servers are
   # started by the Playwright config, so this needs nothing but a browser.
   e2e:
