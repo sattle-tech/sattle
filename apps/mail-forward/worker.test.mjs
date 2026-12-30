@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { afterEach, test } from 'node:test';
 
-import worker, { forwarded, verified } from './worker.mjs';
+import worker, { forwarded, sendable, verified } from './worker.mjs';
 
 const SECRET = `whsec_${Buffer.from('a test signing secret').toString('base64')}`;
 const env = {
@@ -107,10 +107,57 @@ test("the Gmail account's own auto-reply doesn't go round", async () => {
 });
 
 test('odd emails still make one that can be sent', () => {
-  const bare = forwarded({ from: 'a@b.c', subject: '', html: null, text: null, headers: {} }, [], env);
+  const bare = forwarded({ from: 'a@b.c', subject: '', html: null, text: null, headers: {}, authentication: { dmarc: 'pass' } }, [], env);
   assert.deepEqual(bare, { from: '"a@b.c" <contact@sattle.tech>', to: ['me@example.com'], reply_to: ['a@b.c'], subject: '(no subject)', text: '(empty message)' });
   const forged = forwarded({ ...email, reply_to: ['r@b.c'], headers: { from: '"Bad\r\nBcc: x" <asha@example.com>' }, authentication: { dmarc: 'fail' } }, [], env);
   assert.equal(forged.subject, '[Sender not verified] Hello');
   assert.deepEqual(forged.reply_to, ['r@b.c']);
   assert.doesNotMatch(forged.from, /[\r\n]/);
+});
+
+test('a sender is only left unmarked when DMARC passed', () => {
+  const subject = (authentication) => forwarded({ ...email, authentication }, [], env).subject;
+  assert.equal(subject({ spf: 'gray', dkim: 'gray', dmarc: 'pass' }), 'Hello');
+  // Gray: two From addresses, or a domain with no DMARC record. Null: received before Resend checked.
+  for (const dmarc of ['fail', 'gray', 'processing_failed', 'unknown']) assert.equal(subject({ dmarc }), '[Sender not verified] Hello');
+  assert.equal(subject(null), '[Sender not verified] Hello');
+});
+
+test('a subject and reply address Resend would refuse are put right', () => {
+  const of = (extra) => forwarded({ ...email, ...extra }, [], env);
+  assert.equal(of({ subject: 'Hello\r\n\tthere\n' }).subject, 'Hello there');
+  assert.deepEqual(of({ reply_to: ['not-an-address'] }).reply_to, ['asha@example.com']);
+  assert.deepEqual(of({ reply_to: ['Help <help@example.com>', 'nobody', 'two@example.com'] }).reply_to, ['help@example.com', 'two@example.com']);
+});
+
+test('files Resend won’t send are left out and named, and the rest go along', async () => {
+  const files = [
+    { id: 'a', filename: 'bill.pdf', content_type: 'application/pdf', size: 10, download_url: 'https://cdn/a' },
+    { id: 'b', filename: '<b>.JS', content_type: 'text/javascript', size: 10, download_url: 'https://cdn/b' },
+    { id: 'c', filename: 'clip.mp4', content_type: 'video/mp4', size: 32 * 1024 * 1024, download_url: 'https://cdn/c' },
+  ];
+  assert.deepEqual(sendable(files), { files: [files[0]], left: ['<b>.JS', 'clip.mp4'] });
+  const calls = api({ received: { ...email, attachments: files }, attachments: files });
+  assert.equal((await worker.fetch(signed(event()), env)).status, 200);
+  const { body } = calls.at(-1);
+  assert.deepEqual(body.attachments.map((a) => a.filename), ['bill.pdf']);
+  assert.equal(body.text, 'Not forwarded, but still in Resend: <b>.JS, clip.mp4\n\nHi');
+  assert.equal(body.html, '<p>Not forwarded, but still in Resend: &lt;b&gt;.JS, clip.mp4</p><p>Hi</p>');
+});
+
+test('an email refused for its files goes without them', async () => {
+  const files = [{ id: 'a', filename: 'odd.zip', content_type: 'application/zip', size: 10, content_id: `<${'x'.repeat(200)}>`, download_url: 'https://cdn/a' }];
+  const posts = [];
+  api({ received: { ...email, attachments: files }, attachments: files });
+  const answer = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    if (init.method !== 'POST') return answer(url, init);
+    posts.push({ key: init.headers['idempotency-key'], body: JSON.parse(init.body) });
+    return posts.length === 1 ? Response.json({ name: 'invalid_attachment' }, { status: 422 }) : Response.json({ id: 's1' });
+  };
+  assert.equal((await worker.fetch(signed(event()), env)).status, 200);
+  assert.deepEqual(posts.map((p) => p.key), ['forward/e1', 'forward/e1/no-files']);
+  assert.equal('content_id' in posts[0].body.attachments[0], false);
+  assert.equal(posts[1].body.attachments, undefined);
+  assert.match(posts[1].body.text, /^Not forwarded, but still in Resend: odd\.zip\n/);
 });

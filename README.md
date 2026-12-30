@@ -694,7 +694,9 @@ The server's config lives in `~/sattle/apps/api/.env` on the VM, not in git. For
 
 ### Mail to contact@sattle.tech
 
-Resend receives it, and `apps/mail-forward`, a Cloudflare Worker, forwards each email to the address in its `wrangler.jsonc`, attachments included. The sender's name and address are in the From name, since only our own domain can send, and a reply goes to them. A subject starting with `[Sender not verified]` is one whose sender failed DMARC. If forwarding fails, Resend calls again later, and the email stays in Resend either way.
+Resend receives it, and `apps/mail-forward`, a Cloudflare Worker, forwards each email to the address in its `wrangler.jsonc`, attachments included, but for the kinds of file Resend won't send and what's over its size limit: those are named at the top of the email. The sender's name and address are in the From name, since only our own domain can send, and a reply goes to them. A subject starting with `[Sender not verified]` is one whose sender didn't pass DMARC, or couldn't be checked because their domain has no DMARC record. If a call fails, Resend calls again over about a day, and the email stays in Resend either way.
+
+Two things would stop the mail without the Worker knowing. If Gmail rejects one outright, Resend puts the Gmail address on its Suppressions list and skips every later email to it. And a webhook that keeps failing is turned off, which Resend emails the team about. Both are put right in Resend's dashboard.
 
 No workflow deploys it. After a change, from `apps/mail-forward`:
 

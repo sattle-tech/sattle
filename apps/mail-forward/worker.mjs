@@ -6,13 +6,29 @@
  *
  * It keeps nothing. A call it can't finish answers 500, and Resend calls
  * again later; the idempotency key keeps a second call from sending twice.
+ *
+ * Resend receives any file but won't send every kind, and asking again changes
+ * nothing. So those, and all of them when it refuses the email as it is, are
+ * left out and named at the top of what's sent.
  */
 
 const API = 'https://api.resend.com';
 const MAX_AGE_S = 5 * 60;
+/** Resend sends 40 MB at most, counted once the files are in Base64, which adds a third. The rest is room for the text. */
+const MAX_FILES = 28 * 1024 * 1024;
+/** What Resend receives but won't send: resend.com/docs/knowledge-base/what-attachment-types-are-not-supported */
+const WONT_SEND = new Set(
+  `adp app asp bas bat cer chm cmd com cpl crt csh der exe fxp gadget hlp hta inf ins isp its js jse ksh lib lnk mad maf mag
+  mam maq mar mas mat mau mav maw mda mdb mde mdt mdw mdz msc msh msh1 msh2 mshxml msh1xml msh2xml msi msp mst ops pcd pif plg
+  prf prg reg scf scr sct shb shs sys ps1 ps1xml ps2 ps2xml psc1 psc2 tmp url vb vbe vbs vps vsmacros vss vst vsw vxd ws wsc wsf
+  wsh xnk`.split(/\s+/)
+);
 
 const bytes = (s) => new TextEncoder().encode(s);
 const lower = (s) => String(s ?? '').toLowerCase();
+/** On one line: a stranger's text is going into a header. */
+const line = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
+const html = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /** Whether Resend signed this body (Svix: HMAC-SHA256 of "id.timestamp.body"), and recently. */
 export async function verified(headers, body, secret, now = Date.now()) {
@@ -44,27 +60,57 @@ function senderName(email) {
   return !name || name.includes('=?') || lower(name) === lower(email.from) ? email.from : `${name} (${email.from})`;
 }
 
-/** The email to send for one received. The sender is in the name and reply-to: only our own domain can be in From. */
-export function forwarded(email, attachments, env) {
-  const subject = email.subject || '(no subject)';
+/** The addresses a reply can go to, of those the sender asked for: Resend refuses the whole email over one that isn't an address. */
+function replyTo(email) {
+  const asked = (email.reply_to ?? []).map((r) => line(r).replace(/^.*<([^<>]*)>$/, '$1').trim());
+  const good = asked.filter((r) => /^[^\s<>(),;:"@]+@[^\s<>(),;:"@]+\.[^\s<>(),;:"@.]+$/.test(r));
+  return good.length ? good : [email.from];
+}
+
+/** Which attachments can go along, and the names of those that can't. */
+export function sendable(attachments) {
+  const files = [];
+  const left = [];
+  let size = 0;
+  for (const a of attachments) {
+    const name = line(a.filename) || 'attachment';
+    const fits = size + (a.size ?? 0) <= MAX_FILES;
+    if (!fits || WONT_SEND.has(lower(name).split('.').at(-1))) left.push(name);
+    else {
+      size += a.size ?? 0;
+      files.push(a);
+    }
+  }
+  return { files, left };
+}
+
+/**
+ * The email to send for one received. The sender is in the name and reply-to: only our own domain can be in From.
+ * `left` names the attachments that aren't going along.
+ */
+export function forwarded(email, attachments, env, left = []) {
+  const subject = line(email.subject) || '(no subject)';
+  const note = left.length ? `Not forwarded, but still in Resend: ${left.join(', ')}` : '';
   const references = [email.headers?.references, email.message_id].filter(Boolean).join(' ');
   return {
     from: `"${senderName(email)}" <${env.FORWARD_FROM}>`,
     to: [env.FORWARD_TO],
-    reply_to: email.reply_to?.length ? email.reply_to : [email.from],
-    // Gmail sees our signature, not the sender's, so a forged sender has to be pointed out here.
-    subject: email.authentication?.dmarc === 'fail' ? `[Sender not verified] ${subject}` : subject,
-    ...(email.html ? { html: email.html } : {}),
-    ...(email.text || !email.html ? { text: email.text || '(empty message)' } : {}),
+    reply_to: replyTo(email),
+    // Gmail sees our signature, not the sender's, so one that could be forged has to be pointed out here.
+    // Not only a "fail": with two From addresses, or a domain that publishes no DMARC record, it's never checked.
+    subject: email.authentication?.dmarc === 'pass' ? subject : `[Sender not verified] ${subject}`,
+    ...(email.html ? { html: `${note && `<p>${html(note)}</p>`}${email.html}` } : {}),
+    ...(email.text || !email.html ? { text: `${note && `${note}\n\n`}${email.text || '(empty message)'}` } : {}),
     // Keeps a reply from Gmail in the sender's own thread.
     ...(references ? { headers: { References: references } } : {}),
     ...(attachments.length
       ? {
           attachments: attachments.map((a) => ({
-            filename: a.filename || 'attachment',
+            filename: line(a.filename) || 'attachment',
             path: a.download_url,
             ...(a.content_type ? { content_type: a.content_type } : {}),
-            ...(a.content_id ? { content_id: a.content_id.replace(/^<|>$/g, '') } : {}),
+            // Resend takes one shorter than 128 characters. Without it, a picture is attached and not in its place.
+            ...(a.content_id && a.content_id.length < 128 ? { content_id: a.content_id.replace(/^<|>$/g, '') } : {}),
           })),
         }
       : {}),
@@ -118,11 +164,19 @@ export default {
       if (lower(email.from) === lower(env.FORWARD_TO) && auto && auto !== 'no') return new Response('Ignored');
 
       const attachments = email.attachments?.length ? await allAttachments(env, id) : [];
-      const sent = await resend(env, '/emails', {
-        method: 'POST',
-        headers: { 'idempotency-key': `forward/${data.email_id}` },
-        body: JSON.stringify(forwarded(email, attachments, env)),
-      });
+      const send = (key, files, left) =>
+        resend(env, '/emails', {
+          method: 'POST',
+          headers: { 'idempotency-key': key },
+          body: JSON.stringify(forwarded(email, files, env, left)),
+        });
+      const { files, left } = sendable(attachments);
+      let sent = await send(`forward/${data.email_id}`, files, left);
+      // Refused for what's in it, which it will be every time: the message matters more than its files.
+      if (files.length && [400, 413, 422].includes(sent.status)) {
+        console.error(`${data.email_id}: Resend ${sent.status} ${sent.body.name ?? ''}: ${sent.body.message ?? ''}, so without its files`);
+        sent = await send(`forward/${data.email_id}/no-files`, [], attachments.map((a) => line(a.filename) || 'attachment'));
+      }
       // A second call for an email already sent: its attachment links are new, so Resend sees a different request.
       if (sent.status === 409 && sent.body.name === 'invalid_idempotent_request') return new Response('Already forwarded');
       await must(sent);
