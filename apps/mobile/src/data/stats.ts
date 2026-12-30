@@ -10,7 +10,6 @@
 
 import {
   LEDGER_STATUSES,
-  computeBalances,
   dateFormat,
   groupDebts,
   minorPerTyped,
@@ -33,8 +32,11 @@ export interface PersonStats {
   /** What they've settled with whoever they owed, and what was settled with them. */
   sent: number;
   received: number;
-  /** Where they stand now: more than 0 is owed to them. Null for a month, which has no "now". */
-  net: number | null;
+  /**
+   * Where they stand now, from the debts Settle up lists: someone can owe one person and be owed
+   * by another, unless the group simplifies. Null for a month, which has no "now".
+   */
+  now: { owes: number; owed: number } | null;
 }
 
 /** What was spent on one thing: every expense with the same name, however it was capitalised. */
@@ -274,7 +276,7 @@ export function groupStatsOf(snap: GroupSnapshot, period: Period = 'all', now = 
   }
   const days = daysBetween(from, to) + 1;
 
-  const nets = period === 'all' ? new Map(computeBalances(group.memberIds, snap.expenses, snap.settlements).map((b) => [b.memberId, b.net])) : null;
+  const debts = period === 'all' ? groupDebts(group, snap.expenses, snap.settlements) : null;
   // Anyone an expense still names is counted, whether or not they're still listed, so the parts add up to the whole.
   const ids = new Set([...members.map((m) => m.id), ...expenses.flatMap((e) => [e.paidByMemberId, ...e.parts.map((p) => p.memberId)])]);
   const people: PersonStats[] = [...ids].map((memberId) => {
@@ -289,7 +291,10 @@ export function groupStatsOf(snap: GroupSnapshot, period: Period = 'all', now = 
       shareCount: parts.length,
       sent: total(settlements.filter((st) => st.fromMemberId === memberId)),
       received: total(settlements.filter((st) => st.toMemberId === memberId)),
-      net: nets ? (nets.get(memberId) ?? 0) : null,
+      now: debts && {
+        owes: total(debts.filter((d) => d.fromMemberId === memberId)),
+        owed: total(debts.filter((d) => d.toMemberId === memberId)),
+      },
     };
   });
 
@@ -339,7 +344,7 @@ export function groupStatsOf(snap: GroupSnapshot, period: Period = 'all', now = 
     paysMost: mostOf(expenses.map((e) => e.paidByMemberId), members.length),
     addsMost: mostOf(expenses.map((e) => e.addedByMemberId), members.length),
     settled: { amount: settlements.reduce((sum, st) => sum + st.amount, 0), count: settlements.length, ways },
-    toSettle: period === 'all' ? groupDebts(group, snap.expenses, snap.settlements).reduce((sum, d) => sum + d.amount, 0) : null,
+    toSettle: debts && debts.reduce((sum, d) => sum + d.amount, 0),
     foreign: [...foreign.values()].sort((a, b) => b.came - a.came),
   };
 }

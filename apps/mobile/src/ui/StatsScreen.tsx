@@ -299,12 +299,9 @@ function Person({ person: p, count: of, fmt }: { person: PersonStats; count: num
       <BreakdownRow label={`Share, in ${p.shareCount} of ${of}`} value={fmt(p.share)} numeric />
       {p.sent > 0 && <BreakdownRow label="Settled with others" value={fmt(p.sent)} numeric />}
       {p.received > 0 && <BreakdownRow label="Got back" value={fmt(p.received)} numeric />}
-      {p.net !== null &&
-        (p.net === 0 ? (
-          <BreakdownRow label="Now" value="All square" />
-        ) : (
-          <BreakdownRow label={p.net > 0 ? 'Still to get back' : 'Still owes'} value={fmt(Math.abs(p.net))} numeric />
-        ))}
+      {p.now && p.now.owes > 0 && <BreakdownRow label="Still owes" value={fmt(p.now.owes)} numeric />}
+      {p.now && p.now.owed > 0 && <BreakdownRow label="Still to get back" value={fmt(p.now.owed)} numeric />}
+      {p.now?.owes === 0 && p.now.owed === 0 && <BreakdownRow label="Now" value="All square" />}
     </View>
   );
 }

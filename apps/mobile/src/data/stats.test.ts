@@ -78,9 +78,26 @@ describe('who spent what', () => {
 
   it('counts what was settled, and not what was undone since', () => {
     expect(stats.settled).toEqual({ amount: 40_000, count: 1, ways: [{ way: 'upi', amount: 40_000, count: 1 }] });
-    expect(of(stats, 'priya')).toMatchObject({ sent: 40_000, received: 0, net: 0 });
-    expect(of(stats, 'om')).toMatchObject({ sent: 0, received: 40_000, net: 10_000 });
+    expect(of(stats, 'priya')).toMatchObject({ sent: 40_000, received: 0, now: { owes: 0, owed: 0 } });
+    expect(of(stats, 'om')).toMatchObject({ sent: 0, received: 40_000, now: { owes: 0, owed: 10_000 } });
     expect(stats.toSettle).toBe(10_000);
+  });
+
+  it('says what each still owes and is owed by the debts Settle up lists, so nobody in the middle of two is square', () => {
+    const chain = snapshot([spend(at(2026, 12, 19), 10_000, 'yash', { between: ['om'] }), spend(at(2026, 12, 20), 10_000, 'om', { between: ['priya'] })]);
+    const asSpent = groupStatsOf(chain, 'all', NOW);
+    expect(of(asSpent, 'yash').now).toEqual({ owes: 0, owed: 10_000 });
+    expect(of(asSpent, 'om').now).toEqual({ owes: 10_000, owed: 10_000 });
+    expect(of(asSpent, 'priya').now).toEqual({ owes: 10_000, owed: 0 });
+    expect(asSpent.toSettle).toBe(20_000);
+
+    // Simplified, Priya pays Yash and Om really is square.
+    const simplified = groupStatsOf({ ...chain, group: { ...chain.group, simplifyDebts: true } }, 'all', NOW);
+    expect(of(simplified, 'om').now).toEqual({ owes: 0, owed: 0 });
+    expect(simplified.toSettle).toBe(10_000);
+    for (const s of [asSpent, simplified]) {
+      for (const side of ['owes', 'owed'] as const) expect(s.people.reduce((sum, p) => sum + p.now![side], 0)).toBe(s.toSettle);
+    }
   });
 
   it('still counts someone an expense names who isn’t listed any more', () => {
@@ -182,7 +199,7 @@ describe('one month', () => {
   it('counts only that month, with nothing about where anyone stands now', () => {
     const november = groupStatsOf(snap, '2026-11', NOW);
     expect(november).toMatchObject({ spent: 300_000, count: 2, toSettle: null, settled: { amount: 20_000, count: 1 } });
-    expect(of(november, 'om').net).toBeNull();
+    expect(of(november, 'om').now).toBeNull();
     // From the group's first expense, on the 21st, to the end of the month.
     expect(november.overTime?.buckets).toHaveLength(10);
     expect(november.perTime).toEqual({ unit: 'day', amount: 30_000 });

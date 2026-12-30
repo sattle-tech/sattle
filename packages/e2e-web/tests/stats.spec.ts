@@ -117,6 +117,25 @@ test('one person’s row opens on everything about them, with what’s been sett
   await expect(page.getByText('Marked as settled × 1')).toBeVisible();
 });
 
+test('someone who owes one person and is owed the same by another isn’t called square', async ({ person }) => {
+  const yash = await person('Yash');
+  const page = yash.page;
+  await yash.api.seedGroup({
+    name: 'Trip',
+    people: ['Om', 'Priya'],
+    simplifyDebts: false,
+    spends: [
+      { description: 'Cab', amount: 10_000, paidBy: 'Yash', between: ['Om'] },
+      { description: 'Lunch', amount: 10_000, paidBy: 'Om', between: ['Priya'] },
+    ],
+  });
+  await openStats(page, 'Trip');
+  await page.getByRole('button', { name: /^Om, paid/ }).click();
+  await expect(breakdownRow(page, 'Still owes')).toContainText('₹100');
+  await expect(breakdownRow(page, 'Still to get back')).toContainText('₹100');
+  await expect(page.getByText('All square')).toHaveCount(0);
+});
+
 test('a group of more than one month can be looked at a month at a time', async ({ person }) => {
   const yash = await person('Yash');
   const page = yash.page;
