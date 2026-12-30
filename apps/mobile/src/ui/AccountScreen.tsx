@@ -12,7 +12,8 @@
  *   Sign-in       the sign-in key, and Nostr for someone who uses bitcoin or
  *                 has a key linked already
  *   About         the FAQ, what you're trusting, the privacy policy
- *   Feedback      report a bug, or send feedback, and what came back
+ *   Feedback      report a bug, and what came back, or contact us, by email or
+ *                 in the group on Signal
  *   Donate        on its own, opening the link the admin site has set. Not
  *                 there without one
  *   Delete account, last, on its own
@@ -122,7 +123,7 @@ export function AccountScreen({ onOpen, onOpenFaq }: AccountScreenProps) {
       {user && !isMock() && (
         <Group label="Feedback">
           {row('bug')}
-          {row('feedback')}
+          {row('contact')}
         </Group>
       )}
 

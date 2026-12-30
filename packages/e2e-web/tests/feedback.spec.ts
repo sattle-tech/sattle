@@ -1,8 +1,8 @@
 /**
- * Report a bug and Send feedback, at the bottom of Account: what's written
- * and its screenshots reach the admin site, and what the admin site answers
- * reaches that person, as a popup when their app opens and under what they
- * sent.
+ * Report a bug, at the bottom of Account: what's written and its screenshots
+ * reach the admin site, and what the admin site answers reaches that person,
+ * as a popup when their app opens and under what they sent. And Contact us,
+ * beside it, which leads out of the app: to the group on Signal, or an email.
  */
 
 import path from 'node:path';
@@ -64,17 +64,12 @@ test('a bug, with screenshots, is sent and listed, and the admin site has it all
   const picture = await page.request.get(`${API_URL}/admin/feedback/${report!.id}/pictures/1`, { headers: { authorization: `Bearer ${ADMIN_TOKEN}` } });
   expect(picture.headers()['content-type']).toBe('image/jpeg');
   expect([...(await picture.body()).subarray(0, 3)]).toEqual([0xff, 0xd8, 0xff]);
-
-  // Feedback has its own page, and a bug isn't on it.
-  await accountPage(page, 'Send feedback');
-  await expect(page.getByPlaceholder('What would make Sattle better?')).toBeVisible();
-  await expect(page.getByText('Save does nothing', { exact: true })).toHaveCount(0);
 });
 
 test('takes four screenshots and no more, in one row, and one can be taken off again', async ({ person }) => {
   const { page } = await person('Yash');
   await page.setViewportSize({ width: 360, height: 780 });
-  await accountPage(page, 'Send feedback');
+  await accountPage(page, 'Report a bug');
   await addScreenshots(page, 6);
   await expect(shots(page)).toHaveCount(4);
   await expect(page.getByText('Only 4 screenshots fit.')).toBeVisible();
@@ -181,15 +176,42 @@ test('an answer comes up for them alone when the app opens, until it’s closed,
   await expect(priya.page.getByRole('alert')).toHaveCount(0);
 });
 
-test('an answer read under the report first doesn’t come up as well', async ({ api, person }) => {
+// Send feedback is gone from the app, but what was sent from it is still there to be answered.
+test('an answer read under the report first doesn’t come up as well, feedback from an older app included', async ({ api, person }) => {
   const { page, userId, api: mine } = await person('Yash');
   const { id } = await mine.call<{ id: string }>('POST', '/me/feedback', { kind: 'feedback', text: 'Add dark icons' });
   await reopen(page);
   await answer(api, id, 'Good idea.');
-  await accountPage(page, 'Send feedback');
+  await accountPage(page, 'Report a bug');
+  await expect(page.getByText('Add dark icons', { exact: true })).toBeVisible();
   await expect(page.getByText('Good idea.')).toBeVisible();
   await expect.poll(async () => (await reportsFrom(api, userId))[0]!.replies[0]!.seenAt).toBeTruthy();
   await page.reload();
   await tab(page, 'Account');
   await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('Contact us opens the group on Signal, and an email, whose address can be copied', async ({ person }) => {
+  const { page } = await person('Yash');
+  await page.setViewportSize({ width: 320, height: 640 });
+  await tab(page, 'Account');
+  await expect(page.getByText('Send feedback')).toHaveCount(0);
+  await accountPage(page, 'Contact us');
+  await expect(page.getByText('Join the discussion', { exact: true })).toBeVisible();
+  // The address wraps under a narrow screen's edge, rather than running past it.
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+  // Nothing here is to reach the network: what matters is where it was going.
+  await page.context().route('https://signal.group/**', (route) => route.fulfill({ contentType: 'text/html', body: 'Signal' }));
+  const opened = page.context().waitForEvent('page');
+  await button(page, 'Join us on Signal').click();
+  const signal = await opened;
+  // All of the invite is after the #: without it, it's a link to no group.
+  await expect(signal).toHaveURL(/^https:\/\/signal\.group\/#CjQ[A-Za-z0-9_-]{69}$/);
+  await signal.close();
+
+  await expect(page.getByRole('link', { name: 'Email us, contact@sattle.tech', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Copy email address', exact: true }).click();
+  await expect(page.getByText('Copied.', { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('contact@sattle.tech');
 });

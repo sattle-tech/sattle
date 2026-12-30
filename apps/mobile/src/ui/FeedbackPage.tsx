@@ -1,15 +1,15 @@
 /**
- * Report a bug, and Send feedback, at the bottom of Account: what they want
- * to say, up to four screenshots, and Send. Under it, what they've sent
- * before and what it was answered (feedback.ts in @sattle/core). An answer
- * also comes up as a popup when the app opens (MessageHost); reading it here
- * counts as having seen it.
+ * Report a bug, at the bottom of Account: what went wrong, up to four
+ * screenshots, and Send. Under it, what they've sent before and what it was
+ * answered (feedback.ts in @sattle/core), with any feedback sent from an app
+ * that still had a page for it. An answer also comes up as a popup when the
+ * app opens (MessageHost); reading it here counts as having seen it.
  */
 
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { FEEDBACK_LIMITS, type Feedback, type FeedbackKind } from '@sattle/core';
+import { FEEDBACK_LIMITS, type Feedback } from '@sattle/core';
 import { analytics } from '../analytics/analytics';
 import { appPlatform, appVersion } from '../appInfo';
 import { choosePictures, pictureUri, type Picture } from '../feedback/pictures';
@@ -18,15 +18,12 @@ import { Button, Card, Glyph, SectionLabel } from './primitives';
 import { makeStyles, radius, space, type, useColors } from './theme';
 import { useUnsaved } from './unsaved';
 
-const ASKS: Record<FeedbackKind, string> = {
-  bug: 'What went wrong?',
-  feedback: 'What would make Sattle better?',
-};
+const ASK = 'What went wrong?';
 
-export function FeedbackPage({ kind }: { kind: FeedbackKind }) {
+export function FeedbackPage() {
   const client = useClient();
   const before = useAsync(() => client.getFeedback(), [client], { key: 'feedback' });
-  const reports = before.data?.filter((r) => r.kind === kind) ?? [];
+  const reports = before.data ?? [];
 
   // They're on screen now, so they needn't come up when the app opens.
   const unseen = reports.flatMap((r) => r.replies.filter((x) => !x.seenAt).map((x) => x.id)).join(' ');
@@ -36,7 +33,7 @@ export function FeedbackPage({ kind }: { kind: FeedbackKind }) {
 
   return (
     <>
-      <Form kind={kind} onSent={before.refresh} />
+      <Form onSent={before.refresh} />
       {reports.length > 0 && (
         <View>
           <SectionLabel>Sent</SectionLabel>
@@ -51,7 +48,7 @@ export function FeedbackPage({ kind }: { kind: FeedbackKind }) {
   );
 }
 
-function Form({ kind, onSent }: { kind: FeedbackKind; onSent: () => void }) {
+function Form({ onSent }: { onSent: () => void }) {
   const color = useColors();
   const s = useStyles();
   const client = useClient();
@@ -113,7 +110,7 @@ function Form({ kind, onSent }: { kind: FeedbackKind; onSent: () => void }) {
     const arrived = new Set<string>();
     try {
       if (!on) {
-        const input = { kind, text: text.trim(), platform: appPlatform, appVersion };
+        const input = { kind: 'bug' as const, text: text.trim(), platform: appPlatform, appVersion };
         const { id } = await keys.run('feedback', input, (key) => client.sendFeedback(input, key));
         on = { id, order: pictures.map((p) => p.id) };
       }
@@ -164,8 +161,8 @@ function Form({ kind, onSent }: { kind: FeedbackKind; onSent: () => void }) {
         style={s.input}
         value={text}
         onChangeText={setText}
-        placeholder={ASKS[kind]}
-        accessibilityLabel={ASKS[kind]}
+        placeholder={ASK}
+        accessibilityLabel={ASK}
         placeholderTextColor={color.inkFaint}
         maxLength={FEEDBACK_LIMITS.text}
         editable={!busy}

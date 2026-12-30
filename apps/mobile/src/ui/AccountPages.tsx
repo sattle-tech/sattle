@@ -2,8 +2,8 @@
  * The pages under Account, one for each row there (AccountScreen): the ways
  * to get paid (UPI ID, Lightning wallet, Lightning address, and the demo's
  * in-app wallet), currencies, the sign-in key, Nostr, what you're trusting,
- * reporting a bug or sending feedback (FeedbackPage), and deleting the account. Each says as little as it can; how things work
- * is in the FAQ.
+ * reporting a bug (FeedbackPage), how to reach us (ContactPage), and deleting the account. Each says as little as it can; how things
+ * work is in the FAQ.
  *
  * Only the ways to get paid that go with the currencies they use are offered
  * (payWays): no Lightning for someone who chose rupees alone, no UPI for
@@ -55,6 +55,7 @@ import {
   SectionLabel,
   Segmented,
 } from './primitives';
+import { ContactPage } from './ContactPage';
 import { DefaultGroupPage } from './DefaultGroup';
 import { FeedbackPage } from './FeedbackPage';
 import { copyText } from './share';
@@ -73,7 +74,7 @@ export type AccountPage =
   | 'nostr'
   | 'trust'
   | 'bug'
-  | 'feedback'
+  | 'contact'
   | 'delete';
 
 /** Each page's title, which is also the row that opens it. */
@@ -89,7 +90,7 @@ export const PAGE_TITLES: Record<AccountPage, string> = {
   nostr: 'Nostr',
   trust: 'What you’re trusting',
   bug: 'Report a bug',
-  feedback: 'Send feedback',
+  contact: 'Contact us',
   delete: 'Delete account',
 };
 
@@ -117,7 +118,8 @@ export function AccountPageScreen({ page, onBack, onDeleted, onKeyReplaced }: Ac
       {page === 'signInKey' && <SignInKeyCard onReplaced={onKeyReplaced} />}
       {page === 'nostr' && <NostrCard />}
       {page === 'trust' && <TrustPage />}
-      {(page === 'bug' || page === 'feedback') && <FeedbackPage kind={page} />}
+      {page === 'bug' && <FeedbackPage />}
+      {page === 'contact' && <ContactPage />}
       {page === 'delete' && <DeleteAccount onDeleted={onDeleted} />}
     </Screen>
   );

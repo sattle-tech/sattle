@@ -235,7 +235,8 @@ apps/mobile/                 @sattle/mobile: Expo
       InvoicePanel.tsx       The invoice: Open your wallet, a QR code, copying it, and how long it has left.
       UpiPanel.tsx           What to pay over UPI: the ID, a QR code on the web, and the button that opens a UPI app.
       AccountPages.tsx       The pages under Account: UPI ID, Lightning wallet and address, currencies, sign-in key, Nostr, the trust disclosure, deleting.
-      FeedbackPage.tsx       Account, Report a bug and Send feedback: the words, up to four screenshots, and what was sent before with its replies.
+      FeedbackPage.tsx       Account, Report a bug: the words, up to four screenshots, and what was sent before with its replies.
+      ContactPage.tsx        Account, Contact us: the group on Signal, and contact@sattle.tech.
       ActivityScreen.tsx     Every group's expenses, their edits and removals, and payments, newest first, with what each did for you.
       TabBar.tsx             Groups, Activity, Account: a floating capsule, Liquid Glass on iPhone, solid on Android and the web.
       Tabs.tsx               Tabs inside a screen, as a group's: a sliding capsule on iPhone, underlined labels on Android and the web.
@@ -688,7 +689,9 @@ The platforms are separate because the stores differ. Google Play allows a link 
 
 ### Feedback
 
-**Account**, at the bottom, has **Report a bug** and **Send feedback**: what someone wants to say and up to four screenshots (`ui/FeedbackPage.tsx`). The admin site lists them under Feedback, where a report can be answered, marked done or deleted. They're kept in `feedback.db` (`FEEDBACK_DATABASE_PATH`); the shapes and limits are `feedback.ts` in `@sattle/core`.
+**Account**, at the bottom, has **Report a bug**: what went wrong and up to four screenshots (`ui/FeedbackPage.tsx`). Beside it, **Contact us** (`ui/ContactPage.tsx`) opens the Sattle group on Signal, or an email to contact@sattle.tech. Neither comes through the API. Resetting the group's link in Signal ends the one in the app, and a new one needs a release.
+
+Apps from before Contact us had **Send feedback** there instead. What they send is still taken, as the kind `feedback`, and someone who sent some finds it, and its reply, under Report a bug. The admin site lists reports under Feedback, where one can be answered, marked done or deleted. They're kept in `feedback.db` (`FEEDBACK_DATABASE_PATH`); the shapes and limits are `feedback.ts` in `@sattle/core`.
 
 - **What's sent.** The words, the kind, the platform and app version, and the install and session ids the usage record goes by, so the admin site can link to what they did just before. The words go first and each screenshot after, in a request of its own, so a report still arrives when its screenshots can't. The page then says so, and Send is for the ones that are left, on the same report.
 - **Screenshots.** Chosen in the phone's own picker, which gives the app those and no others, so there's no permission to ask for. The app makes each a JPEG of at most 700 KB (`feedback/shrink.ts`), which leaves behind where and when a photo was taken, and deletes the copies that picking and shrinking leave in its cache (`feedback/copies.native.ts`). The server takes nothing but a JPEG, and only the admin token reads one back.

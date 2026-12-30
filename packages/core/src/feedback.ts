@@ -1,13 +1,15 @@
 /**
- * Bugs and feedback, sent from Account. Someone writes what happened, adds up
- * to four screenshots, and it's kept by the API in a database of its own
- * (feedback.db) for the admin site, which can answer. The answer goes to that
+ * Bugs, sent from Account, and feedback, from an app that still had a page for
+ * it (now that's Contact us, and doesn't come through here). Someone writes
+ * what happened, adds up to four screenshots, and it's kept by the API in a
+ * database of its own (feedback.db) for the admin site, which can answer. The answer goes to that
  * person alone: as a popup the next time their app opens, the way the admin
  * site's messages do (messages.ts), and under what they sent, from then on.
  */
 
 import { MESSAGE_PLATFORMS, type AppMessageView, type MessagePlatform } from './messages';
 
+/** `feedback` still comes from apps that haven't been updated, and what they sent is still answered. */
 export const FEEDBACK_KINDS = ['bug', 'feedback'] as const;
 export type FeedbackKind = (typeof FEEDBACK_KINDS)[number];
 

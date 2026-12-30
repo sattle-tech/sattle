@@ -79,7 +79,7 @@ export type AccountRow =
   | 'Nostr'
   | 'What you’re trusting'
   | 'Report a bug'
-  | 'Send feedback'
+  | 'Contact us'
   | 'Delete account'
   | 'FAQ';
 
