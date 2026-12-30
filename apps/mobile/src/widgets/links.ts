@@ -22,7 +22,7 @@
 import type { GroupSnapshot } from '@sattle/core';
 
 /** `sharedBill` is a file that's waiting to be read (BillScanner.receive). From `group` on, a group's own screens, which only a message opens. */
-export type Ask = 'addExpense' | 'scanBill' | 'sharedBill' | 'group' | 'history' | 'groupSettings';
+export type Ask = 'addExpense' | 'scanBill' | 'sharedBill' | 'group' | 'history' | 'stats' | 'groupSettings';
 
 /** Whether it's for a bill, which needs a group kept in rupees and a phone that can read one. */
 export const isBill = (ask: Ask): ask is 'scanBill' | 'sharedBill' => ask === 'scanBill' || ask === 'sharedBill';

@@ -51,6 +51,7 @@ import { chooseCurrencies } from '../prefs/useCurrencyPrefs';
 import { API_URL, buildClient, useActionKeys, useAsync, useClient, useRead } from '../react/SattleProvider';
 import { Avatar, Button, Card, Divider, ErrorState, Glyph, Loading, Screen, SectionLabel } from './primitives';
 import { makeStyles, radius, space, type, useColors } from './theme';
+import { useUnsaved } from './unsaved';
 
 /** The header of the screen that something is on. */
 type Frame = Pick<React.ComponentProps<typeof Screen>, 'title' | 'subtitle' | 'onBack'>;
@@ -236,6 +237,7 @@ function WhichLink({ frame, onToken }: { frame: Frame; onToken: (token: string) 
   const s = useStyles();
   const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
+  useUnsaved(Boolean(draft.trim()));
   const scan = useInviteScan(({ token }) => onToken(token));
   // Android has no modal views: while a popup is up, the page is out of a screen reader's reach.
   const under = scan.popup && Platform.OS === 'android' ? 'no-hide-descendants' : 'auto';

@@ -53,6 +53,7 @@ import { siriAvailable } from '../siri/siri';
 import { DefaultGroupSwitch } from './DefaultGroup';
 import { SimplifyDebtsSwitch } from './SimplifyDebts';
 import { makeStyles, radius, space, type, useColors } from './theme';
+import { useUnsaved } from './unsaved';
 
 export interface GroupSettingsScreenProps {
   groupId: string;
@@ -608,10 +609,13 @@ function Rename({ groupId, name, onRenamed }: { groupId: string; name: string; o
   const appData = useAppData();
   const keys = useActionKeys();
   const [draft, setDraft] = useState(name);
+  // By them: the name can also change under what's here, when someone else renames it.
+  const [typed, setTyped] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const next = draft.trim();
+  useUnsaved(typed && Boolean(next) && next !== name && !busy);
   const save = async () => {
     if (!next || next === name || busy) return;
     setBusy(true);
@@ -621,6 +625,7 @@ function Rename({ groupId, name, onRenamed }: { groupId: string; name: string; o
       appData.known((v) => withGroup(v, groupId, (g) => ({ ...g, group: { ...g.group, name: group.name } })), groupId);
       // The field shows the name as kept: the server trims it.
       setDraft(group.name);
+      setTyped(false);
       setBusy(false);
       onRenamed();
     } catch (e) {
@@ -637,7 +642,10 @@ function Rename({ groupId, name, onRenamed }: { groupId: string; name: string; o
           <TextInput
             style={s.input}
             value={draft}
-            onChangeText={setDraft}
+            onChangeText={(text) => {
+              setDraft(text);
+              setTyped(true);
+            }}
             onSubmitEditing={save}
             returnKeyType="done"
             maxLength={80}

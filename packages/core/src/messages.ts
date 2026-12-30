@@ -52,6 +52,7 @@ export const APP_SCREENS = [
   'addExpense',
   'scanBill',
   'history',
+  'stats',
   'groupSettings',
   'activity',
   'account',
@@ -66,7 +67,7 @@ export const APP_SCREENS = [
   'trust',
   'faq',
   'bug',
-  'feedback',
+  'contact',
   'delete',
 ] as const;
 export type AppScreen = (typeof APP_SCREENS)[number];

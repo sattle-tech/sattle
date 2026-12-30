@@ -59,6 +59,7 @@ import { ContactPage } from './ContactPage';
 import { DefaultGroupPage } from './DefaultGroup';
 import { FeedbackPage } from './FeedbackPage';
 import { copyText } from './share';
+import { useUnsaved } from './unsaved';
 import { type Appearance, makeStyles, radius, setAppearance, space, type, useAppearance, useColors } from './theme';
 import { WidgetsPage } from './WidgetsPage';
 
@@ -208,6 +209,7 @@ function ConnectWallet() {
   const [error, setError] = useState<string | null>(null);
 
   const conn = current.data;
+  useUnsaved(Boolean(uri.trim()) && (!conn?.connected || replacing) && !busy);
 
   const connect = async () => {
     if (!uri.trim() || busy) return;
@@ -302,6 +304,7 @@ function ReceiveAtAddress() {
   const [error, setError] = useState<string | null>(null);
 
   const address = current.data?.address;
+  useUnsaved(Boolean(input.trim()) && (!address || editing) && !busy);
 
   const run = async (fn: () => Promise<ReceiveAddress>) => {
     if (busy) return;
@@ -389,6 +392,7 @@ function UpiIdCard() {
   const profile = current.data;
   const upiId = profile?.upiId;
   const onLinks = Boolean(profile?.onGroupLinks);
+  useUnsaved(Boolean(input.trim()) && (!upiId || editing) && !busy);
 
   const run = async (fn: () => Promise<UpiProfile>) => {
     if (busy) return;

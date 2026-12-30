@@ -243,6 +243,7 @@ function Navigator({
     if (ask === 'scanBill' && isScanning()) return;
     setSettling(null);
     setViewing(null);
+    setLeaving(null);
     taps.current += 1;
     setAsked({ ask, tap: taps.current });
     setErrand(true);
@@ -290,15 +291,17 @@ function Navigator({
     const scan: ScanAsk = { from: ask === 'sharedBill' ? 'shared' : 'camera' };
     setRoute(onto && onto.groupId === group.id ? { ...onto, scan } : { name: 'group', groupId: group.id, scan });
   };
+  // Asked about one page, it isn't about the next: a group's link, or Siri, can move the app on while it's up.
+  useEffect(() => setLeaving(null), [route]);
   const leaveFor = (to: Route) => {
     setLeaving(null);
     leaveLink();
-    // The second tap of a double tap on the message's button would land on the page it opens.
-    guard();
     setRoute(to);
   };
   /** Opens the screen a message's button is for (MessageHost): APP_SCREENS in @sattle/core has them all. */
   const openScreen = (screen: AppScreen) => {
+    // The second tap of a double tap on the message's button would land on the page it opens, or on what asks first.
+    guard();
     const go = (to: Route) => {
       const there = to.name === 'account' ? route.name === 'account' && route.page === to.page : route.name === to.name;
       if (there) return;
@@ -311,6 +314,7 @@ function Navigator({
       case 'addExpense':
       case 'scanBill':
       case 'history':
+      case 'stats':
       case 'groupSettings':
         return onAsk.current(screen);
       case 'groups':
@@ -340,6 +344,18 @@ function Navigator({
   const backToGroup = (groupId: string, tab?: GroupTab) => {
     const was = groupFrom.current?.groupId === groupId ? groupFrom.current : undefined;
     setRoute({ name: 'group', groupId, from: was?.from, tab: tab ?? was?.tab });
+  };
+
+  // A group made or joined, once the server has answered. By then a message's button may have opened something
+  // else, and that is where they stay: the group is on the list.
+  const showing = useRef(route);
+  showing.current = route;
+  const stillOn = (at: Route) => {
+    const now = showing.current;
+    // A link the app starts on is gone to twice, as it opens and by the effect above: the same link is the same screen.
+    if (now === at || (now.name === 'join' && at.name === 'join' && now.token === at.token)) return true;
+    refresh();
+    return false;
   };
 
   const body = (() => {
@@ -386,16 +402,19 @@ function Navigator({
               setRoute({ name: 'groups' });
             }}
             onAsked={() => {
+              if (!stillOn(route)) return;
               onJoinDone?.();
               refresh();
               setRoute({ name: 'groups' });
             }}
             onJoined={(groupId) => {
+              if (!stillOn(route)) return;
               onJoinDone?.();
               refresh();
               openGroup(groupId);
             }}
             onAlreadyIn={(groupId) => {
+              if (!stillOn(route)) return;
               onJoinDone?.();
               openGroup(groupId);
             }}
@@ -409,6 +428,7 @@ function Navigator({
             forBill={route.then !== undefined && isBill(route.then)}
             onBack={() => setRoute({ name: 'groups' })}
             onCreated={(groupId) => {
+              if (!stillOn(route)) return;
               refresh();
               setRoute({ name: 'group', groupId });
               // On with what it was made for, if it can be: a bill needs one in rupees.
@@ -667,11 +687,26 @@ function Navigator({
               leaveLink();
               setRoute({ name: 'newGroup', then: asked.ask });
             }}
-            onClose={() => setAsked(null)}
+            onClose={() => {
+              setAsked(null);
+              // Nothing comes of it, so what was waiting for it to be done needn't.
+              setErrand(false);
+            }}
             onUp={setAsking}
           />
         )}
-        {leaving && <LeaveAsk onLeave={() => leaveFor(leaving)} onStay={() => setLeaving(null)} />}
+        {leaving && (
+          <LeaveAsk
+            onLeave={() => {
+              // And the second tap of one on Leave, on the page that opens.
+              guard();
+              leaveFor(leaving);
+            }}
+            onStay={() => setLeaving(null)}
+          />
+        )}
+        {/* Over a popup that's just come up, too, and the bar: the tap that opened it may be half of a double tap. */}
+        {guarded && <View style={StyleSheet.absoluteFill} onStartShouldSetResponder={() => true} />}
       </View>
     </MessageHost>
   );

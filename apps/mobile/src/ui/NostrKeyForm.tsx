@@ -12,6 +12,7 @@ import type { Event } from 'nostr-tools';
 import { hasExtension, proveNostrKey, type NostrSigner } from '../nostr/signer';
 import { Button, ErrorState } from './primitives';
 import { makeStyles, radius, space, type, useColors } from './theme';
+import { useUnsaved } from './unsaved';
 
 export function NostrKeyForm({
   path,
@@ -31,6 +32,7 @@ export function NostrKeyForm({
   const [error, setError] = useState<string | null>(null);
   const [authUrl, setAuthUrl] = useState<string | null>(null);
   const extension = hasExtension();
+  useUnsaved(Boolean(link.trim()) && busy === null);
 
   const run = async (signer: NostrSigner) => {
     if (busy) return;
