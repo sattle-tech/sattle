@@ -138,7 +138,7 @@ import { MarkSettledForm } from './SettleAmount';
 import { ShareVia } from './ShareVia';
 import { Tabs, TABS_HEIGHT } from './Tabs';
 import { coverFor, initialOf, makeStyles, radius, shadow, space, type, useColorMode, useColors, wash } from './theme';
-import { markTipSeen, useTipSeen } from './tips';
+import { markTipSeen, useOnce, useTipSeen } from './tips';
 
 /** The two things a group is opened for. */
 export type GroupTab = 'settle' | 'activity';
@@ -410,8 +410,9 @@ export function GroupDetailScreen({
   // Not over anything else, or on the way to a scan they've asked for already.
   const cameraSpot = useRef<React.ComponentRef<typeof View>>(null);
   const messageUp = useMessageUp();
-  const tip =
-    useTipSeen('scanCamera') === false && scan.camera !== null && !scan.popup && !scanAsked && !over && !asked && !covered && !messageUp;
+  const clear = !scan.popup && !scanAsked && !over && !asked && !covered && !messageUp;
+  const cameraDue = useTipSeen('scanCamera') === false && scan.camera !== null;
+  const tip = cameraDue && clear;
   const cameraTip = useMemo<Coachmark[]>(
     () => [
       {
@@ -420,6 +421,28 @@ export function GroupDetailScreen({
         tag: 'New',
         title: 'Add an expense by scanning the bill',
         body: 'Items and GST are filled in. Tap who had what.',
+        pad: 4,
+        radius: 999,
+      },
+    ],
+    []
+  );
+  // And once that its stats are, as soon as there are two expenses to compare. One tip a visit: it
+  // waits for the next one where the camera's has just been up.
+  const statsSpot = useRef<React.ComponentRef<typeof View>>(null);
+  const toldOfCamera = useRef(false);
+  if (cameraDue) toldOfCamera.current = true;
+  const comparable = (data?.expenses.length ?? 0) > 1;
+  const once = useOnce('statsButton', comparable && !toldOfCamera.current && clear);
+  const statsTip = once.up && comparable && clear;
+  const statsSteps = useMemo<Coachmark[]>(
+    () => [
+      {
+        key: 'stats',
+        target: statsSpot,
+        tag: 'New',
+        title: 'See where the money went',
+        body: 'Who spent what, when and on what.',
         pad: 4,
         radius: 999,
       },
@@ -475,8 +498,8 @@ export function GroupDetailScreen({
     />
   );
 
-  // Android has no modal views: while a popup or the tip is up, the group is out of a screen reader's reach.
-  const under = (scan.popup || tip) && Platform.OS === 'android' ? 'no-hide-descendants' : 'auto';
+  // Android has no modal views: while a popup or a tip is up, the group is out of a screen reader's reach.
+  const under = (scan.popup || tip || statsTip) && Platform.OS === 'android' ? 'no-hide-descendants' : 'auto';
 
   return (
     <View style={s.screen}>
@@ -489,8 +512,8 @@ export function GroupDetailScreen({
         }}
         onScroll={onScroll}
         scrollEventThrottle={16}
-        // A drag in the tip's hole would pull the camera out from under it.
-        scrollEnabled={!tip}
+        // A drag in a tip's hole would pull what it points at out from under it.
+        scrollEnabled={!tip && !statsTip}
         importantForAccessibility={under}
       >
         <Cover
@@ -499,6 +522,7 @@ export function GroupDetailScreen({
           waiting={data.waiting.length}
           camera={scan.camera}
           cameraSpot={cameraSpot}
+          statsSpot={statsSpot}
           onBack={onBack}
           onPeople={() => setOver({ kind: 'people' })}
           onManage={onManage}
@@ -709,6 +733,21 @@ export function GroupDetailScreen({
           label="Scan a bill"
         />
       )}
+      {statsTip && (
+        <Coachmarks
+          steps={statsSteps}
+          at={0}
+          onShow={once.shown}
+          onEnd={(how) => {
+            once.end();
+            analytics.action('stats tip', { outcome: how });
+          }}
+          // The second expense can come in from someone else, with the page scrolled down.
+          scroller={{ view: scroller, offset: scrolled }}
+          delay={300}
+          label="Group stats"
+        />
+      )}
       {scan.popup}
     </View>
   );
@@ -797,6 +836,7 @@ function Cover({
   waiting,
   camera,
   cameraSpot,
+  statsSpot,
   onBack,
   onPeople,
   onManage,
@@ -810,6 +850,8 @@ function Cover({
   camera: BillScan['camera'];
   /** Where the camera is, for the tip that points at it. */
   cameraSpot: React.RefObject<React.ComponentRef<typeof View> | null>;
+  /** And where the stats are, for theirs. */
+  statsSpot: React.RefObject<React.ComponentRef<typeof View> | null>;
   onBack: () => void;
   onPeople: () => void;
   onManage: () => void;
@@ -861,7 +903,11 @@ function Cover({
             {line}
           </Text>
         </View>
-        {onStats && <Glyph name="stats" label="Stats" onPress={onStats} ink="#FFFFFF" on={over} weight={2.6} />}
+        {onStats && (
+          <View ref={statsSpot} collapsable={false}>
+            <Glyph name="stats" label="Stats" onPress={onStats} ink="#FFFFFF" on={over} weight={2.6} />
+          </View>
+        )}
       </View>
     </View>
   );

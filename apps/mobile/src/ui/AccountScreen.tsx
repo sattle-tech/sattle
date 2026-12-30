@@ -20,10 +20,17 @@
  *
  * Nothing on it is long: what each thing means is on its page, and how it
  * works is in the FAQ.
+ *
+ * Feedback and Donate are at the end of it, below what most phones show at
+ * once, so the first time a device opens it a short tour goes down to them:
+ * Donate while it's there, where to report a bug, and how to reach us. Each is
+ * a tip of its own (tips.ts), so one that comes later is still pointed out.
+ * It comes up one time and no more, however it ends.
  */
 
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Linking, Pressable, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { PayWays } from '@sattle/core';
 import { analytics } from '../analytics/analytics';
@@ -37,17 +44,26 @@ import { siriAvailable } from '../siri/siri';
 import { APP_URL } from '../react/useSettleFlow';
 import { homeWidgets } from '../widgets/homeWidgets';
 import { AppearancePicker, PAGE_TITLES, useGetPaid, type AccountPage } from './AccountPages';
+import { Coachmarks, type Coachmark } from './Coachmarks';
 import { currencyName } from './CurrencyPicker';
-import { Avatar, Card, Divider, ErrorState, Glyph, Loading, Screen, SectionLabel, type GlyphName } from './primitives';
-import { makeStyles, space, type, useColors } from './theme';
+import { Avatar, Card, Divider, ErrorState, Glyph, Loading, Screen, SectionLabel, useScroller, type GlyphName } from './primitives';
+import { makeStyles, radius, space, type, useColors } from './theme';
+import { markTipSeen, useTipSeen, type Tip } from './tips';
+import { OnTop } from './TopLayer';
 
 export interface AccountScreenProps {
   onOpen: (page: AccountPage) => void;
   /** The FAQ, for the ways to get paid on show here. */
   onOpenFaq: (ways: PayWays) => void;
+  /** They came to set something up, so the tour waits for another time. */
+  errand?: boolean;
 }
 
-export function AccountScreen({ onOpen, onOpenFaq }: AccountScreenProps) {
+type Spot = React.RefObject<React.ComponentRef<typeof View> | null>;
+/** What the tour points at. */
+type Pointed = Extract<Tip, 'donate' | 'reportBug' | 'contactUs'>;
+
+export function AccountScreen({ onOpen, onOpenFaq, errand = false }: AccountScreenProps) {
   useScreenView('Account');
   const s = useStyles();
   const prefs = useCurrencyPrefs();
@@ -62,8 +78,59 @@ export function AccountScreen({ onOpen, onOpenFaq }: AccountScreenProps) {
   const donateUrl = useDonateUrl();
   const nostr = !isMock() && Boolean(user) && (showsNostr(prefs) || Boolean(user?.npub));
   const row = (page: AccountPage, value?: string) => (
-    <Row key={page} label={PAGE_TITLES[page]} value={value} onPress={() => onOpen(page)} />
+    <Row
+      key={page}
+      label={PAGE_TITLES[page]}
+      value={value}
+      onPress={() => {
+        if (page === 'bug') found('reportBug');
+        if (page === 'contact') found('contactUs');
+        onOpen(page);
+      }}
+    />
   );
+
+  const insets = useSafeAreaInsets();
+  const scroller = useScroller();
+  const bugSpot: Spot = useRef(null);
+  const contactSpot: Spot = useRef(null);
+  const donateSpot: Spot = useRef(null);
+  const hasFeedback = Boolean(user) && !isMock();
+  // In the order the tour takes them, with Donate first though it's the last on the page.
+  const unseen: Record<Pointed, boolean> = {
+    donate: useTipSeen('donate') === false && Boolean(donateUrl),
+    reportBug: useTipSeen('reportBug') === false && hasFeedback,
+    contactUs: useTipSeen('contactUs') === false && hasFeedback,
+  };
+  const due = (Object.keys(unseen) as Pointed[]).filter((tip) => unseen[tip]);
+  /** Which it's going through, settled as it starts, and how far it has got. Once a visit. */
+  const [tour, setTour] = useState<{ tips: Pointed[]; at: number } | 'over' | null>(null);
+  const start = !tour && !errand && Boolean(user) && due.length > 0;
+  useEffect(() => {
+    if (start) setTour({ tips: due, at: 0 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [start]);
+  const on = tour === 'over' ? null : tour;
+  // As the cards are: the ring is right on the row.
+  const tight = { pad: 0, radius: radius.lg };
+  const marks: Record<Pointed, Coachmark> = {
+    reportBug: { key: 'reportBug', target: bugSpot, title: 'Something not working?', body: 'Tell us here. A screenshot helps.', ...tight },
+    contactUs: { key: 'contactUs', target: contactSpot, title: 'Come say hello', body: 'Join our Signal group, or email us.', ...tight },
+    donate: { key: 'donate', target: donateSpot, title: 'Enjoying Sattle?', body: 'A small donation keeps it going.', ...tight },
+  };
+  const endTour = (how: 'done' | 'skipped') => {
+    if (!on) return;
+    analytics.action('account tour', { outcome: how, step: on.at });
+    setTour('over');
+    scroller.view.current?.scrollTo({ y: 0, animated: true });
+  };
+  /** One of them was opened, from the tour or without it: no need to point it out now. */
+  const found = (tip: Pointed) => {
+    markTipSeen(tip);
+    if (!on) return;
+    analytics.action('account tour', { outcome: 'opened', step: on.at });
+    setTour('over');
+  };
 
   const getPaid = [
     show.upi && row('upi', upi.data ? (upi.data.upiId ?? 'Add') : undefined),
@@ -74,7 +141,7 @@ export function AccountScreen({ onOpen, onOpenFaq }: AccountScreenProps) {
   ].filter(Boolean);
 
   return (
-    <Screen title="Account">
+    <Screen title="Account" scroller={scroller} still={on !== null}>
       {first.waiting && !user && <Loading lines={1} />}
       {first.error && !user && <ErrorState message={first.error.message} error={first.error} onRetry={first.retry} />}
 
@@ -120,23 +187,54 @@ export function AccountScreen({ onOpen, onOpenFaq }: AccountScreenProps) {
         <Row label="Privacy policy" external onPress={() => Linking.openURL(`${APP_URL}/privacy`)} />
       </Group>
 
-      {user && !isMock() && (
+      {hasFeedback && (
         <Group label="Feedback">
-          {row('bug')}
-          {row('contact')}
+          <View ref={bugSpot} collapsable={false}>
+            {row('bug')}
+          </View>
+          <View ref={contactSpot} collapsable={false}>
+            {row('contact')}
+          </View>
         </Group>
       )}
 
       {donateUrl && (
-        <Card style={{ padding: 0 }}>
-          <Row label="Donate" icon="heart" external onPress={() => Linking.openURL(donateUrl).catch(() => {})} />
-        </Card>
+        <View ref={donateSpot} collapsable={false}>
+          <Card style={{ padding: 0 }}>
+            <Row
+              label="Donate"
+              icon="heart"
+              external
+              onPress={() => {
+                found('donate');
+                Linking.openURL(donateUrl).catch(() => {});
+              }}
+            />
+          </Card>
+        </View>
       )}
 
       {user && (
         <Card style={{ padding: 0 }}>
           <Row label={PAGE_TITLES.delete} danger onPress={() => onOpen('delete')} />
         </Card>
+      )}
+
+      {on && (
+        <OnTop>
+          <Coachmarks
+            steps={on.tips.map((tip) => marks[tip])}
+            at={on.at}
+            onAt={(at) => setTour({ ...on, at })}
+            // All of them, with the first: none comes back, wherever it's left.
+            onShow={() => markTipSeen(...on.tips)}
+            onEnd={endTour}
+            scroller={{ ...scroller, covered: insets.bottom }}
+            // Long enough to see the page first.
+            delay={300}
+            label="Help and feedback"
+          />
+        </OnTop>
       )}
     </Screen>
   );

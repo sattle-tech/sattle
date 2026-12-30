@@ -8,15 +8,23 @@
  *                camera there makes an expense of a bill (GroupDetailScreen).
  *   scanBill     before the first scan of a bill: that it's new, and gets
  *                things wrong (bill/useBillScan.tsx).
+ *   statsButton  on a group with something to compare: that its stats are
+ *                there (GroupDetailScreen).
+ *   statsTour    on the stats themselves: what there is to tap (StatsScreen).
+ *   donate, reportBug, contactUs
+ *                on Account, in turn: where each of those is (AccountScreen).
  *
  * Each is kept by itself, and goes by nothing else a device has been shown, so
  * the tip about something new comes up for people who've had the app all along.
  *
- * Seen means dealt with: Skip or Got it on the tour, or anything else that
- * ends it once it's up, and Continue on the one before a scan. The camera's is
- * seen too once the camera's been used, tip or no tip. Someone who
- * closes the app halfway through gets it again, as with the tour at first
- * launch.
+ * Seen means dealt with, for the split's tour, the camera's tip and the one
+ * before a scan: Skip or Got it, or anything else that ends it once it's up,
+ * and Continue on the last. The camera's is seen too once the camera's been
+ * used, tip or no tip. Someone who closes the app halfway through gets it
+ * again, as with the tour at first launch. The rest come up one time and no
+ * more: they're seen as soon as they're on the screen, all of a tour's steps
+ * with the first (useOnce). So are the stats once they've been opened, and
+ * whatever on Account has been.
  *
  * The device keeps them under one key (tipsStore), as an object with each
  * tip seen set to true, in name order, so a device that has seen them all
@@ -30,17 +38,26 @@
  * app's instance.
  */
 
-import { useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 
 import { readTips, writeTips } from './tipsStore';
 
-export type Tip = 'splitTour' | 'scanCamera' | 'scanBill';
+export type Tip = 'splitTour' | 'scanCamera' | 'scanBill' | 'statsButton' | 'statsTour' | 'reportBug' | 'contactUs' | 'donate';
 
 /**
  * Every tip the app has. A new one goes here, and in the browser tests' "seen" (packages/e2e-web/src/fixtures.ts)
  * if it shows in a browser by itself. The two about scanning don't: a browser has no scanner.
  */
-export const TIPS: readonly Tip[] = ['splitTour', 'scanCamera', 'scanBill'];
+export const TIPS: readonly Tip[] = [
+  'splitTour',
+  'scanCamera',
+  'scanBill',
+  'statsButton',
+  'statsTour',
+  'reportBug',
+  'contactUs',
+  'donate',
+];
 
 /**
  * The names kept as seen, from what was stored. Anything unreadable is
@@ -62,7 +79,7 @@ export function parseTips(raw: string | null): string[] {
     .map(([tip]) => tip);
 }
 
-/** `{"scanBill":true,"scanCamera":true,"splitTour":true}`: each one seen, in name order. */
+/** `{"scanBill":true,"splitTour":true}`: each one seen, in name order. */
 export const serializeTips = (seen: Iterable<string>) =>
   JSON.stringify(Object.fromEntries([...new Set(seen)].sort().map((tip) => [tip, true])));
 
@@ -114,3 +131,18 @@ export function useTipSeen(tip: Tip): boolean | undefined {
 }
 
 export const markTipSeen = (...marked: Tip[]) => tips.markSeen(...marked);
+
+/**
+ * A tip that comes up one time and no more. It's `up` from when it's `ready`, if this device hasn't
+ * seen it, until `end`. `shown` goes with its first moment on the screen, which is what counts as
+ * seen: however it ends, by a tap elsewhere or with the app closed, it isn't back.
+ */
+export function useOnce(tip: Tip, ready: boolean) {
+  const due = useTipSeen(tip) === false && ready;
+  const [stage, setStage] = useState<'waiting' | 'up' | 'over'>('waiting');
+  const start = due && stage === 'waiting';
+  useEffect(() => {
+    if (start) setStage('up');
+  }, [start]);
+  return { up: stage === 'up', shown: () => markTipSeen(tip), end: () => setStage('over') };
+}

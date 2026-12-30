@@ -5,8 +5,8 @@
  */
 
 import { back, breakdownRow, goToGroup, groupTab } from '../src/actions';
-import { API_URL } from '../src/env';
 import { expect, test, type Person } from '../src/fixtures';
+import { dated } from '../src/stats.helpers';
 
 import type { Page } from '@playwright/test';
 
@@ -29,27 +29,6 @@ const trip = (yash: Person) =>
       { description: 'dinner', amount: 15_000, paidBy: 'Om' },
     ],
   });
-
-/**
- * An expense is dated when it's added, so a group that has been going for
- * months has to be made to look it: the dates are changed on their way to the app.
- */
-async function dated(page: Page, dates: Map<string, string>) {
-  const fix = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(fix);
-    if (!value || typeof value !== 'object') return value;
-    const all = Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fix(v)]));
-    const at = dates.get(all.id as string);
-    return at ? { ...all, createdAt: at } : all;
-  };
-  await page.route(
-    (url) => url.href.startsWith(`${API_URL}/sync`),
-    async (route) => {
-      const response = await route.fetch();
-      await route.fulfill({ response, json: fix(await response.json()) });
-    }
-  );
-}
 
 test('the button is there once something has been spent, and Back is to the tab it was opened from', async ({ person }) => {
   const yash = await person('Yash');

@@ -23,24 +23,28 @@ import { giveScanner, type ScannerOptions } from './scanner';
 export type Currency = 'INR' | 'USD' | 'OMR' | 'BTC';
 
 /**
- * Every one-time tip seen, as the app keeps it once Skip or Got it ends the
- * split guide (apps/mobile/src/ui/tips.ts). A tip added to the app goes in
- * here too, or it shows up in every test. Not the two about scanning, which
- * only come up on a phone that can: a test with a scanner says whether they've
- * been seen. So this is also what someone has kept who's had the app since
- * before it could scan.
+ * Every one-time tip seen, as the app keeps it (apps/mobile/src/ui/tips.ts).
+ * A tip added to the app goes in here too, or it shows up in every test. Not
+ * the two about scanning, which only come up on a phone that can: a test with
+ * a scanner says whether they've been seen.
  */
-export const TIPS_SEEN = JSON.stringify({ splitTour: true });
+export const TIPS_SEEN = tipsKept('contactUs', 'donate', 'reportBug', 'splitTour', 'statsButton', 'statsTour');
+
+/** These tips seen, and no others, as the app keeps them: in name order. */
+export function tipsKept(...tips: string[]) {
+  return JSON.stringify(Object.fromEntries([...tips].sort().map((tip) => [tip, true])));
+}
 
 export interface DeviceOptions {
   /** Whether this device has seen the first-launch tour. Default true: most tests start past it. */
   toured?: boolean;
   /**
-   * Whether this device has seen the app's one-time tips: the tour of the split on Add expense.
-   * Default true, so they're in no test's way. Apart from `toured` and
+   * Whether this device has seen the app's one-time tips, like the tour of the split on Add expense.
+   * Default true, so they're in no test's way. A list is of the ones it has seen: `['splitTour']` is
+   * someone who's had the app since before there were others. Apart from `toured` and
    * `getPaidDone`: all three false is a phone opening the app for the very first time.
    */
-  tips?: boolean;
+  tips?: boolean | readonly string[];
   /** Whether this device is done with asking, at launch, where its owner is paid (GetPaidSheet). Default true, like `toured`. */
   getPaidDone?: boolean;
   /** An account's token, as a device signed in with it holds it. */
@@ -109,7 +113,7 @@ export const test = base.extend<Fixtures>({
       const seen = {
         ...(opts.scanner && (opts.scanner.noticed ?? true) ? { scanBill: true } : {}),
         ...(opts.scanner && (opts.scanner.tipped ?? true) ? { scanCamera: true } : {}),
-        ...((opts.tips ?? true) ? JSON.parse(TIPS_SEEN) : {}),
+        ...JSON.parse(Array.isArray(opts.tips) ? tipsKept(...opts.tips) : (opts.tips ?? true) ? TIPS_SEEN : '{}'),
       };
       if (Object.keys(seen).length > 0) stored.push({ name: 'sattle.tips', value: JSON.stringify(seen) });
       if (opts.getPaidDone ?? true) stored.push({ name: 'sattle.getPaidDone', value: '1' });

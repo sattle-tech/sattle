@@ -46,7 +46,6 @@ import {
   Easing,
   Keyboard,
   Platform,
-  type ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -73,7 +72,7 @@ import {
   type Placement,
   type Rect,
 } from './coachmarkLayout';
-import { Glyph, Pill } from './primitives';
+import { Glyph, Pill, type Scroller } from './primitives';
 import { makeStyles, radius, shadow, space, type, useColors } from './theme';
 
 export interface Coachmark {
@@ -106,9 +105,9 @@ export interface CoachmarksProps {
   /** Got it on the last step is `done`; Skip, the back button and Escape are `skipped`. */
   onEnd: (how: 'done' | 'skipped') => void;
   /** What the targets scroll in, if they do, and how far down it is. */
-  scroller?: {
-    view: React.RefObject<React.ComponentRef<typeof ScrollView> | null>;
-    offset: React.RefObject<number>;
+  scroller?: Scroller & {
+    /** How much of its bottom something floats over, as the tab bar does: nothing under that is pointed at. */
+    covered?: number;
   };
   /** How long to wait before the first measure, for something still being drawn. */
   delay?: number;
@@ -203,8 +202,9 @@ export function Coachmarks({ steps, at, onAt, onEnd, scroller, delay = 0, onShow
           if (!revealed) {
             revealed = true;
             const in_ = latest.current.scroller;
-            const view = in_ && t ? await measure(in_.view) : null;
+            const whole = in_ && t ? await measure(in_.view) : null;
             if (!alive) return;
+            const view = whole && { ...whole, height: whole.height - (in_!.covered ?? 0) };
             const to = view && scrollToShow(t!, view, in_!.offset.current, c.height + GAP.want);
             if (to !== null) {
               // At once, not gliding: a phone says where things are again only when a glide is over.
@@ -562,7 +562,7 @@ export function useReducedMotion(): boolean {
 
 /** Where a view is in the window, or null if it isn't on the screen. A view that isn't there may never answer. */
 function measure(
-  ref: React.RefObject<React.ComponentRef<typeof View> | React.ComponentRef<typeof ScrollView> | null>
+  ref: React.RefObject<React.ComponentRef<typeof View> | null> | Scroller['view']
 ): Promise<Rect | null> {
   return new Promise((resolve) => {
     const node = ref.current;

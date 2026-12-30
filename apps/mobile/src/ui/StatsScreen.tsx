@@ -15,9 +15,12 @@
  * Every bar is in the group's own colour, as its cover is. It says how much
  * and never who or whether that's good: names, amounts and shares are written
  * beside the bars, in ink.
+ *
+ * The first time a device opens one, a short tour points at what there is to
+ * tap: Paid or Share, a person, and a column.
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { formatAmount, formatFiat, isHeldBy } from '@sattle/core';
@@ -25,10 +28,13 @@ import { analytics } from '../analytics/analytics';
 import { useScreenView } from '../analytics/useScreenView';
 import { groupStatsOf, monthsOf, percent, periodLabel, type Bucket, type GroupStats, type Most, type Period, type PersonStats, type Way } from '../data/stats';
 import { KEEP_CURRENT_MS, useGroupSnapshot, useKeepCurrent, useView } from '../data/useAppData';
+import { Coachmarks, type Coachmark } from './Coachmarks';
 import { CoverArt } from './CoverArt';
 import { count } from './GroupDetailScreen';
-import { Avatar, BreakdownRow, Card, ErrorState, Glyph, Loading, Screen, Segmented, type GlyphName } from './primitives';
+import { Avatar, BreakdownRow, Card, ErrorState, Glyph, Loading, Screen, Segmented, useScroller, type GlyphName } from './primitives';
 import { barFor, coverFor, makeStyles, radius, shadow, space, type, useColorMode, useColors } from './theme';
+import { markTipSeen, useOnce } from './tips';
+import { OnTop } from './TopLayer';
 
 export interface StatsScreenProps {
   groupId: string;
@@ -37,6 +43,8 @@ export interface StatsScreenProps {
 
 type NameOf = (memberId: string) => string;
 type Fmt = (minor: number) => string;
+/** Something the tour points at. */
+type Spot = React.RefObject<React.ComponentRef<typeof View> | null>;
 
 /** How many things are listed under What it went on before the rest are asked for. */
 const THINGS = 5;
@@ -54,6 +62,16 @@ export function StatsScreen({ groupId, onBack }: StatsScreenProps) {
   // The month being looked at can go, with its last expense.
   const period = months.length > 1 && months.includes(picked) ? picked : 'all';
   const stats = useMemo(() => snap && groupStatsOf(snap, period), [snap, period]);
+
+  // They've found them, so there's no need to be told where they are.
+  useEffect(() => markTipSeen('statsButton'), []);
+  const once = useOnce('statsTour', Boolean(stats?.count));
+  const tour = once.up && Boolean(stats?.count);
+  const [step, setStep] = useState(0);
+  const scroller = useScroller();
+  const measureSpot: Spot = useRef(null);
+  const personSpot: Spot = useRef(null);
+  const columnsSpot: Spot = useRef(null);
 
   if (!snap || !stats) {
     return (
@@ -73,9 +91,15 @@ export function StatsScreen({ groupId, onBack }: StatsScreenProps) {
   const me = mine?.id ?? null;
   const nameOf: NameOf = (id) => (id === me ? 'You' : (snap.members.find((m) => m.id === id)?.displayName ?? 'Someone'));
   const bar = barFor(name, mode);
+  const when = Boolean(stats.overTime || stats.weekdays);
+  const steps: Coachmark[] = [
+    { key: 'measure', target: measureSpot, title: 'Who paid, or whose share', body: 'Switch between the two here.', pad: 4, radius: 16 },
+    { key: 'person', target: personSpot, title: 'Tap a person', body: 'What they paid, owe and get back.', pad: 0, radius: 12 },
+    ...(when ? [{ key: 'columns', target: columnsSpot, title: 'Tap a column', body: 'See what was spent then.', pad: 0, radius: radius.lg }] : []),
+  ];
 
   return (
-    <Screen title="Stats" subtitle={name} onBack={onBack}>
+    <Screen title="Stats" subtitle={name} onBack={onBack} scroller={scroller} still={tour}>
       {months.length > 1 && <Months months={months} period={period} onPick={setPeriod} />}
       {stats.count === 0 ? (
         <Text style={s.empty}>No expenses yet.</Text>
@@ -83,13 +107,43 @@ export function StatsScreen({ groupId, onBack }: StatsScreenProps) {
         <>
           <Total name={name} period={period} stats={stats} mine={stats.people.find((p) => p.memberId === me)} fmt={fmt} />
           <Averages stats={stats} fmt={fmt} />
-          <People key={`people ${period}`} stats={stats} me={me} myName={mine?.displayName ?? 'You'} nameOf={nameOf} fmt={fmt} bar={bar} />
-          {(stats.overTime || stats.weekdays) && <When key={`when ${period}`} stats={stats} fmt={fmt} bar={bar} />}
+          <People
+            key={`people ${period}`}
+            stats={stats}
+            me={me}
+            myName={mine?.displayName ?? 'You'}
+            nameOf={nameOf}
+            fmt={fmt}
+            bar={bar}
+            measureSpot={measureSpot}
+            personSpot={personSpot}
+          />
+          {when && <When key={`when ${period}`} stats={stats} fmt={fmt} bar={bar} columnsSpot={columnsSpot} />}
           <Things key={`things ${period}`} stats={stats} fmt={fmt} bar={bar} />
           <StandsOut stats={stats} nameOf={nameOf} fmt={fmt} />
           <Settled stats={stats} fmt={fmt} />
           <Foreign stats={stats} fmt={fmt} />
         </>
+      )}
+      {tour && (
+        <OnTop>
+          <Coachmarks
+            steps={steps}
+            at={step}
+            onAt={setStep}
+            onShow={once.shown}
+            onEnd={(how) => {
+              once.end();
+              analytics.action('stats tour', { outcome: how, step });
+              // Back to the total, which is where the page starts.
+              scroller.view.current?.scrollTo({ y: 0, animated: true });
+            }}
+            scroller={scroller}
+            // Long enough to see the page first.
+            delay={300}
+            label="How stats work"
+          />
+        </OnTop>
       )}
     </Screen>
   );
@@ -229,6 +283,8 @@ function People({
   nameOf,
   fmt,
   bar,
+  measureSpot,
+  personSpot,
 }: {
   stats: GroupStats;
   me: string | null;
@@ -237,6 +293,9 @@ function People({
   nameOf: NameOf;
   fmt: Fmt;
   bar: string;
+  measureSpot: Spot;
+  /** Whoever is first, with everything about them once they're tapped. */
+  personSpot: Spot;
 }) {
   const s = useStyles();
   const color = useColors();
@@ -249,14 +308,16 @@ function People({
     <Card style={{ paddingHorizontal: 0, paddingBottom: space.xs }}>
       <View style={[s.pad, { gap: space.md, paddingBottom: space.sm }]}>
         <Title>Who spent what</Title>
-        <Segmented options={MEASURES} value={by} onChange={setBy} />
+        <View ref={measureSpot} collapsable={false}>
+          <Segmented options={MEASURES} value={by} onChange={setBy} />
+        </View>
       </View>
       {people.map((p, i) => {
         const opened = open === p.memberId;
         const name = nameOf(p.memberId);
         const part = percent(p[by], stats.spent);
         return (
-          <View key={p.memberId} style={i > 0 && s.line}>
+          <View key={p.memberId} ref={i === 0 ? personSpot : undefined} collapsable={false} style={i > 0 && s.line}>
             <Pressable
               onPress={() => {
                 analytics.tap('Person', { control: 'row' });
@@ -314,19 +375,21 @@ const ALONG: ReadonlyArray<{ value: Along; label: string }> = [
 ];
 
 /** When it was spent. The column picked is read out above them: the tallest until another is tapped. */
-function When({ stats, fmt, bar }: { stats: GroupStats; fmt: Fmt; bar: string }) {
+function When({ stats, fmt, bar, columnsSpot }: { stats: GroupStats; fmt: Fmt; bar: string; columnsSpot: Spot }) {
   const s = useStyles();
   const [along, setAlong] = useState<Along>('time');
   const both = stats.overTime !== null && stats.weekdays !== null;
   const shown = (along === 'weekday' && stats.weekdays) || stats.overTime?.buckets || stats.weekdays;
   if (!shown) return null;
   return (
-    <Card style={{ gap: space.md }}>
-      <Title>When</Title>
-      {both && <Segmented options={ALONG} value={along} onChange={setAlong} />}
-      {/* Another day in it, and the columns are others: back to the tallest. */}
-      <Columns key={`${along} ${shown.length}`} buckets={shown} fmt={fmt} bar={bar} />
-    </Card>
+    <View ref={columnsSpot} collapsable={false}>
+      <Card style={{ gap: space.md }}>
+        <Title>When</Title>
+        {both && <Segmented options={ALONG} value={along} onChange={setAlong} />}
+        {/* Another day in it, and the columns are others: back to the tallest. */}
+        <Columns key={`${along} ${shown.length}`} buckets={shown} fmt={fmt} bar={bar} />
+      </Card>
+    </View>
   );
 }
 

@@ -51,6 +51,18 @@ export function Logo({ label = 'Sattle', size = 30 }: { label?: string; size?: n
 // Layout
 // ---------------------------------------------------------------------------
 
+/** What a page scrolls in, and how far down it is. */
+export interface Scroller {
+  view: React.RefObject<React.ComponentRef<typeof ScrollView> | null>;
+  offset: React.RefObject<number>;
+}
+
+export function useScroller(): Scroller {
+  const view = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const offset = useRef(0);
+  return useMemo(() => ({ view, offset }), []);
+}
+
 export function Screen({
   title,
   brand,
@@ -58,6 +70,8 @@ export function Screen({
   onBack,
   right,
   footer,
+  scroller,
+  still = false,
   children,
 }: {
   title: string;
@@ -68,6 +82,10 @@ export function Screen({
   right?: React.ReactNode;
   /** Stays at the bottom while the rest scrolls, for the one thing the screen is there to do. */
   footer?: React.ReactNode;
+  /** For a tip that points at something here, and scrolls to it (Coachmarks.tsx). */
+  scroller?: Scroller;
+  /** While one is up: a drag in its hole would pull what it points at from under it. */
+  still?: boolean;
   children: React.ReactNode;
 }) {
   const s = useStyles();
@@ -111,6 +129,15 @@ export function Screen({
         {right}
       </View>
       <ScrollView
+        ref={scroller?.view}
+        onScroll={
+          scroller &&
+          ((e) => {
+            scroller.offset.current = e.nativeEvent.contentOffset.y;
+          })
+        }
+        scrollEventThrottle={16}
+        scrollEnabled={!still}
         // With a footer, that is what keeps clear of the home indicator.
         contentContainerStyle={[s.scrollBody, { paddingBottom: bar ? space.xl : space.xxl + insets.bottom }]}
         keyboardShouldPersistTaps="handled"

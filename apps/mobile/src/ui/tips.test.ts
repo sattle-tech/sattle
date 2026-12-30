@@ -4,7 +4,8 @@ import { TIPS, createTips, parseTips, serializeTips, type TipStore } from './tip
 import { readTips, writeTips } from './tipsStore';
 
 /** Every tip seen, as the device keeps it. */
-const ALL_SEEN = '{"scanBill":true,"scanCamera":true,"splitTour":true}';
+const ALL_SEEN =
+  '{"contactUs":true,"donate":true,"reportBug":true,"scanBill":true,"scanCamera":true,"splitTour":true,"statsButton":true,"statsTour":true}';
 /** As an older version kept it, which had a tip of its own over the form as well. */
 const OLDER = '{"splitIntro":true,"splitTour":true}';
 
@@ -81,6 +82,12 @@ describe('createTips', () => {
       expect(next.seen('scanCamera')).toBe(true);
       expect(next.seen('splitTour')).toBe(true);
     }
+  });
+
+  it('has all of the stats’ and Account’s to say to a device on the version before them', async () => {
+    const tips = createTips(fakeStore('{"scanBill":true,"scanCamera":true,"splitTour":true}').store);
+    await tips.read;
+    expect(TIPS.filter((tip) => !tips.seen(tip))).toEqual(['statsButton', 'statsTour', 'reportBug', 'contactUs', 'donate']);
   });
 
   it('shows every tip when the device can’t say', async () => {

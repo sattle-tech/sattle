@@ -233,6 +233,7 @@ apps/mobile/                 @sattle/mobile: Expo
       WidgetAsk.tsx          Which group a widget's expense, or a shared bill, is for, when it could be more than one.
       WidgetsPage.tsx        Account, Widgets: adding one, or how it's done.
       Coachmarks.tsx         A tip over the screen: the dim with a spotlight cut out, an arrow drawn to it, and Skip, Back and Next.
+      TopLayer.tsx           Where a page's tips are drawn: over everything, the tab bar too, once nothing else is being asked.
       coachmarkLayout.ts     Where the spotlight, the card and the arrow go. The geometry, under vitest.
       SettleUpSheet.tsx      Rails, the blocked screen, address entry, and paying by UPI.
       InvoicePanel.tsx       The invoice: Open your wallet, a QR code, copying it, and how long it has left.
@@ -251,7 +252,7 @@ apps/mobile/                 @sattle/mobile: Expo
       AccountScreen.tsx      Who you're signed in as, and every setting as a row that opens its page: get paid, preferences, sign-in, about, feedback.
       OnboardingScreen.tsx   Once you're in: three screens on how it works, shown once.
       tourStore.ts           Whether this device has been shown them. SecureStore on native, localStorage on web.
-      tips.ts                The one-time tips (the split guide, the camera on a group, the notice before the first scan), and which this device has seen.
+      tips.ts                The one-time tips (the split guide, the camera and the stats on a group, the notice before the first scan, help on Account), and which this device has seen.
       unsaved.ts             Whether the page that's showing has something typed on it that leaving would lose, which a widget asks about first.
       tipsStore.ts           Where the device keeps that. SecureStore on native, localStorage on web.
       GetPaidSheet.tsx       Asked once at launch, with nowhere yet to be paid: a Lightning address, a UPI ID, or Skip.
@@ -369,6 +370,8 @@ Who paid and how it's split are on the expense form itself (`AddExpenseScreen.ts
 The first time a device adds an expense, a four-step tour (`Coachmarks.tsx`) runs over the form: who paid, leaving someone out, the ways to split, and Split by item. Each step dims everything but the one thing it's about, which shows through a spotlight with an arrow drawn to it, and the form scrolls to it first if it's off the screen. Taps reach only that thing: on the step about leaving someone out, the tap on the person is real, and the card says what it did. Skip or Got it ends it for good on that device (`tips.ts`) and leaves the amount ready to type. The **i** beside the split plays it again. It doesn't start by itself on an expense being changed.
 
 The camera on a group has a tip of its own, one card pointing at the button. It comes up once on a device, on the first group it opens that has a camera, and each tip is kept by itself, so someone who has had the app since before it could scan is told too. Using the camera counts as having seen it.
+
+A group's stats have one too, once there are two expenses to compare, and never in the same visit as the camera's. The first time the stats are open, a short tour shows what there is to tap: Paid or Share, a person, and a column. The first time Account is, another goes down to **Donate**, while there's a link for it, then **Report a bug** and **Contact us**. Those three are kept apart, so a Donate link set later is still pointed out, and the tour waits when someone came to Account to set up getting paid. All of these come up one time and no more, for people who had the app already as well: a tip counts as seen as soon as it's on the screen, a tour with its first step. The two tours are drawn over the tab bar (`TopLayer.tsx`), and wait for any popup that's up.
 
 A device that has never chosen, like one signed in before the first screen asked, uses rupees, dollars and bitcoin, so no way to pay is hidden. Rials are only for someone who ticks them. A way to pay is offered when the person owed has set it up: UPI for a UPI ID, Lightning for a wallet or a Lightning address.
 

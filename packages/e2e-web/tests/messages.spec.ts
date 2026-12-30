@@ -10,7 +10,8 @@
 import type { Page } from '@playwright/test';
 
 import { button, makeAccount, openGroup, tab } from '../src/actions';
-import { expect, test } from '../src/fixtures';
+import { coach, expectPointingAt, tip } from '../src/coach.helpers';
+import { expect, test, tipsKept } from '../src/fixtures';
 import { changeMessage, clearDonate, clearMessages, makeMessage, setDonate } from '../src/messages.helpers';
 
 test.describe.configure({ mode: 'serial' });
@@ -497,5 +498,64 @@ test.describe('Donate, in Account', () => {
     await page.reload();
     await tab(page, 'Account');
     await expect(donate(page)).toBeVisible();
+  });
+
+  /** The tour on Account, which goes down to it: the rest of it is in tips.spec.ts. */
+  const tour = (page: Page) => page.getByRole('dialog', { name: 'Help and feedback', exact: true });
+
+  test('is pointed out first, before Report a bug and Contact us, once, and never over a message', async ({ api, person }) => {
+    await setDonate(api, { url: GIVE, platforms: ['web'] });
+    const { page } = await person('Yash', { tips: ['splitTour'] });
+    await expect.poll(() => page.evaluate(() => JSON.stringify({ ...localStorage }))).toContain(GIVE);
+    // Opened again, with the link kept from before, and a message that's slow to come.
+    await makeMessage(api);
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    await page.route(
+      (url) => url.pathname === '/messages',
+      async (route) => {
+        await answered;
+        await route.continue().catch(() => {});
+      }
+    );
+    await page.goto('/');
+    await tab(page, 'Account');
+    await expect(tour(page).getByText('1 of 3', { exact: true })).toBeVisible();
+    await expect(tour(page).getByText('Enjoying Sattle?', { exact: true })).toBeVisible();
+    await expect(coach(page, 'spotlight')).toBeVisible();
+    await expectPointingAt(page, donate(page));
+
+    answer();
+    await expect(popup(page).getByText('Sattle has a new look')).toBeVisible();
+    await expect(tour(page)).toHaveCount(0);
+    // One press closes one thing, and it's where it was.
+    await page.keyboard.press('Escape');
+    await expect(popup(page)).toHaveCount(0);
+    await expect(tour(page).getByText('1 of 3', { exact: true })).toBeVisible();
+    for (const [step, row] of [['2 of 3', 'Report a bug'], ['3 of 3', 'Contact us']] as const) {
+      await tip.next(page).click();
+      await expect(tour(page).getByText(step, { exact: true })).toBeVisible();
+      await expect(coach(page, 'spotlight')).toBeVisible();
+      await expectPointingAt(page, button(page, row));
+    }
+    await tip.gotIt(page).click();
+    await expect(tour(page)).toHaveCount(0);
+    await tab(page, 'Groups');
+    await tab(page, 'Account');
+    await page.waitForTimeout(1000);
+    await expect(tour(page)).toHaveCount(0);
+  });
+
+  test('is pointed out by itself when its link comes later, and opens from the spotlight', async ({ api, person }) => {
+    await setDonate(api, { url: GIVE, platforms: ['web'] });
+    const { page } = await person('Yash', { tips: ['contactUs', 'reportBug', 'splitTour'] });
+    await page.context().route('https://example.com/**', (route) => route.fulfill({ contentType: 'text/html', body: 'Thank you' }));
+    await tab(page, 'Account');
+    await expect(tour(page).getByRole('button')).toHaveText(['Got it']);
+    await expect(coach(page, 'spotlight')).toBeVisible();
+    const [opened] = await Promise.all([page.waitForEvent('popup'), donate(page).click()]);
+    await expect(opened).toHaveURL(GIVE);
+    await expect(tour(page)).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem('sattle.tips'))).toBe(tipsKept('contactUs', 'donate', 'reportBug', 'splitTour'));
   });
 });

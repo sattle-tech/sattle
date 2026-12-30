@@ -52,6 +52,7 @@ import { hasUnsaved } from './unsaved';
 import { LeaveAsk, WidgetAsk } from './WidgetAsk';
 import { TabBar, useTabBarSpace, type TabItem } from './TabBar';
 import { makeStyles, radius, space, type } from './theme';
+import { TopLayer } from './TopLayer';
 
 type Route =
   | { name: 'groups' }
@@ -89,8 +90,11 @@ type Route =
   | { name: 'activity' }
   /** `ways`: the ways to get paid that Account shows. A message's button opens it without having been there. */
   | { name: 'faq'; ways?: PayWays }
-  /** Without `page`, the list of settings; with one, that setting's page. */
-  | { name: 'account'; page?: AccountPage }
+  /**
+   * Without `page`, the list of settings; with one, that setting's page. `errand`: opened to set
+   * something up, which its tour would be in the way of.
+   */
+  | { name: 'account'; page?: AccountPage; errand?: boolean }
   | { name: 'join'; token?: string }
   | { name: 'shared'; token: string }
   | { name: 'restore'; groupId: string; backupKey: string }
@@ -463,7 +467,7 @@ function Navigator({
             onManage={() => setRoute({ name: 'groupSettings', groupId: route.groupId })}
             onHistory={() => setRoute({ name: 'history', groupId: route.groupId })}
             onStats={() => setRoute({ name: 'stats', groupId: route.groupId })}
-            onOpenWallet={() => setRoute({ name: 'account' })}
+            onOpenWallet={() => setRoute({ name: 'account', errand: true })}
             onSettle={(debt, members, groupName, currency) => setSettling({ debt, members, groupName, currency })}
           />
         );
@@ -577,6 +581,7 @@ function Navigator({
           />
         ) : (
           <AccountScreen
+            errand={route.errand}
             onOpen={(page) => setRoute({ name: 'account', page })}
             onOpenFaq={(ways) => setRoute({ name: 'faq', ways })}
           />
@@ -606,61 +611,64 @@ function Navigator({
       {siriAvailable && <SiriBridge opens={siriOpens} />}
       <TakesShares />
       <View style={{ flex: 1 }}>
-        <View style={{ flex: 1 }} pointerEvents={guarded ? 'none' : 'auto'} importantForAccessibility={under}>
-          <AboveBottomBar bottom={tab ? barSpace : undefined}>{body}</AboveBottomBar>
-        </View>
-
-        <Sheet visible={settling !== null} onClose={() => setSettling(null)}>
-          {settling && (
-            <SettleUpSheet
-              debt={settling.debt}
-              members={settling.members}
-              groupName={settling.groupName}
-              currency={settling.currency}
-              onClose={() => {
-                setSettling(null);
-                refresh();
-              }}
-            />
-          )}
-        </Sheet>
-
-        <Sheet visible={viewing !== null} onClose={() => setViewing(null)}>
-          {viewing && (
-            <HistoryEntrySheet
-              entry={viewing.entry}
-              members={viewing.members}
-              currency={viewing.currency}
-              edit={viewing.edit}
-              onEdit={({ expense, groupName, userId }) => {
-                const { groupId, members, currency } = viewing;
-                setViewing(null);
-                setRoute({ name: 'editExpense', groupId, groupName, members, currency, expense, userId, from: 'history' });
-              }}
-              onClose={() => setViewing(null)}
-            />
-          )}
-        </Sheet>
-
-        <Sheet visible={getPaid.asking} onClose={getPaid.done}>
-          {getPaid.asking && <GetPaidSheet upiOnLinks={getPaid.upiOnLinks} onDone={getPaid.done} />}
-        </Sheet>
-
-        {/* Over the bar where there is one, so it never hides them; at the bottom, clear of the home indicator, where there isn't. */}
-        {tab ? (
-          <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: barSpace }}>
-            <OfflineBanner />
-            <UpdateBanner />
+        {/* A screen's tips go over the bar as well, but wait for whatever is being asked. */}
+        <TopLayer held={asked !== null || leaving !== null || getPaid.asking}>
+          <View style={{ flex: 1 }} pointerEvents={guarded ? 'none' : 'auto'} importantForAccessibility={under}>
+            <AboveBottomBar bottom={tab ? barSpace : undefined}>{body}</AboveBottomBar>
           </View>
-        ) : (
-          <BannersBelow inset={insets.bottom} />
-        )}
-        <Notices />
-        {tab && (
-          <View style={StyleSheet.absoluteFill} pointerEvents="box-none" importantForAccessibility={under}>
-            <TabBar tabs={TABS} current={tab} onSelect={(key) => setRoute(TAB_ROUTES[key])} />
-          </View>
-        )}
+
+          <Sheet visible={settling !== null} onClose={() => setSettling(null)}>
+            {settling && (
+              <SettleUpSheet
+                debt={settling.debt}
+                members={settling.members}
+                groupName={settling.groupName}
+                currency={settling.currency}
+                onClose={() => {
+                  setSettling(null);
+                  refresh();
+                }}
+              />
+            )}
+          </Sheet>
+
+          <Sheet visible={viewing !== null} onClose={() => setViewing(null)}>
+            {viewing && (
+              <HistoryEntrySheet
+                entry={viewing.entry}
+                members={viewing.members}
+                currency={viewing.currency}
+                edit={viewing.edit}
+                onEdit={({ expense, groupName, userId }) => {
+                  const { groupId, members, currency } = viewing;
+                  setViewing(null);
+                  setRoute({ name: 'editExpense', groupId, groupName, members, currency, expense, userId, from: 'history' });
+                }}
+                onClose={() => setViewing(null)}
+              />
+            )}
+          </Sheet>
+
+          <Sheet visible={getPaid.asking} onClose={getPaid.done}>
+            {getPaid.asking && <GetPaidSheet upiOnLinks={getPaid.upiOnLinks} onDone={getPaid.done} />}
+          </Sheet>
+
+          {/* Over the bar where there is one, so it never hides them; at the bottom, clear of the home indicator, where there isn't. */}
+          {tab ? (
+            <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: barSpace }}>
+              <OfflineBanner />
+              <UpdateBanner />
+            </View>
+          ) : (
+            <BannersBelow inset={insets.bottom} />
+          )}
+          <Notices />
+          {tab && (
+            <View style={StyleSheet.absoluteFill} pointerEvents="box-none" importantForAccessibility={under}>
+              <TabBar tabs={TABS} current={tab} onSelect={(key) => setRoute(TAB_ROUTES[key])} />
+            </View>
+          )}
+        </TopLayer>
         {asked && (
           <WidgetAsk
             // Another tap of a widget starts over.

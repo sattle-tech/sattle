@@ -12,7 +12,7 @@
  * a laptop, where the app is a column in the middle of the window.
  */
 
-import { devices, type Locator, type Page } from '@playwright/test';
+import { devices, type Page } from '@playwright/test';
 
 import {
   ancestor,
@@ -28,19 +28,11 @@ import {
   skipTour,
 } from '../src/actions';
 import type { Api } from '../src/api';
-import { TIPS_SEEN, expect, test, type Person, type PersonOptions } from '../src/fixtures';
+import { coach, expectPointingAt, tip } from '../src/coach.helpers';
+import { expect, test, tipsKept, type Person, type PersonOptions } from '../src/fixtures';
 
 /** The tour, by what a screen reader calls it. */
 const guide = (page: Page) => page.getByRole('dialog', { name: 'How splitting works', exact: true });
-/** The overlay's parts, as drawn. The spotlight is there once a step is placed. */
-const coach = (page: Page, part: 'spotlight' | 'halo' | 'arrow' | 'card') => page.locator(`[data-coach="${part}"]`);
-
-const tip = {
-  next: (page: Page) => page.getByRole('button', { name: 'Next tip', exact: true }),
-  back: (page: Page) => page.getByRole('button', { name: 'Previous tip', exact: true }),
-  skip: (page: Page) => page.getByRole('button', { name: 'Skip the guide', exact: true }),
-  gotIt: (page: Page) => page.getByRole('button', { name: 'Got it', exact: true }),
-};
 const playAgain = (page: Page) => page.getByRole('button', { name: 'How splitting works', exact: true });
 
 const STEPS = ['Who paid?', 'Not in this one?', 'Not an even split?', 'An itemised bill?'] as const;
@@ -52,6 +44,8 @@ async function onStep(page: Page, n: 1 | 2 | 3 | 4) {
   await expect(coach(page, 'spotlight')).toBeVisible();
 }
 
+/** Skip or Got it on the last step: this one's been seen, and that says nothing of the others. */
+const GUIDE_SEEN = tipsKept('splitTour');
 /** What the device keeps of the tips it has seen. */
 const kept = (page: Page) => page.evaluate(() => localStorage.getItem('sattle.tips'));
 
@@ -164,7 +158,7 @@ test.describe('the tour on Add expense', () => {
     await tip.gotIt(page).click();
     await expect(guide(page)).toHaveCount(0);
     await expect(expenseForm.amount(page)).toBeFocused();
-    expect(await kept(page)).toBe(TIPS_SEEN);
+    expect(await kept(page)).toBe(GUIDE_SEEN);
 
     // Never again, after a reload either.
     await page.reload();
@@ -183,7 +177,7 @@ test.describe('the tour on Add expense', () => {
     await tip.skip(page).click();
     await expect(guide(page)).toHaveCount(0);
     await expect(expenseForm.amount(page)).toBeFocused();
-    expect(await kept(page)).toBe(TIPS_SEEN);
+    expect(await kept(page)).toBe(GUIDE_SEEN);
     await page.reload();
     await goToGroup(page, 'Goa');
     await openForm(page);
@@ -226,7 +220,7 @@ test.describe('the tour on Add expense', () => {
     await expect(page.getByText('Add what was on the bill, then tap who had each thing.')).toBeVisible();
     await expect(guide(page)).toHaveCount(0);
     await expect.poll(() => depth(page)).toBe(3);
-    expect(await kept(page)).toBe(TIPS_SEEN);
+    expect(await kept(page)).toBe(GUIDE_SEEN);
     await page.goBack();
     await expect(expenseForm.description(page)).toBeVisible();
     await expect(guide(page)).toHaveCount(0);
@@ -286,7 +280,7 @@ test.describe('the tour on Add expense', () => {
     // Skipping it is done with it: a new expense doesn't bring it either.
     await tip.skip(page).click();
     await expect(guide(page)).toHaveCount(0);
-    expect(await kept(page)).toBe(TIPS_SEEN);
+    expect(await kept(page)).toBe(GUIDE_SEEN);
     await back(page);
     await expect(groupHeader(page)).toBeVisible();
     await openForm(page);
@@ -304,38 +298,6 @@ test.describe('the tour on Add expense', () => {
     await onStep(page, 1);
   });
 });
-
-/** Boxes, as drawn, and the checks that say the overlay points at `target`, all of it on the screen. */
-async function expectPointingAt(page: Page, target: Locator) {
-  const [spot, card, arrow, thing] = await Promise.all(
-    [coach(page, 'spotlight'), coach(page, 'card'), coach(page, 'arrow'), target].map(async (l) => (await l.boundingBox())!)
-  );
-  // The spotlight is around the thing.
-  expect(spot.x).toBeLessThanOrEqual(thing.x);
-  expect(spot.y).toBeLessThanOrEqual(thing.y);
-  expect(spot.x + spot.width).toBeGreaterThanOrEqual(thing.x + thing.width);
-  expect(spot.y + spot.height).toBeGreaterThanOrEqual(thing.y + thing.height);
-  // Both are on the screen, whole.
-  const { height } = page.viewportSize()!;
-  for (const box of [thing, card]) {
-    expect(box.y).toBeGreaterThanOrEqual(0);
-    expect(box.y + box.height).toBeLessThanOrEqual(height);
-  }
-  // The card doesn't cover it.
-  const apart = card.y >= spot.y + spot.height || card.y + card.height <= spot.y;
-  expect(apart, `card ${JSON.stringify(card)} and spotlight ${JSON.stringify(spot)}`).toBe(true);
-  // The arrow runs between them, and lands under (or over) the spotlight.
-  if (card.y >= spot.y + spot.height) {
-    expect(arrow.y).toBeGreaterThanOrEqual(spot.y + spot.height - 1);
-    expect(arrow.y + arrow.height).toBeLessThanOrEqual(card.y + 1);
-  } else {
-    expect(arrow.y).toBeGreaterThanOrEqual(card.y + card.height - 1);
-    expect(arrow.y + arrow.height).toBeLessThanOrEqual(spot.y + 1);
-  }
-  expect(arrow.x).toBeLessThan(spot.x + spot.width);
-  expect(arrow.x + arrow.width).toBeGreaterThan(spot.x);
-  return { spot, card, arrow, thing };
-}
 
 /** A person's row: row > the toggle with their name. */
 const personRow = (page: Page, name: string) => ancestor(expenseForm.between(page, name), 1);
