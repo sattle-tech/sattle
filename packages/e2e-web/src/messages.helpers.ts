@@ -1,10 +1,10 @@
 /**
- * The admin site's side of messages (/admin/messages), for the message tests:
- * what it would send, made, and cleared away after each test, since a
- * message goes to everyone using the app.
+ * The admin site's side of messages (/admin/messages) and of the donate link
+ * (/admin/donate), for the message tests: what it would send, made, and
+ * cleared away after each test, since both go to everyone using the app.
  */
 
-import type { AppMessage, MessageInput } from '@sattle/core';
+import { NO_DONATE_LINK, type AppMessage, type DonateLink, type MessageInput } from '@sattle/core';
 
 import type { Api } from './api';
 import { ADMIN_TOKEN } from './env';
@@ -36,3 +36,7 @@ export async function clearMessages(api: Api) {
     await api.call('DELETE', `/admin/messages/${m.id}`, undefined, { token: ADMIN_TOKEN });
   }
 }
+
+export const setDonate = (api: Api, link: DonateLink) => api.call<DonateLink>('PUT', '/admin/donate', link, { token: ADMIN_TOKEN });
+
+export const clearDonate = (api: Api) => setDonate(api, NO_DONATE_LINK);

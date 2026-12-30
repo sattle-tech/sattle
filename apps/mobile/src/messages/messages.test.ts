@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { AppMessageView } from '@sattle/core';
 
-import { MessageBook, fetchMessages, parseSaved, serializeSaved } from './messages';
+import { MessageBook, fetchMessages, parseSaved, serializeSaved, type SentMessages } from './messages';
 
 const NOW = Date.parse('2026-12-04T12:00:00.000Z');
 
@@ -29,25 +29,28 @@ function memory(initial: string | null = null) {
   return { read: () => text, write: (t: string) => void (text = t), get text() { return text; } };
 }
 
+/** The server answering with these messages, and a donate link when there's one. */
+const sends = (messages: AppMessageView[], donateUrl?: string) => async (): Promise<SentMessages> => ({ messages, donateUrl });
+
 const offline = () => Promise.reject(new Error('offline'));
 
 describe('MessageBook', () => {
   it('shows what the server sends that’s due, and once is once, across launches', async () => {
     const store = memory();
     const book = new MessageBook(store, { platform: 'android', version: '1.3.0' });
-    const first = await book.open(async () => [message()], NOW);
+    const first = await book.open(sends([message()]), NOW);
     expect(first.popup?.id).toBe('msg-update');
     book.shown('msg-update', NOW);
 
     // The next launch, a new book on the same store.
     const again = new MessageBook(store, { platform: 'android', version: '1.3.0' });
-    expect((await again.open(async () => [message()], NOW + 1000)).popup).toBeUndefined();
+    expect((await again.open(sends([message()]), NOW + 1000)).popup).toBeUndefined();
   });
 
   it('goes by the last list when the server can’t be asked, checked again against now and this version', async () => {
     const store = memory();
     await new MessageBook(store, { platform: 'android', version: '1.3.0' }).open(
-      async () => [message({ frequency: 'every_open' }), message({ id: 'msg-ended', frequency: 'every_open', endsAt: new Date(NOW + 60_000).toISOString() })],
+      sends([message({ frequency: 'every_open' }), message({ id: 'msg-ended', frequency: 'every_open', endsAt: new Date(NOW + 60_000).toISOString() })]),
       NOW
     );
     const later = await new MessageBook(store, { platform: 'android', version: '1.3.0' }).open(offline, NOW + 120_000);
@@ -62,7 +65,7 @@ describe('MessageBook', () => {
     const store = memory();
     const book = new MessageBook(store, { platform: 'android', version: '1.3.0' });
     const reply = message({ id: 're-1', replyTo: 'fb-1', title: 'About the bug you reported', body: 'Fixed, thank you', frequency: 'until_tapped', versionBelow: undefined });
-    const list = async () => [reply, message({ frequency: 'every_open', priority: -1 })];
+    const list = sends([reply, message({ frequency: 'every_open', priority: -1 })]);
     expect((await book.open(list, NOW)).popup?.id).toBe('re-1');
     book.shown('re-1', NOW);
     expect(store.text).not.toContain('Fixed, thank you');
@@ -79,7 +82,7 @@ describe('MessageBook', () => {
   it('keeps a tap, so one meant until tapped stops', async () => {
     const store = memory();
     const book = new MessageBook(store, { platform: 'android', version: '1.3.0' });
-    const list = async () => [message({ frequency: 'until_tapped' })];
+    const list = sends([message({ frequency: 'until_tapped' })]);
     expect((await book.open(list, NOW)).popup).toBeDefined();
     book.shown('msg-update', NOW);
     expect((await book.open(list, NOW + 1)).popup).toBeDefined();
@@ -92,14 +95,14 @@ describe('MessageBook', () => {
     const store = memory();
     const book = new MessageBook(store, { platform: 'android', version: '1.3.0' });
     const banner = message({ id: 'msg-banner', style: 'banner', frequency: 'until_tapped' });
-    await book.open(async () => [banner], NOW);
+    await book.open(sends([banner]), NOW);
     book.shown('msg-banner', NOW);
 
     // The app is back after a while and asks again, on a slow connection; the banner is tapped before the answer.
-    let answer!: (list: AppMessageView[]) => void;
-    const asking = book.open(() => new Promise<AppMessageView[]>((resolve) => (answer = resolve)), NOW + 1000);
+    let answer!: (sent: SentMessages) => void;
+    const asking = book.open(() => new Promise<SentMessages>((resolve) => (answer = resolve)), NOW + 1000);
     book.tapped('msg-banner', NOW + 2000);
-    answer([banner]);
+    answer({ messages: [banner] });
     expect((await asking).banner).toBeUndefined();
     expect(book.seen('msg-banner')).toMatchObject({ shows: 1, tappedAt: NOW + 2000 });
     // And the next launch reads the same.
@@ -109,34 +112,65 @@ describe('MessageBook', () => {
   it('says whether one that’s on screen still should be, and in which words', async () => {
     const book = new MessageBook(memory(), { platform: 'android', version: '1.3.0' });
     const update = message({ dismissible: false, frequency: 'every_open' });
-    await book.open(async () => [update], NOW);
+    await book.open(sends([update]), NOW);
     book.shown('msg-update', NOW);
     // Shown already, and once: still current. How often it shows isn't the question.
     expect(book.current('msg-update', NOW)).toEqual(update);
 
     // Changed on the admin site: the latest wording.
     const reworded = { ...update, title: 'Update Sattle today', dismissible: true };
-    expect(await book.refresh(async () => [reworded])).toBe(true);
+    expect(await book.refresh(sends([reworded]))).toBe(true);
     expect(book.current('msg-update', NOW)).toEqual(reworded);
 
     // Its time runs out while it's up.
-    await book.refresh(async () => [{ ...update, endsAt: new Date(NOW + 60_000).toISOString() }]);
+    await book.refresh(sends([{ ...update, endsAt: new Date(NOW + 60_000).toISOString() }]));
     expect(book.current('msg-update', NOW)).toBeDefined();
     expect(book.current('msg-update', NOW + 60_000)).toBeUndefined();
 
     // The server can't be asked: the last list stands, and so does what's up.
-    await book.refresh(async () => [update]);
+    await book.refresh(sends([update]));
     expect(await book.refresh(offline)).toBe(false);
     expect(book.current('msg-update', NOW)).toEqual(update);
 
     // Paused, deleted, or changed to be for other versions: the server stops sending it.
-    await book.refresh(async () => []);
+    await book.refresh(sends([]));
     expect(book.current('msg-update', NOW)).toBeUndefined();
   });
 
   it('starts over from a store that has nothing usable in it', async () => {
     const book = new MessageBook(memory('not json'), { platform: 'android', version: '1.3.0' });
-    expect((await book.open(async () => [message()], NOW)).popup?.id).toBe('msg-update');
+    expect((await book.open(sends([message()]), NOW)).popup?.id).toBe('msg-update');
+  });
+});
+
+describe('the donate link', () => {
+  const phone = { platform: 'android', version: '1.3.0' } as const;
+
+  it('is the last one sent, kept for the next launch and for offline, and gone once it’s no longer sent', async () => {
+    const store = memory();
+    const book = new MessageBook(store, phone);
+    expect(book.donateUrl).toBeUndefined();
+    await book.open(sends([], 'https://example.com/give'), NOW);
+    expect(book.donateUrl).toBe('https://example.com/give');
+
+    // The next launch has it before the server is asked, and when it can't be.
+    const again = new MessageBook(store, phone);
+    expect(again.donateUrl).toBe('https://example.com/give');
+    await again.open(offline, NOW + 1);
+    expect(again.donateUrl).toBe('https://example.com/give');
+
+    await again.open(sends([]), NOW + 2);
+    expect(again.donateUrl).toBeUndefined();
+    expect(new MessageBook(store, phone).donateUrl).toBeUndefined();
+  });
+
+  it('isn’t lost to a message being shown or tapped', async () => {
+    const store = memory();
+    const book = new MessageBook(store, phone);
+    await book.open(sends([message()], 'https://example.com/give'), NOW);
+    book.shown('msg-update', NOW);
+    book.tapped('msg-update', NOW);
+    expect(new MessageBook(store, phone).donateUrl).toBe('https://example.com/give');
   });
 });
 
@@ -144,6 +178,8 @@ describe('what is kept', () => {
   it('reads back what was written, and nothing from garbage', () => {
     const saved = { messages: [message()], seen: { 'msg-update': { shows: 1, versions: ['1.3.0'], lastShownAt: NOW } } };
     expect(parseSaved(serializeSaved(saved))).toEqual(saved);
+    expect(parseSaved(serializeSaved({ ...saved, donateUrl: 'https://example.com/give' })).donateUrl).toBe('https://example.com/give');
+    expect(parseSaved('{"messages":[],"seen":{},"donateUrl":7}').donateUrl).toBeUndefined();
     expect(parseSaved(null)).toEqual({ messages: [], seen: {} });
     expect(parseSaved('{"messages":"no"}')).toEqual({ messages: [], seen: {} });
   });
@@ -168,8 +204,11 @@ describe('fetchMessages', () => {
       asked = url;
       return new Response(JSON.stringify({ messages: [message()] }), { status: 200 });
     }) as unknown as typeof fetch;
-    expect(await fetchMessages('https://api.example', { platform: 'android', version: '1.3.0' }, ok)).toHaveLength(1);
+    expect(await fetchMessages('https://api.example', { platform: 'android', version: '1.3.0' }, ok)).toEqual({ messages: [message()] });
     expect(asked).toBe('https://api.example/messages?platform=android&version=1.3.0');
+
+    const donating = (async () => new Response('{"messages":[],"donateUrl":"https://example.com/give"}', { status: 200 })) as unknown as typeof fetch;
+    expect(await fetchMessages('https://api.example', { platform: 'web' }, donating)).toEqual({ messages: [], donateUrl: 'https://example.com/give' });
 
     // Signed in, it says who's asking, for what's been answered to them. Signed out, it says nothing.
     const said: (HeadersInit | undefined)[] = [];

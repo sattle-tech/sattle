@@ -7,10 +7,12 @@
  * their times (showsFor); how often each shows, and only once someone is in
  * the app, is the app's business. Someone signed in is also sent what they've
  * been answered to something they reported and haven't closed yet
- * (feedback.ts), which nobody else is.
+ * (feedback.ts), which nobody else is. The link for the app's Donate row
+ * (donate.ts in @sattle/core) comes with them, to the apps that show it.
  *
  * /admin/messages is the admin site's: list, make, change and delete them.
- * It needs ADMIN_TOKEN (adminOnly in middleware.ts).
+ * So is /admin/donate, which reads and sets the donate link. They need
+ * ADMIN_TOKEN (adminOnly in middleware.ts).
  */
 
 import { Hono } from 'hono';
@@ -23,10 +25,12 @@ import {
   MESSAGE_STYLES,
   SattleError,
   compareVersions,
+  donateUrlFor,
   parseVersion,
   replyMessage,
   showsFor,
   toMessageView,
+  type DonateLink,
   type MessageInput,
 } from '@sattle/core';
 
@@ -102,6 +106,16 @@ export const MessageBody = z
     ...(versions?.length ? { versions } : {}),
   }));
 
+/** The donate link: a web page, or empty for none. Shown by no app at all is fine too: it's kept for later. */
+const DonateBody = z.object({
+  url: z
+    .string()
+    .trim()
+    .max(MESSAGE_LIMITS.url)
+    .refine((u) => u === '' || (/^https?:\/\//i.test(u) && URL.canParse(u)), 'expected a link starting with https:// or http://'),
+  platforms: z.array(z.enum(MESSAGE_PLATFORMS)).transform((p) => [...new Set(p)]),
+}) satisfies z.ZodType<DonateLink>;
+
 const Audience = z.object({
   platform: z.enum(MESSAGE_PLATFORMS),
   version: z.string().trim().max(MESSAGE_LIMITS.version).optional(),
@@ -111,9 +125,10 @@ export function messageRoutes({ repo, feedback }: Pick<Ctx, 'repo' | 'feedback'>
   const r = new Hono<AppEnv>();
 
   /**
-   * Public. `{ messages }`: the live ones for this platform and version now, newest first. With a
+   * Public. `{ messages, donateUrl? }`: the live ones for this platform and version now, newest first. With a
    * bearer token for a live account, the replies waiting for that account come before them. A token
-   * the server doesn't know gets what anyone does.
+   * the server doesn't know gets what anyone does. `donateUrl` is there only when this platform's app
+   * has a donate link to show.
    */
   r.get('/messages', (c) => {
     const audience = parse(Audience, { platform: c.req.query('platform'), version: c.req.query('version') || undefined });
@@ -124,7 +139,8 @@ export function messageRoutes({ repo, feedback }: Pick<Ctx, 'repo' | 'feedback'>
     const header = c.req.header('authorization');
     const user = header?.startsWith('Bearer ') ? repo.userByToken(header.slice(7)) : undefined;
     const replies = user ? feedback.unseen(user.id).map(({ report, reply }) => replyMessage(report, reply)) : [];
-    return c.json({ messages: [...replies, ...shown.map(toMessageView)] });
+    const donateUrl = donateUrlFor(messages.donate(), audience.platform);
+    return c.json({ messages: [...replies, ...shown.map(toMessageView)], ...(donateUrl ? { donateUrl } : {}) });
   });
 
   /** Every message, newest first, live or not. */
@@ -143,6 +159,12 @@ export function messageRoutes({ repo, feedback }: Pick<Ctx, 'repo' | 'feedback'>
     if (!messages.remove(c.req.param('id'))) throw new SattleError('not_found', 'That message doesn’t exist.');
     return c.json({ ok: true });
   });
+
+  /** The link for the app's Donate row, and which apps show it. */
+  r.get('/admin/donate', (c) => c.json(messages.donate()));
+
+  /** Sets both. An empty `url` takes the row away everywhere. */
+  r.put('/admin/donate', async (c) => c.json(messages.setDonate(parse(DonateBody, await c.req.json()))));
 
   return r;
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { AppMessage, AppMessageView, MessageInput } from '@sattle/core';
+import type { AppMessage, AppMessageView, DonateLink, MessageInput } from '@sattle/core';
 
 import { createApp } from './app';
 import { openDb } from './db';
@@ -138,5 +138,54 @@ describe('GET /messages', () => {
     const res = await call('GET', '/messages?platform=ios&version=1.0.0', undefined, null);
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('no-store');
+  });
+});
+
+describe('the donate link', () => {
+  const LINK: DonateLink = { url: 'https://example.com/give', platforms: ['android', 'web'] };
+
+  it('is the admin site’s to read and set, and there’s none until it does', async () => {
+    const { call } = setup();
+    expect((await call('GET', '/admin/donate')).body).toEqual({ url: '', platforms: ['android', 'web'] });
+    const set = await call('PUT', '/admin/donate', LINK);
+    expect(set).toMatchObject({ status: 200, body: LINK });
+    expect((await call('GET', '/admin/donate')).body).toEqual(LINK);
+    // Set again: the latest one, not a second.
+    await call('PUT', '/admin/donate', { url: '  https://example.com/new ', platforms: ['ios', 'ios'] });
+    expect((await call('GET', '/admin/donate')).body).toEqual({ url: 'https://example.com/new', platforms: ['ios'] });
+
+    expect((await call('PUT', '/admin/donate', LINK, null)).status).toBe(401);
+    expect((await call('GET', '/admin/donate', undefined, 'b'.repeat(64))).status).toBe(401);
+    expect((await setup({ adminToken: '' }).call('GET', '/admin/donate')).status).toBe(404);
+  });
+
+  it('comes with the messages, on the platforms that show it, until it’s taken away', async () => {
+    const { call, make, shown } = setup();
+    // Not there at all, rather than empty, for an app that has none to show.
+    expect(await shown('platform=android&version=1.0.0')).toEqual({ messages: [] });
+    await call('PUT', '/admin/donate', LINK);
+    const update = await make();
+    const android = (await shown('platform=android&version=1.0.0')) as { messages: AppMessageView[]; donateUrl?: string };
+    expect(android.donateUrl).toBe(LINK.url);
+    expect(android.messages.map((m) => m.id)).toEqual([update.id]);
+    expect(await shown('platform=web')).toEqual({ messages: [], donateUrl: LINK.url });
+    expect(await shown('platform=ios&version=1.0.0')).toEqual({ messages: [] });
+
+    await call('PUT', '/admin/donate', { ...LINK, platforms: [] });
+    expect(await shown('platform=web')).toEqual({ messages: [] });
+    await call('PUT', '/admin/donate', { ...LINK, url: '' });
+    expect(await shown('platform=web')).toEqual({ messages: [] });
+    // The platforms stay ticked for the next link.
+    expect((await call('GET', '/admin/donate')).body).toEqual({ url: '', platforms: LINK.platforms });
+  });
+
+  it('is a web page, never anything else', async () => {
+    const { call } = setup();
+    for (const url of ['example.com/give', 'javascript:alert(1)', 'https://', 'upi://pay?pa=a@b', `https://example.com/${'a'.repeat(500)}`]) {
+      expect((await call('PUT', '/admin/donate', { ...LINK, url })).status, url).toBe(400);
+    }
+    expect((await call('PUT', '/admin/donate', { ...LINK, platforms: ['windows'] })).status).toBe(400);
+    expect((await call('PUT', '/admin/donate', { url: LINK.url })).status).toBe(400);
+    expect((await call('GET', '/admin/donate')).body).toEqual({ url: '', platforms: ['android', 'web'] });
   });
 });

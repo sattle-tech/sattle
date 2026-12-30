@@ -41,6 +41,9 @@
  * same way, as a popup for them alone, at each open until it's closed. Closing
  * it tells the server, which is how the admin site knows it was seen.
  *
+ * The link for Account's Donate row comes from the same ask, so it's here too
+ * (useDonateUrl): the last one sent, until the latest is in.
+ *
  * Shown, tapped and closed go to the usage record ("message shown" and so
  * on, with the message's id), which is how the admin site counts them.
  */
@@ -112,6 +115,10 @@ const PopupUp = createContext(false);
 /** Whether one of the admin site's popups is over the app. */
 export const useMessageUp = () => useContext(PopupUp);
 
+const DonateUrl = createContext<string | undefined>(undefined);
+/** The link for Account's Donate row, while the admin site has one set for this platform. */
+export const useDonateUrl = () => useContext(DonateUrl);
+
 export function MessageHost({ children, held = false }: { children: React.ReactNode; held?: boolean }) {
   const insets = useSafeAreaInsets();
   const client = useClient();
@@ -122,6 +129,8 @@ export function MessageHost({ children, held = false }: { children: React.ReactN
   // What's due, kept while `held`, and on screen otherwise.
   const [popupDue, setPopup] = useState<AppMessageView | null>(null);
   const [bannerDue, setBanner] = useState<AppMessageView | null>(null);
+  // The demo has no server to be sent one by.
+  const [donateUrl, setDonateUrl] = useState(() => (isMock() ? undefined : theBook().donateUrl));
   const popup = held ? null : popupDue;
   const banner = held ? null : bannerDue;
 
@@ -139,6 +148,7 @@ export function MessageHost({ children, held = false }: { children: React.ReactN
           // another. Unless the admin site has taken it back since, and then what's due takes its place.
           setPopup((up) => stillUp(up) ?? due.popup ?? null);
           setBanner((up) => stillUp(up) ?? due.banner ?? null);
+          setDonateUrl(theBook().donateUrl);
           for (const id of theBook().closedReplies()) clientNow.current.sawReply(id).catch(() => {});
         });
     };
@@ -229,7 +239,9 @@ export function MessageHost({ children, held = false }: { children: React.ReactN
         )}
         <SafeAreaInsetsContext.Provider value={banner ? { ...insets, top: 0 } : insets}>
           <PopupUp.Provider value={covered}>
-            <View style={{ flex: 1 }}>{children}</View>
+            <DonateUrl.Provider value={donateUrl}>
+              <View style={{ flex: 1 }}>{children}</View>
+            </DonateUrl.Provider>
           </PopupUp.Provider>
         </SafeAreaInsetsContext.Provider>
       </View>

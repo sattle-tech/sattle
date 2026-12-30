@@ -61,7 +61,7 @@ describe('migrations', () => {
     const names = (kind: 'analytics' | 'messages') =>
       (openDb(':memory:', kind).prepare('SELECT name FROM schema_migrations ORDER BY name').all() as { name: string }[]).map((r) => r.name);
     expect(names('analytics')).toEqual(['001_events.sql']);
-    expect(names('messages')).toEqual(['001_messages.sql']);
+    expect(names('messages')).toEqual(['001_messages.sql', '002_settings.sql']);
   });
 
   it('030 drops the usage log from the core database, and leaves every group, spend and payment', () => {

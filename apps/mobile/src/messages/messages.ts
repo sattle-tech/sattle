@@ -17,6 +17,9 @@
  * only fresh from the server and never kept on the device, where the next
  * account to sign in would find them.
  *
+ * The link for Account's Donate row (donate.ts in @sattle/core) comes with
+ * the list and is kept with it, so the row is there offline too.
+ *
  * Nothing here imports React Native, so it runs under vitest.
  */
 
@@ -30,10 +33,15 @@ import {
   type MessageSeen,
 } from '@sattle/core';
 
-/** What's kept between launches. */
-export interface SavedMessages {
-  /** The last list the server sent. */
+/** What the server sends at an open. */
+export interface SentMessages {
   messages: AppMessageView[];
+  /** The link for Account's Donate row. Left out when this app has none to show. */
+  donateUrl?: string;
+}
+
+/** What's kept between launches: the last the server sent, and what this device has made of it. */
+export interface SavedMessages extends SentMessages {
   /** What each message, by id, has done on this device. */
   seen: Record<string, MessageSeen>;
 }
@@ -46,6 +54,8 @@ const SEEN_KEPT = 200;
 /** How long an open waits for the server before going by what it has. */
 export const FETCH_TIMEOUT_MS = 5000;
 
+const donateUrlIn = ({ donateUrl }: Partial<SentMessages>) => (typeof donateUrl === 'string' && donateUrl ? { donateUrl } : {});
+
 export function parseSaved(raw: string | null): SavedMessages {
   if (!raw) return EMPTY;
   try {
@@ -53,6 +63,7 @@ export function parseSaved(raw: string | null): SavedMessages {
     return {
       messages: Array.isArray(saved.messages) ? saved.messages : [],
       seen: saved.seen && typeof saved.seen === 'object' ? saved.seen : {},
+      ...donateUrlIn(saved),
     };
   } catch {
     return EMPTY;
@@ -60,13 +71,13 @@ export function parseSaved(raw: string | null): SavedMessages {
 }
 
 /** Keeps the records of the messages still sent, and of the most recently shown of the rest. */
-export function serializeSaved({ messages, seen }: SavedMessages): string {
+export function serializeSaved({ messages, seen, donateUrl }: SavedMessages): string {
   const current = new Set(messages.map((m) => m.id));
   const forAnyone = messages.filter((m) => !m.replyTo);
   const kept = Object.entries(seen)
     .sort(([a, x], [b, y]) => Number(current.has(b)) - Number(current.has(a)) || (y.lastShownAt ?? 0) - (x.lastShownAt ?? 0))
     .slice(0, SEEN_KEPT);
-  return JSON.stringify({ messages: forAnyone, seen: Object.fromEntries(kept) });
+  return JSON.stringify({ messages: forAnyone, seen: Object.fromEntries(kept), donateUrl });
 }
 
 /** What the server has for this app now, and with an account's token, for that account. Throws when it can't be asked. */
@@ -75,7 +86,7 @@ export async function fetchMessages(
   { platform, version }: Pick<MessageAudience, 'platform' | 'version'>,
   fetchImpl: typeof fetch = fetch,
   token: string | null = null
-): Promise<AppMessageView[]> {
+): Promise<SentMessages> {
   const query = new URLSearchParams({ platform, ...(version ? { version } : {}) });
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
@@ -85,8 +96,8 @@ export async function fetchMessages(
       ...(token ? { headers: { authorization: `Bearer ${token}` } } : {}),
     });
     if (!res.ok) throw new Error(`messages: ${res.status}`);
-    const body = (await res.json()) as { messages?: AppMessageView[] };
-    return Array.isArray(body.messages) ? body.messages : [];
+    const body = (await res.json()) as Partial<SentMessages>;
+    return { messages: Array.isArray(body.messages) ? body.messages : [], ...donateUrlIn(body) };
   } finally {
     clearTimeout(timer);
   }
@@ -117,11 +128,11 @@ export class MessageBook {
    * asked (offline, or it's down): the last list stands, but for replies,
    * which may be another account's by now.
    */
-  async refresh(fetchList: () => Promise<AppMessageView[]>): Promise<boolean> {
+  async refresh(fetchList: () => Promise<SentMessages>): Promise<boolean> {
     try {
-      const messages = await fetchList();
+      const { messages, donateUrl } = await fetchList();
       // Put together after the wait, not before: what was shown or tapped while it was out stays.
-      this.saved = { ...this.saved, messages };
+      this.saved = { ...this.saved, messages, donateUrl };
       this.write();
       return true;
     } catch {
@@ -132,7 +143,7 @@ export class MessageBook {
 
   /** At an open: the latest list, if the server could be asked, and what's due from it. */
   async open(
-    fetchList: () => Promise<AppMessageView[]>,
+    fetchList: () => Promise<SentMessages>,
     now = Date.now()
   ): Promise<{ popup?: AppMessageView; banner?: AppMessageView }> {
     // Whether or not it could be asked: the last list is checked against now and this version below.
@@ -148,6 +159,11 @@ export class MessageBook {
   current(id: string, now = Date.now()): AppMessageView | undefined {
     const message = this.saved.messages.find((m) => m.id === id);
     return message && showsFor(message, { ...this.audience, now }) ? message : undefined;
+  }
+
+  /** The link for Account's Donate row, as last sent. */
+  get donateUrl(): string | undefined {
+    return this.saved.donateUrl;
   }
 
   /** It was put on screen. */

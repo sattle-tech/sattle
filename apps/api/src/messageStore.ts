@@ -2,10 +2,12 @@
  * The admin site's messages to everyone using the app, in messages.db (see
  * db.ts). A message is kept whole, as the JSON of its MessageInput: there
  * are only ever a few, so the app's are picked out in code (showsFor in
- * @sattle/core), and a field added later needs no migration.
+ * @sattle/core), and a field added later needs no migration. Beside them,
+ * the link for the app's Donate row (donate.ts in @sattle/core), which the
+ * admin site sets too.
  */
 
-import type { AppMessage, MessageInput } from '@sattle/core';
+import { NO_DONATE_LINK, type AppMessage, type DonateLink, type MessageInput } from '@sattle/core';
 
 import type { Db } from './db';
 import { newId, nowIso } from './repo';
@@ -28,6 +30,11 @@ export function messageStore(db: Db) {
     insert: db.prepare('INSERT INTO messages (id, message, created_at, updated_at) VALUES (?, ?, ?, ?)'),
     update: db.prepare('UPDATE messages SET message = ?, updated_at = ? WHERE id = ?'),
     remove: db.prepare('DELETE FROM messages WHERE id = ?'),
+    setting: db.prepare('SELECT value FROM settings WHERE name = ?'),
+    set: db.prepare(
+      `INSERT INTO settings (name, value, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+    ),
   };
   return {
     /** Newest first. */
@@ -49,5 +56,14 @@ export function messageStore(db: Db) {
     },
     /** Whether there was one to remove. */
     remove: (id: string) => Number(q.remove.run(id).changes) > 0,
+    /** The link for the app's Donate row, and which apps show it. */
+    donate(): DonateLink {
+      const r = q.setting.get('donate') as { value: string } | undefined;
+      return r ? (JSON.parse(r.value) as DonateLink) : NO_DONATE_LINK;
+    },
+    setDonate(link: DonateLink): DonateLink {
+      q.set.run('donate', JSON.stringify(link), nowIso());
+      return link;
+    },
   };
 }

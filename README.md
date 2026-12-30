@@ -62,7 +62,7 @@ npm run db:reset -w @sattle/api   # wipe the API database; it reseeds on next st
 | `ANALYTICS_DATABASE_PATH` | `data/analytics.db` | SQLite file for how the app is used. See [Usage statistics](#usage-statistics) |
 | `MESSAGES_DATABASE_PATH` | `data/messages.db` | SQLite file for the admin site's messages. See [Messages](#messages) |
 | `FEEDBACK_DATABASE_PATH` | `data/feedback.db` | SQLite file for the bugs and feedback people send, with their screenshots. See [Feedback](#feedback) |
-| `ADMIN_TOKEN` | unset | what the admin site sends to `/admin/messages` and `/admin/feedback`. Unset, or under 32 characters, and those routes aren't there. `openssl rand -hex 32` |
+| `ADMIN_TOKEN` | unset | what the admin site sends to `/admin/messages`, `/admin/donate` and `/admin/feedback`. Unset, or under 32 characters, and those routes aren't there. `openssl rand -hex 32` |
 | `SEED` | `false` | `true` loads the demo fixtures into an empty database. Leave unset in production |
 | `DEMO_USER_ID` | `u-yash` | requests without a bearer token act as this user. **Dev only** |
 | `CORS_ORIGIN` | `http://localhost:8081` | comma-separated, `*` when empty |
@@ -93,6 +93,7 @@ packages/core/src/           @sattle/core: pure, no I/O, imported by both app an
   nostrLedger.ts             Reading a group's ledger back from Nostr events with its backup key. Imported as @sattle/core/nostrLedger, so only what reads it pulls in nostr-tools.
   analytics.ts               What the app reports of how it is used: the event and batch shapes, and the limits the server holds a batch to.
   messages.ts                The admin site's messages: who each is for (platforms, versions, times) and how often a device shows it.
+  donate.ts                  The link Account's Donate row opens, and which platforms show it.
   feedback.ts                Bugs and feedback from the app: the shapes, the limits, and a reply as the message the app puts up.
   fixtures.ts                Seed data covering all three member states.
   ledger.test.ts             Run before touching ledger.ts.
@@ -108,7 +109,7 @@ apps/api/src/                @sattle/api: Hono + node:sqlite
   app.ts                     Assembly: CORS, auth, errors, route modules.
   routes/                    One module per owner: groups, settlements, payLinks, groupLinks, joining, wallet, ledger, history, upi, analytics, sync, messages, feedback.
   middleware.ts              Auth (with the public /s/, /g/, /join/, /analytics/ and /messages prefixes), idempotency, and the request log.
-  messageStore.ts            The admin site's messages, in messages.db.
+  messageStore.ts            The admin site's messages and its donate link, in messages.db.
   feedbackStore.ts           Bugs, feedback, their screenshots and the replies, in feedback.db.
   settlementRules.ts         Debt cap and in-progress checks every settle route shares.
   groupRules.ts              Who may change or remove what: expenses, members, groups, accounts.
@@ -650,6 +651,14 @@ The admin site (`sattle-tech/Admin-portal`) can put a message in front of everyo
 `GET /messages?platform=android&version=1.4.0` is public, and the app asks at each open for the live ones meant for it now. They're shown only once someone is in the app: never on the welcome screen, signing in, the UPI step or the first-launch tour, and not while the launch's own "How should people pay you?" is up or may yet come up, so nothing goes up only to be taken down for it. What each has done on the device stays on the device (`apps/mobile/src/messages`), with the last list, which an open goes by when the server can't be reached, checked again there against the time and the app's version. Shown, tapped and closed go to the usage record as `message shown`, `message tapped` and `message closed`, with the message's id, which is how the admin site counts them.
 
 `/admin/messages` (`GET`, `POST`, `PUT /:id`, `DELETE /:id`) is the admin site's, with `ADMIN_TOKEN` as a bearer token. The site sends it from its server, never a browser. Without `ADMIN_TOKEN`, or with one under 32 characters (the server warns), the routes aren't there. The API is on the open internet, so nginx can also refuse `/admin/` from anywhere but the VM itself: the admin site calls `http://127.0.0.1:3100`.
+
+### Donate
+
+**Account** has a **Donate** row that opens a link set on the admin site, under Donate. It's kept in `messages.db` beside the messages (`donate.ts` in `@sattle/core`) and comes with them in `GET /messages`, as `donateUrl`, so a change reaches each app the next time it's opened, with nothing to release. With no link, or on a platform that isn't ticked, the row isn't there.
+
+The platforms are separate because the stores differ. Google Play allows a link to a donation page as long as giving unlocks nothing in the app. Apple clearly allows one only on the US App Store, so the iPhone app doesn't show it until it's ticked.
+
+`/admin/donate` (`GET`, and `PUT` with `{ url, platforms }`) is the admin site's, with `ADMIN_TOKEN`. An empty `url` takes the row away everywhere.
 
 ### Feedback
 

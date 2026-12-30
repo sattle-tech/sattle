@@ -1,22 +1,23 @@
 /**
  * The admin site's messages, in the web app: a popup or a banner when the
  * app opens, once someone is in it, for the platforms, versions and times it
- * was given, as often as it was meant to show. A message goes to everyone
- * using the app, so this file runs alone, after the rest
- * (playwright.config.ts), one test at a time, and each leaves no message
- * behind.
+ * was given, as often as it was meant to show. And the link it sets for
+ * Account's Donate row. Both go to everyone using the app, so this file runs
+ * alone, after the rest (playwright.config.ts), one test at a time, and each
+ * leaves neither behind.
  */
 
 import type { Page } from '@playwright/test';
 
-import { button, makeAccount, openGroup } from '../src/actions';
+import { button, makeAccount, openGroup, tab } from '../src/actions';
 import { expect, test } from '../src/fixtures';
-import { changeMessage, clearMessages, makeMessage } from '../src/messages.helpers';
+import { changeMessage, clearDonate, clearMessages, makeMessage, setDonate } from '../src/messages.helpers';
 
 test.describe.configure({ mode: 'serial' });
 
 test.afterEach(async ({ api }) => {
   await clearMessages(api);
+  await clearDonate(api);
 });
 
 const popup = (page: Page) => page.getByRole('alert');
@@ -285,5 +286,55 @@ test.describe('a message from the admin site', () => {
     await button(popup(page), 'Later').click();
     await page.reload();
     await expect(popup(page).getByText('Second')).toBeVisible();
+  });
+});
+
+test.describe('Donate, in Account', () => {
+  const GIVE = 'https://example.com/give';
+  const donate = (page: Page) => page.getByRole('link', { name: 'Donate' });
+
+  test('opens the link the admin site has set, in a tab of its own', async ({ api, person }) => {
+    await setDonate(api, { url: GIVE, platforms: ['web'] });
+    const { page } = await person('Yash');
+    await page.context().route('https://example.com/**', (route) => route.fulfill({ contentType: 'text/html', body: 'Thank you' }));
+    await tab(page, 'Account');
+    const [opened] = await Promise.all([page.waitForEvent('popup'), donate(page).click()]);
+    await expect(opened).toHaveURL(GIVE);
+    await expect(donate(page)).toBeVisible();
+  });
+
+  test('isn’t there with no link, or where it isn’t meant to show', async ({ api, person }) => {
+    const { page } = await person('Yash');
+    const asked = () => page.waitForResponse((r) => new URL(r.url()).pathname === '/messages');
+    const reopen = async () => {
+      await Promise.all([asked(), page.reload()]);
+      await tab(page, 'Account');
+      await expect(page.getByRole('link', { name: 'Privacy policy' })).toBeVisible();
+    };
+    await reopen();
+    await expect(donate(page)).toHaveCount(0);
+
+    await setDonate(api, { url: GIVE, platforms: ['android', 'ios'] });
+    await reopen();
+    await expect(donate(page)).toHaveCount(0);
+
+    // Set, and then taken away: each at the next open.
+    await setDonate(api, { url: GIVE, platforms: ['web'] });
+    await reopen();
+    await expect(donate(page)).toBeVisible();
+    await setDonate(api, { url: '', platforms: ['web'] });
+    await reopen();
+    await expect(donate(page)).toHaveCount(0);
+  });
+
+  test('is still there offline, from the last open', async ({ api, person }) => {
+    await setDonate(api, { url: GIVE, platforms: ['web'] });
+    const { page } = await person('Yash');
+    await tab(page, 'Account');
+    await expect(donate(page)).toBeVisible();
+    await page.route((url) => url.pathname === '/messages', (route) => route.abort());
+    await page.reload();
+    await tab(page, 'Account');
+    await expect(donate(page)).toBeVisible();
   });
 });

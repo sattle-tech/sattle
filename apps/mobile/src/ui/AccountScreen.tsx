@@ -13,6 +13,8 @@
  *                 has a key linked already
  *   About         the FAQ, what you're trusting, the privacy policy
  *   Feedback      report a bug, or send feedback, and what came back
+ *   Donate        on its own, opening the link the admin site has set. Not
+ *                 there without one
  *   Delete account, last, on its own
  *
  * Nothing on it is long: what each thing means is on its page, and how it
@@ -26,6 +28,7 @@ import type { PayWays } from '@sattle/core';
 import { analytics } from '../analytics/analytics';
 import { useScreenView } from '../analytics/useScreenView';
 import { useFirstLoad, useViewPart } from '../data/useAppData';
+import { useDonateUrl } from '../messages/MessageHost';
 import { showsNostr } from '../prefs/currencyPrefs';
 import { useCurrencyPrefs } from '../prefs/useCurrencyPrefs';
 import { isMock, useWallet } from '../react/SattleProvider';
@@ -34,7 +37,7 @@ import { APP_URL } from '../react/useSettleFlow';
 import { homeWidgets } from '../widgets/homeWidgets';
 import { AppearancePicker, PAGE_TITLES, useGetPaid, type AccountPage } from './AccountPages';
 import { currencyName } from './CurrencyPicker';
-import { Avatar, Card, Divider, ErrorState, Glyph, Loading, Screen, SectionLabel } from './primitives';
+import { Avatar, Card, Divider, ErrorState, Glyph, Loading, Screen, SectionLabel, type GlyphName } from './primitives';
 import { makeStyles, space, type, useColors } from './theme';
 
 export interface AccountScreenProps {
@@ -55,6 +58,7 @@ export function AccountScreen({ onOpen, onOpenFaq }: AccountScreenProps) {
   const { connection, receiveAt, upi, show, ways } = useGetPaid();
   // The demo's in-app wallet holds sats, so it goes with Lightning.
   const demoWallet = wallet.isAvailable && ways.lightning;
+  const donateUrl = useDonateUrl();
   const nostr = !isMock() && Boolean(user) && (showsNostr(prefs) || Boolean(user?.npub));
   const row = (page: AccountPage, value?: string) => (
     <Row key={page} label={PAGE_TITLES[page]} value={value} onPress={() => onOpen(page)} />
@@ -122,6 +126,12 @@ export function AccountScreen({ onOpen, onOpenFaq }: AccountScreenProps) {
         </Group>
       )}
 
+      {donateUrl && (
+        <Card style={{ padding: 0 }}>
+          <Row label="Donate" icon="heart" external onPress={() => Linking.openURL(donateUrl).catch(() => {})} />
+        </Card>
+      )}
+
       {user && (
         <Card style={{ padding: 0 }}>
           <Row label={PAGE_TITLES.delete} danger onPress={() => onOpen('delete')} />
@@ -152,15 +162,17 @@ function Group({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
-/** One setting: its name, where it stands, and a chevron to its page (an arrow out, for a link). */
+/** One setting: its name, where it stands, and a chevron to its page (an arrow out, for a link). `icon` goes before the name. */
 function Row({
   label,
+  icon,
   value,
   onPress,
   danger,
   external,
 }: {
   label: string;
+  icon?: GlyphName;
   value?: string;
   onPress: () => void;
   danger?: boolean;
@@ -178,6 +190,7 @@ function Row({
       accessibilityLabel={value ? `${label}, ${value}` : label}
       style={({ pressed }) => [s.row, pressed && { backgroundColor: color.surfaceSunken }]}
     >
+      {icon && <Glyph name={icon} ink={color.accent} size={20} />}
       <Text style={[s.rowLabel, danger && { color: color.danger }]}>{label}</Text>
       {/* Takes the space between, so the chevron sits at the end with or without a value. */}
       <Text style={s.rowValue} numberOfLines={1}>

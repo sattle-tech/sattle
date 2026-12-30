@@ -603,6 +603,7 @@ const GLYPHS = {
   photo:
     'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM8.5 8a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3M21 15.5l-5-5L6.5 20',
   file: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h6',
+  heart: 'M12 20.5C7 16.5 3 13 3 8.8A4.8 4.8 0 0 1 12 6.6A4.8 4.8 0 0 1 21 8.8C21 13 17 16.5 12 20.5z',
   torch: 'M13 2.5L5 13.5h6l-1 8 8-11h-6z',
   // A keyboard, and an arrow down under it.
   keyboardDown:

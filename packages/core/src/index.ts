@@ -16,5 +16,6 @@ export * from './upi';
 export * from './nostrAuth';
 export * from './analytics';
 export * from './messages';
+export * from './donate';
 export * from './feedback';
 export * as fixtures from './fixtures';
