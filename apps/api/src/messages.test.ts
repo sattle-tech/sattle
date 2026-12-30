@@ -179,9 +179,9 @@ describe('the donate link', () => {
     expect((await call('GET', '/admin/donate')).body).toEqual({ url: '', platforms: LINK.platforms });
   });
 
-  it('is a web page, never anything else', async () => {
+  it('is an https page, never anything else', async () => {
     const { call } = setup();
-    for (const url of ['example.com/give', 'javascript:alert(1)', 'https://', 'upi://pay?pa=a@b', `https://example.com/${'a'.repeat(500)}`]) {
+    for (const url of ['example.com/give', 'http://example.com/give', 'javascript:alert(1)', 'https://', 'upi://pay?pa=a@b', `https://example.com/${'a'.repeat(500)}`]) {
       expect((await call('PUT', '/admin/donate', { ...LINK, url })).status, url).toBe(400);
     }
     expect((await call('PUT', '/admin/donate', { ...LINK, platforms: ['windows'] })).status).toBe(400);

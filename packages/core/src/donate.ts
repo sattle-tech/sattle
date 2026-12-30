@@ -13,7 +13,7 @@
 import type { MessagePlatform } from './messages';
 
 export interface DonateLink {
-  /** http or https. Empty while there's none, and then no app shows the row. */
+  /** https only. Empty while there's none, and then no app shows the row. */
   url: string;
   /** Which apps show it. */
   platforms: MessagePlatform[];

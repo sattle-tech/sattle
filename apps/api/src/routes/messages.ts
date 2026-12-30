@@ -106,13 +106,16 @@ export const MessageBody = z
     ...(versions?.length ? { versions } : {}),
   }));
 
-/** The donate link: a web page, or empty for none. Shown by no app at all is fine too: it's kept for later. */
+/**
+ * The donate link: a web page, or empty for none. https only, since it's where people pay. Shown by no app at
+ * all is fine too: it's kept for later.
+ */
 const DonateBody = z.object({
   url: z
     .string()
     .trim()
-    .max(MESSAGE_LIMITS.url)
-    .refine((u) => u === '' || (/^https?:\/\//i.test(u) && URL.canParse(u)), 'expected a link starting with https:// or http://'),
+    .max(MESSAGE_LIMITS.url, `a link can be ${MESSAGE_LIMITS.url} characters at most`)
+    .refine((u) => u === '' || (/^https:\/\//i.test(u) && URL.canParse(u)), 'expected a link starting with https://'),
   platforms: z.array(z.enum(MESSAGE_PLATFORMS)).transform((p) => [...new Set(p)]),
 }) satisfies z.ZodType<DonateLink>;
 
