@@ -1,9 +1,10 @@
 /**
- * The pages under Account, one for each row there (AccountScreen): the ways
- * to get paid (UPI ID, Lightning wallet, Lightning address, and the demo's
- * in-app wallet), currencies, the sign-in key, Nostr, what you're trusting,
- * reporting a bug (FeedbackPage), how to reach us (ContactPage), and deleting the account. Each says as little as it can; how things
- * work is in the FAQ.
+ * The pages under Account, one for each row there (AccountScreen): your name,
+ * opened from the top of it, the ways to get paid (UPI ID, Lightning wallet,
+ * Lightning address, and the demo's in-app wallet), currencies, the sign-in
+ * key, Nostr, what you're trusting, reporting a bug (FeedbackPage), how to
+ * reach us (ContactPage), and deleting the account. Each says as little as it
+ * can; how things work is in the FAQ.
  *
  * Only the ways to get paid that go with the currencies they use are offered
  * (payWays): no Lightning for someone who chose rupees alone, no UPI for
@@ -64,6 +65,7 @@ import { type Appearance, makeStyles, radius, setAppearance, space, type, useApp
 import { WidgetsPage } from './WidgetsPage';
 
 export type AccountPage =
+  | 'name'
   | 'upi'
   | 'lightningWallet'
   | 'lightningAddress'
@@ -80,6 +82,7 @@ export type AccountPage =
 
 /** Each page's title, which is also the row that opens it. */
 export const PAGE_TITLES: Record<AccountPage, string> = {
+  name: 'Your name',
   upi: 'UPI ID',
   lightningWallet: 'Lightning wallet',
   lightningAddress: 'Lightning address',
@@ -109,6 +112,7 @@ export function AccountPageScreen({ page, onBack, onDeleted, onKeyReplaced }: Ac
   useScreenView(title);
   return (
     <Screen title={title} onBack={onBack}>
+      {page === 'name' && <YourName onSaved={onBack} />}
       {page === 'upi' && <UpiIdCard />}
       {page === 'lightningWallet' && <ConnectWallet />}
       {page === 'lightningAddress' && <ReceiveAtAddress />}
@@ -449,7 +453,7 @@ function UpiIdCard() {
               />
             )}
             {/* Before one is saved, shared links are on: that is where a new ID starts. */}
-            {upiId === null && <Text style={s.rowBody}>Shown to people who owe you, and on your group links.</Text>}
+            {upiId === null && <Text style={s.rowBody}>Shown to people who owe you, and on shared links.</Text>}
             <Button label={hasPhone ? 'Save anyway' : 'Save'} variant="primary" busy={busy} disabled={!input.trim()} onPress={save} />
             {editing && <Button label="Cancel" variant="quiet" onPress={() => setEditing(false)} />}
           </View>
@@ -467,29 +471,29 @@ function UpiIdCard() {
 
       {upiId && !editing && (
         <View>
-          <SectionLabel>On shared group links</SectionLabel>
+          <SectionLabel>On shared links</SectionLabel>
           <Card style={{ gap: space.md }}>
             {savedHasPhone && (
               <Warning
                 title="This UPI ID has a phone number in it"
                 body={
                   onLinks
-                    ? 'Anyone with one of your group links who pays you sees the number.'
-                    : 'Turn this on and anyone with one of your group links who pays you sees the number.'
+                    ? 'Anyone with a shared link who pays you sees the number.'
+                    : 'Turn this on and anyone with a shared link who pays you sees the number.'
                 }
               />
             )}
             <Text style={s.rowBody}>
               {onLinks
-                ? 'On. Anyone with one of your group links can pay you by UPI, and sees the ID.'
-                : 'Off. Paying from a group link can’t use UPI.'}
+                ? 'On. Anyone with a shared link can pay you by UPI, and sees the ID.'
+                : 'Off. Paying from a shared link can’t use UPI.'}
             </Text>
             <Button
               label={onLinks ? 'Turn off for shared links' : 'Let shared links show it'}
               busy={busy}
               onPress={() => run(() => client.setUpiOnGroupLinks(!onLinks))}
             />
-            <Text style={s.rowBody}>For all your groups. A group’s Manage can choose differently.</Text>
+            <Text style={s.rowBody}>For all your groups and friends. A group’s Manage can choose differently.</Text>
           </Card>
         </View>
       )}
@@ -686,6 +690,63 @@ function TrustPage() {
  * Ending the account. It can't be taken back and it reaches into every
  * group, so the page says what goes and what stays before the second tap.
  */
+/** What the account is called. The name they have in a group is the group's, and isn't changed by this. */
+function YourName({ onSaved }: { onSaved: () => void }) {
+  const color = useColors();
+  const s = useStyles();
+  const client = useClient();
+  const appData = useAppData();
+  const current = useViewPart((v) => v?.user.displayName) ?? '';
+  // Null until they type, so a name that arrives late still fills the field.
+  const [typed, setTyped] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const draft = typed ?? current;
+  const name = draft.trim();
+  const ready = Boolean(name) && name !== current;
+
+  const save = async () => {
+    if (!ready || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const user = await client.setMyName(name);
+      appData.known((v) => ({ ...v, user }));
+      void appData.sync();
+      onSaved();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Couldn’t save that. Try again.');
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card style={{ gap: space.md }}>
+      <TextInput
+        style={s.input}
+        value={draft}
+        onChangeText={(text) => {
+          setTyped(text);
+          setError(null);
+        }}
+        onSubmitEditing={save}
+        returnKeyType="done"
+        placeholder="Your name"
+        placeholderTextColor={color.inkFaint}
+        maxLength={40}
+        textContentType="name"
+        autoComplete="name"
+        autoCapitalize="words"
+        autoCorrect={false}
+        editable={!busy}
+        autoFocus
+      />
+      {error && <Text style={s.error}>{error}</Text>}
+      <Button label="Save" variant="primary" busy={busy} disabled={!ready} onPress={save} />
+    </Card>
+  );
+}
+
 function DeleteAccount({ onDeleted }: { onDeleted: () => void }) {
   const s = useStyles();
   const client = useClient();
@@ -871,7 +932,7 @@ export function TrustModel({ ways }: { ways: PayWays }) {
         <Divider />
         <Row
           title="Your group data"
-          body="Group names, people’s names, expenses and payments are stored on Sattle’s server. They are not end-to-end encrypted, so the people who run Sattle can read them. Everyone in a group sees everything in that group."
+          body="Group names, people’s names, expenses and payments are stored on Sattle’s server. They are not end-to-end encrypted, so the people who run Sattle can read them. Everyone in a group sees everything in that group. What you say about who is the same friend is stored there too, and nobody else in your groups sees it."
         />
         <Divider />
         <Row
@@ -879,7 +940,7 @@ export function TrustModel({ ways }: { ways: PayWays }) {
           body={`Anyone holding a group’s link sees every expense, every name and who owes whom. They can ${
             lightning || upi ? 'pay a debt, or mark it as paid' : 'mark a debt as paid'
           }, which counts at once; the person owed can undo it if it never arrived. They can’t change anything else. A pay link shows one debt: who owes whom, the group’s name, the amount and whether it’s paid.${
-            upi ? ' Your UPI ID is shown to people who owe you, and to anyone holding one of your groups’ links unless you turn that off.' : ''
+            upi ? ' Your UPI ID is shown to people who owe you, and to anyone holding a shared link unless you turn that off.' : ''
           } Neither link can be guessed, but both can be forwarded.`}
         />
         <Divider />

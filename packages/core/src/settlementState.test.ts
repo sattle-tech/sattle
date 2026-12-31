@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { canUndo, isInProgress, liveInvoiceFor } from './settlementState';
+import { canUndo, isInProgress, leftToRecord, liveInvoiceFor, paymentsFor } from './settlementState';
 import type { Member, Quote, Settlement, SettlementStatus } from './types';
 
 const quote = (expiresInMs: number): Quote => ({
@@ -94,5 +94,49 @@ describe('canUndo', () => {
     for (const status of ['confirmed', 'created', 'awaiting_payment', 'in_flight', 'failed', 'expired', 'undone'] as const) {
       expect([status, canUndo({ ...marked, status }, members, 'u-payee')]).toEqual([status, false]);
     }
+  });
+});
+
+describe('leftToRecord', () => {
+  const paid = { fromMemberId: 'm-om', toMemberId: 'm-aman', amount: 500 };
+  let n = 0;
+  const made = (over: Partial<Settlement> = {}): Settlement => ({
+    id: `s-${++n}`,
+    groupId: 'g',
+    fromMemberId: 'm-om',
+    toMemberId: 'm-aman',
+    amount: 500,
+    currency: 'INR',
+    rail: 'manual',
+    status: 'manually_confirmed',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    ...over,
+  });
+
+  it('is all of it, whatever was paid before', () => {
+    const before = [made(), made({ status: 'undone' })];
+    expect(leftToRecord(before, paid, paymentsFor(before, paid))).toEqual({ amount: 500, already: [] });
+  });
+
+  it('is what’s left once it has been marked settled meanwhile, and never less than nothing', () => {
+    const before = made();
+    const seen = paymentsFor([before], paid);
+    const part = made({ amount: 200 });
+    expect(leftToRecord([before, part], paid, seen)).toEqual({ amount: 300, already: [part] });
+    const more = made({ amount: 900 });
+    expect(leftToRecord([before, more], paid, seen)).toEqual({ amount: 0, already: [more] });
+  });
+
+  it('isn’t changed by what never counted, went another way, or was money of its own', () => {
+    const others = [
+      made({ status: 'undone' }),
+      made({ status: 'expired', rail: 'invoice' }),
+      made({ fromMemberId: 'm-aman', toMemberId: 'm-om' }),
+      made({ toMemberId: 'm-bob' }),
+      // By Lightning it reached them: they've been paid twice.
+      made({ status: 'confirmed', rail: 'invoice' }),
+    ];
+    expect(leftToRecord(others, paid, [])).toEqual({ amount: 500, already: [] });
   });
 });

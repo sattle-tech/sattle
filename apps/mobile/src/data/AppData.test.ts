@@ -312,6 +312,42 @@ describe('keeping current', () => {
     expect(t.syncs).toHaveLength(4);
   });
 
+  it('covers what was asked for less often only once its own time is up', async () => {
+    const t = await synced();
+    track(t.data);
+    // A friend's page: the groups the two share every few seconds, and everything now and then.
+    const shared = ['g-goa', 'g-flat'];
+    for (const id of shared) t.data.keepCurrent(4000, id);
+    const stop = t.data.keepCurrent(15_000);
+    /** What the next check asks for, answered as nothing new. */
+    const next = async () => {
+      const n = t.syncs.length;
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(t.syncs).toHaveLength(n + 1);
+      t.syncs[n]!.resolve({ version: 'v', unchanged: true });
+      await vi.advanceTimersByTimeAsync(0);
+      return t.syncs[n]!.groups;
+    };
+    const everything = undefined;
+    for (const asked of [shared, shared, shared, everything, shared, shared, shared, everything, shared]) {
+      expect(await next()).toEqual(asked);
+    }
+    // Each of the two was answered for, so opening its own screen now has nothing to catch up with.
+    expect(shared.map((id) => t.data.isFresh(2000, id))).toEqual([true, true]);
+    expect(t.data.isFresh(2000)).toBe(false);
+
+    // Back in front, it's all of it at once.
+    t.data.setActive(false);
+    t.data.setActive(true);
+    expect(t.syncs[t.syncs.length - 1]!.groups).toEqual(everything);
+    t.syncs[t.syncs.length - 1]!.resolve({ version: 'v', unchanged: true });
+    await vi.advanceTimersByTimeAsync(0);
+
+    // And once nobody asks for everything, only the two.
+    stop();
+    for (let i = 0; i < 5; i++) expect(await next()).toEqual(shared);
+  });
+
   it('waits longer after each failure, up to half a minute', async () => {
     const t = await synced();
     track(t.data);
@@ -1042,5 +1078,75 @@ describe('tokenFingerprint', () => {
     expect(tokenFingerprint('t-abc')).toBe(tokenFingerprint('t-abc'));
     expect(tokenFingerprint('t-abc')).not.toBe(tokenFingerprint('t-abd'));
     expect(tokenFingerprint('t-abc')).not.toContain('abc');
+  });
+});
+
+describe('a group made a moment ago, known only from the write that made it', () => {
+  const pair = (expenses: Expense[] = []): GroupSnapshot => ({
+    group: { ...group('g-pair', 'Riya & Om', ['p-riya', 'p-om']), createdAt: '2026-12-01T00:00:00.000Z' },
+    members: [member('p-riya', 'g-pair', 'Riya', riya.id), member('p-om', 'g-pair', 'Om', 'u-om')],
+    expenses,
+    settlements: [],
+    pendingJoins: [],
+    log: [],
+    changes: [],
+  });
+  const chai: ExpenseInput = { groupId: 'g-pair', description: 'Chai', amount: 200, paidByMemberId: 'p-riya', splitMode: 'equal', parts: [{ memberId: 'p-riya' }, { memberId: 'p-om' }] };
+  const put = (v: SyncView, s: GroupSnapshot): SyncView => (v.groups.some((g) => g.group.id === s.group.id) ? v : { ...v, groups: [s, ...v.groups] });
+
+  for (const [name, fail, state] of [
+    ['couldn’t get there', new SattleError('network', 'Lost.'), 'retry'],
+    ['the server refused', new SattleError('invalid_expense', 'No.'), 'refused'],
+  ] as const) {
+    it(`keeps an add there that ${name}, through a sync that left before the group was made`, async () => {
+      const t = await synced();
+      track(t.data);
+      const stale = t.data.sync();
+      t.data.known((v) => put(v, pair()), 'g-pair');
+      t.data.addExpense(chai);
+      expect(expensesOf(t.data, 'g-pair').map((e) => e.description)).toEqual(['Chai']);
+      await settle();
+      t.writes[0]!.reject(fail);
+      await settle();
+      t.syncs[1]!.resolve({ version: t.syncs[1]!.version!, unchanged: true });
+      expect(await stale).toBe(true);
+      expect(t.data.getChanges()).toMatchObject([{ kind: 'add', state: 'failed', error: { retry: state === 'retry' } }]);
+    });
+  }
+});
+
+describe('a field of the view that is not a group', () => {
+  it('survives the next changed answer, and changes when it is all that did', async () => {
+    const t = await synced({ ...world(), defaultGroupId: 'g-goa' });
+    track(t.data);
+    const next = t.data.sync();
+    t.syncs[1]!.resolve({ ...answer(world([goa([expense('Cab', 'g-goa', 200, 'm-om', ['m-riya', 'm-om'])]), flat()])), defaultGroupId: 'g-goa' } as SyncAnswer);
+    await next;
+    expect(t.data.getView()!.defaultGroupId).toBe('g-goa');
+    const again = t.data.sync();
+    t.syncs[2]!.resolve({ ...answer(world([goa([expense('Cab', 'g-goa', 200, 'm-om', ['m-riya', 'm-om'])]), flat()])), defaultGroupId: 'g-flat' } as SyncAnswer);
+    await again;
+    expect(t.data.getView()!.defaultGroupId).toBe('g-flat');
+  });
+});
+
+describe('a copy kept by the build before `friends`', () => {
+  it('is opened on at once, and read whole again: that build dropped the field and kept the version that has it', async () => {
+    const saved = memoryStore();
+    const t = await synced(world(), { saved, owner: 'me' });
+    t.data.saveNow();
+    t.data.dispose();
+    saved.parts.copy = JSON.stringify({ ...JSON.parse(saved.parts.copy!), v: 3 });
+
+    const next = fakeClient();
+    const updated = track(new AppData(next.client, { saved, owner: 'me' }));
+    expect(updated.getView()!.groups.map((g) => g.group.name)).toEqual(['Goa', 'Flat']);
+    const first = updated.sync();
+    // Asked with that version, the server would say nothing has changed.
+    expect(next.syncs[0]!.version).toBeUndefined();
+    const friends = { people: [['m-om', 'm-yash']], kept: [], hidden: [] };
+    next.syncs[0]!.resolve({ ...answer(world()), friends } as SyncAnswer);
+    await first;
+    expect(updated.getView()!.friends).toEqual(friends);
   });
 });

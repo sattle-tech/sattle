@@ -91,9 +91,10 @@ export interface AppDataOptions {
 /**
  * Bump when the kept copy of the server's answer changes shape. An older copy
  * is dropped, and the app reads afresh. 2: each group has its `log`. 3: and
- * its expense `changes`.
+ * its expense `changes`. 4: `friends` beside the groups (hydrate still opens
+ * a 3, so nobody waits at an empty screen after updating).
  */
-const COPY_VERSION = 3;
+const COPY_VERSION = 4;
 /**
  * Bump when the kept changes change shape. Apart from the copy's, so a new
  * field in what the server answers never costs anyone a change not yet sent.
@@ -163,7 +164,7 @@ export class AppData {
    * other version said, and a 304 against an older one could hide a change.
    */
   private versions = new Map<string, string>();
-  /** When each kind of sync was last answered (keyOf), for isFresh. */
+  /** When the server last answered for each group asked for, and for everything (keyOf), for isFresh. */
   private answeredAt = new Map<string, number>();
   private changes: Change[] = [];
   private knowns: Known[] = [];
@@ -508,7 +509,9 @@ export class AppData {
     // A group the user is no longer in takes its changes and its reads with it: nothing there could
     // show them, or send them, and a left group's history has no business staying on the device.
     if (scope === null && this.server) {
-      const groups = new Set(this.server.groups.map((g) => g.group.id));
+      // With what writes answered since laid over: a group made a moment ago isn't in an answer that left before it.
+      const now = this.knowns.reduce((v, k) => k.apply(v), this.server);
+      const groups = new Set(now.groups.map((g) => g.group.id));
       this.changes = this.changes.filter((c) => c.state === 'sending' || groups.has(c.groupId));
       for (const key of [...this.reads.keys()]) {
         const id = GROUP_READ.exec(key)?.[1];
@@ -521,7 +524,8 @@ export class AppData {
     if (this.changes.length + this.knowns.length !== pending) moved = true;
     this.applied = s;
     if (moved) this.recompute();
-    this.answeredAt.set(key, this.now());
+    // An answer for a few groups says how each of them stands.
+    for (const id of scope ?? [key]) this.answeredAt.set(id, this.now());
     this.setStatus({ syncing: false, error: null, syncedAt: this.now() });
     // Written out only when something it holds changed: a sync every few seconds that changed
     // nothing shouldn't cost the phone a write of the whole copy.
@@ -535,8 +539,9 @@ export class AppData {
    * Asks for the server to be checked every `ms` while the app is in front,
    * until the returned function is called: for one group, or with no
    * `groupId` for everything. The screens that show balances do, so a payment
-   * or someone else's spend appears by itself. With several asking, the most
-   * often wins, and the check covers all they asked for.
+   * or someone else's spend appears by itself. With several asking, a check
+   * goes as often as the one that asks most, and covers another as well once
+   * that one's own time is up.
    */
   keepCurrent(ms: number, groupId?: string): () => void {
     const id = ++this.wantId;
@@ -557,10 +562,20 @@ export class AppData {
     this.schedule();
   }
 
-  /** What the screens keeping themselves current cover, together: null for everything. */
-  private wanted(): Scope {
+  /**
+   * What the screens keeping themselves current cover, together: null for
+   * everything. With `due`, without what one asked for less often than the
+   * rest and has had within its own time: a friend's page looks at the groups
+   * the two share every few seconds, and at everything only now and then.
+   */
+  private wanted(due = false): Scope {
+    const wants = [...this.wants.values()];
+    const often = Math.min(...wants.map((w) => w.ms));
     let scope: Scope = [];
-    for (const w of this.wants.values()) scope = merge(scope, w.groupId ? [w.groupId] : null);
+    for (const w of wants) {
+      if (due && w.ms > often && this.isFresh(w.ms, w.groupId)) continue;
+      scope = merge(scope, w.groupId ? [w.groupId] : null);
+    }
     return scope;
   }
 
@@ -573,7 +588,7 @@ export class AppData {
     ms = Math.min(ms * 2 ** Math.min(this.failures, 4), Math.max(ms, MAX_BACKOFF_MS));
     this.timer = setTimeout(() => {
       this.timer = undefined;
-      void this.sync(this.wanted() ?? undefined);
+      void this.sync(this.wanted(true) ?? undefined);
     }, ms);
   }
 
@@ -845,11 +860,13 @@ export class AppData {
         return null;
       }
     };
-    const blob = ours<SavedBlob>('copy', COPY_VERSION);
+    // A copy kept by a build from before `friends` is still opened on, but it's read whole again: that
+    // build dropped the field and kept the version that has it, which the server would answer 304.
+    const blob = ours<SavedBlob>('copy', COPY_VERSION) ?? ours<SavedBlob>('copy', 3);
     const kept = ours<SavedChanges>('changes', CHANGES_VERSION);
     if (blob?.server) {
       this.server = blob.server;
-      if (blob.version !== undefined) this.versions.set(keyOf(null), blob.version);
+      if (blob.v === COPY_VERSION && blob.version !== undefined) this.versions.set(keyOf(null), blob.version);
       this.status = { syncedAt: blob.syncedAt ?? null, syncing: false, error: null };
       for (const [key, r] of Object.entries(blob.reads ?? {})) this.reads.set(key, { ...r, save: true });
     }
@@ -1050,16 +1067,25 @@ function share(was: SyncView | null, now: SyncView): SyncView {
   const joinRequests = same(was.joinRequests, now.joinRequests);
   const upiProfile = same(was.upiProfile, now.upiProfile);
   const defaultGroupId = now.defaultGroupId;
+  const friends = same(was.friends, now.friends);
   if (
     groups === was.groups &&
     user === was.user &&
     joinRequests === was.joinRequests &&
     upiProfile === was.upiProfile &&
-    defaultGroupId === was.defaultGroupId
+    defaultGroupId === was.defaultGroupId &&
+    friends === was.friends
   ) {
     return was;
   }
-  return { user, groups, joinRequests, upiProfile, ...(defaultGroupId !== undefined ? { defaultGroupId } : {}) };
+  return {
+    user,
+    groups,
+    joinRequests,
+    upiProfile,
+    ...(defaultGroupId !== undefined ? { defaultGroupId } : {}),
+    ...(friends !== undefined ? { friends } : {}),
+  };
 }
 
 /**

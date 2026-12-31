@@ -46,6 +46,22 @@ describe('Siri’s catalogs', () => {
   });
 });
 
+describe('what the user and one friend share outside any group', () => {
+  it('is no group to Siri, and the friend is still someone to name', async () => {
+    const c = new MockClient({ latencyMs: 0 });
+    await c.openPair({ memberId: 'm-goa-aman', currency: 'INR' });
+    const { pair } = await c.openPair({ name: 'Kabir', currency: 'INR' });
+    const view = await viewOf(c);
+    const { groups, people } = catalogsOf(view);
+    expect(groups.map((g) => g.id)).toEqual(['g-goa', 'g-flat']);
+    expect(people.find((p) => p.id === 'aman')?.subtitle).toBe('In Goa trip');
+    expect(people.find((p) => p.id === 'kabir')?.subtitle).toBe('Just you two');
+    // Out of the user's sight, it's out of Siri's too.
+    await c.hidePair(pair.group.id, true);
+    expect(catalogsOf(await viewOf(c)).people.some((p) => p.id === 'kabir')).toBe(false);
+  });
+});
+
 describe('debtToPay', () => {
   it('finds what the user owes someone, by name, and nothing for someone owed nothing', async () => {
     const view = await viewOf(new MockClient({ latencyMs: 0 }));
@@ -53,6 +69,23 @@ describe('debtToPay', () => {
     expect(owed?.snapshot.group.id).toBe('g-goa');
     expect(owed?.debt.fromMemberId).toBe('m-goa-yash');
     expect(debtToPay(view, 'Rohan')).toBeUndefined();
+  });
+
+  it('knows what’s owed outside any group, unless the user has hidden it', async () => {
+    const c = new MockClient({ latencyMs: 0 });
+    const { pair } = await c.openPair({ name: 'Kabir', currency: 'INR' });
+    const [me, kabir] = pair.group.memberIds as [string, string];
+    await c.addExpense({
+      groupId: pair.group.id,
+      description: 'Movie',
+      amount: 50_000,
+      paidByMemberId: kabir,
+      splitMode: 'equal',
+      parts: [{ memberId: me }, { memberId: kabir }],
+    });
+    expect(debtToPay(await viewOf(c), 'Kabir')?.debt).toMatchObject({ groupId: pair.group.id, amount: 25_000 });
+    await c.hidePair(pair.group.id, true);
+    expect(debtToPay(await viewOf(c), 'Kabir')).toBeUndefined();
   });
 });
 

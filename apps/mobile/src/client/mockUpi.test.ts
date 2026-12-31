@@ -189,6 +189,19 @@ describe('MockClient: a UPI payment the payer’s UPI app reported', () => {
     expect(await yashOwesOm(c)).toBeUndefined();
   });
 
+  it('is kept once, whatever is owed by now, when it says what it knew of', async () => {
+    const c = client();
+    const { groupId, fromMemberId, toMemberId, amount } = await yashOwesOm(c);
+    const seen = (await c.getSettlements(groupId)).map((s) => s.id);
+    const marked = await c.markSettledManually({ groupId, fromMemberId, toMemberId, amount });
+    expect(await c.reportUpiPayment({ groupId, fromMemberId, toMemberId, amount, byPayer: true, seen })).toEqual(marked);
+    expect(await yashOwesOm(c)).toBeUndefined();
+
+    // Known of, so this is another payment: he's owed it back.
+    const again = await c.reportUpiPayment({ groupId, fromMemberId, toMemberId, amount, byPayer: true, seen: [...seen, marked.id] });
+    expect(again).toMatchObject({ rail: 'upi', amount });
+  });
+
   it('refuses more than is owed, and someone with no UPI ID to have been paid at', async () => {
     const c = client();
     const { groupId, fromMemberId, toMemberId, amount } = await yashOwesOm(c);

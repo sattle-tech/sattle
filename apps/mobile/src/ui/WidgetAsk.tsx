@@ -23,6 +23,7 @@ import type { GroupSnapshot } from '@sattle/core';
 import { analytics } from '../analytics/analytics';
 import { stopWords } from '../bill/scanning';
 import { scansBills } from '../bill/useBillScan';
+import { ordinaryGroups } from '../data/friends';
 import { useView } from '../data/useAppData';
 import { groupsFor, isBill, type Ask } from '../widgets/links';
 import { GroupTile } from './GroupsListScreen';
@@ -101,8 +102,8 @@ export function WidgetAsk({ ask, staysIn, open, onGroup, onNewGroup, onClose, on
     );
   }
   if (!view || !groups || straight) return null;
-  if (groups.length === 0) {
-    const none = view.groups.length === 0;
+  if (groups.length === 0 && !open) {
+    const none = ordinaryGroups(view).length === 0;
     return (
       <Popup
         title={none ? 'No groups yet' : 'No group in rupees yet'}
@@ -136,7 +137,7 @@ export function WidgetAsk({ ask, staysIn, open, onGroup, onNewGroup, onClose, on
       {typed && (
         <Text style={s.body}>
           What you’ve typed here isn’t saved, and won’t be kept
-          {staysIn && groups.some((g) => g.group.id === staysIn) ? ' if it’s for another group' : ''}.
+          {open ? ' if it’s for a new one' : staysIn && groups.some((g) => g.group.id === staysIn) ? ' if it’s for another group' : ''}.
         </Text>
       )}
       <View style={s.list}>

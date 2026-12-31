@@ -44,13 +44,14 @@ import {
   type UpiOnGroupLink,
   type UpiPayee,
   type UpiProfile,
+  type UpiReceipt,
 } from '@sattle/core';
 
 import type { AppEnv, Ctx } from '../context';
 import { transaction } from '../db';
 import { minor, parse } from '../http';
 import { idempotency } from '../middleware';
-import { checkPayer, checkSettlement, debtsOf, inProgressFor, newSettlement } from '../settlementRules';
+import { checkPayer, checkSettlement, debtsOf, inProgressFor, newSettlement, paidAlready } from '../settlementRules';
 import type { WalletStore } from '../walletStore';
 
 const UpiBody = z.object({ upiId: z.string().max(320) });
@@ -63,10 +64,8 @@ const OnOneLinkBody = z.object({ on: z.boolean().nullable() });
 /** An id a UPI app handed back. Left out, not sent empty, when the app gave none. */
 const ReceiptId = z.string().trim().min(1).max(64).optional();
 
-const PaymentBody = z.object({
-  fromMemberId: z.string(),
-  toMemberId: z.string(),
-  amount: minor,
+/** What a payer's side says of a UPI payment that went through: what their app handed back, or what they typed. */
+export const ReceiptBody = z.object({
   txnId: ReceiptId,
   approvalRef: ReceiptId,
   txnRef: ReceiptId,
@@ -86,6 +85,31 @@ const PaymentBody = z.object({
     .optional()
     .transform((s) => s?.trim().slice(0, 64) || undefined),
 });
+
+/** The payments the payer's app knew of as they set out to pay (ReportUpiPaymentInput). */
+export const Seen = z.array(z.string()).optional();
+
+const PaymentBody = ReceiptBody.extend({ fromMemberId: z.string(), toMemberId: z.string(), amount: minor, seen: Seen });
+
+/** That, as it's kept with the payment. 400 invalid_input for a reference that couldn't be one. */
+export function readReceipt({ txnId, approvalRef, txnRef, byPayer, reference: typed, paidWith }: z.infer<typeof ReceiptBody>): UpiReceipt {
+  let reference: string | undefined;
+  // An empty box is no reference. Something in it has to be able to be one.
+  if (typed?.trim()) {
+    const parsed = parseUpiReference(typed);
+    if (!parsed.ok) throw new SattleError('invalid_input', parsed.reason);
+    reference = parsed.reference;
+  }
+  // Only what was given: an id the app left out isn't stored as an empty one.
+  return {
+    ...(txnId && { txnId }),
+    ...(approvalRef && { approvalRef }),
+    ...(txnRef && { txnRef }),
+    ...((byPayer || reference) && { byPayer: true as const }),
+    ...(reference && { reference }),
+    ...(paidWith && { paidWith }),
+  };
+}
 
 /**
  * The account a member is paid through by UPI: the first of theirs, if they
@@ -238,8 +262,14 @@ export function upiRoutes({ db, repo, wallets }: Ctx) {
    * settled straight away: 201 Settlement, `manually_confirmed`, rail `upi`,
    * with what was given as `upi` and the payer as the one whose word it was.
    * Nothing is asked of the person owed, who can undo it if it never arrived.
+   *
+   * With `seen`, it's recorded even when less is owed by now than was paid,
+   * and what's over is owed back. If it has been marked settled meanwhile,
+   * that's this payment: only what's left of it is recorded, and with nothing
+   * left the answer is the Settlement there is (200).
    *   a reference that couldn't be one                 → 400 invalid_input
-   *   not the payer, more than is owed, nothing owed   → as for any payment
+   *   not the payer, or, without `seen`, more than is
+   *   owed or nothing owed                             → as for any payment
    *   the group isn't in rupees                        → 400 invalid_input
    *   the payee hasn't given a UPI ID                  → 409 member_cannot_receive
    *   a Lightning payment for it is under way          → 409 conflict
@@ -247,39 +277,29 @@ export function upiRoutes({ db, repo, wallets }: Ctx) {
   r.post('/groups/:id/upi-payments', once, async (c) => {
     const user = c.get('user');
     const g = repo.groupForUser(c.req.param('id'), user.id);
-    const { txnId, approvalRef, txnRef, byPayer, reference: typed, paidWith, ...body } = parse(PaymentBody, await c.req.json());
-    let reference: string | undefined;
-    // An empty box is no reference. Something in it has to be able to be one.
-    if (typed?.trim()) {
-      const parsed = parseUpiReference(typed);
-      if (!parsed.ok) throw new SattleError('invalid_input', parsed.reason);
-      reference = parsed.reference;
-    }
+    const { fromMemberId, toMemberId, amount, seen, ...said } = parse(PaymentBody, await c.req.json());
+    const body = { fromMemberId, toMemberId, amount };
+    const upi = readReceipt(said);
 
-    const settlement = transaction(db, () => {
-      const payee = checkSettlement(repo, g, body);
+    const { settlement, made } = transaction(db, () => {
+      const left = seen ? paidAlready(repo, g, body, seen) : { amount, already: [] };
+      const payee = seen ? repo.member(toMemberId)! : checkSettlement(repo, g, body);
       checkPayer(repo, body, user.id);
       checkRupees(g);
       upiIdOf(payee);
+      if (left.amount === 0) return { settlement: left.already.at(-1)!, made: false };
       if (inProgressFor(repo, g, body)) {
         throw new SattleError('conflict', 'A payment for this is already in progress. Wait for it to finish.');
       }
-      return repo.insertSettlement({
-        ...newSettlement(g, body, 'upi', 'manually_confirmed'),
+      const settlement = repo.insertSettlement({
+        ...newSettlement(g, { ...body, amount: left.amount }, 'upi', 'manually_confirmed'),
         note: 'Paid by UPI',
         recordedByMemberId: body.fromMemberId,
-        // Only what was given: an id the app left out isn't stored as an empty one.
-        upi: {
-          ...(txnId && { txnId }),
-          ...(approvalRef && { approvalRef }),
-          ...(txnRef && { txnRef }),
-          ...((byPayer || reference) && { byPayer: true as const }),
-          ...(reference && { reference }),
-          ...(paidWith && { paidWith }),
-        },
+        upi,
       });
+      return { settlement, made: true };
     });
-    return c.json(settlement, 201);
+    return c.json(settlement, made ? 201 : 200);
   });
 
   return r;

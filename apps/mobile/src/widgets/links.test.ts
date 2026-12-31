@@ -45,6 +45,15 @@ describe('The groups it could be for', () => {
     expect(names(groupsFor('sharedBill', groups))).toEqual(['Trip', 'Flat', 'Old']);
   });
 
+  it('leave out what two friends share, which is never shown as a group', () => {
+    const pair = group('Om & Aman', 'INR', '2026-12-24T10:00:00.000Z', '2026-12-25T10:00:00.000Z');
+    pair.group.pair = true;
+    for (const ask of ['addExpense', 'scanBill', 'sharedBill'] as const) {
+      expect(names(groupsFor(ask, [pair, ...groups]))).toEqual(names(groupsFor(ask, groups)));
+      expect(groupsFor(ask, [pair])).toEqual([]);
+    }
+  });
+
   it('leave the app’s own list in its order', () => {
     groupsFor('addExpense', groups);
     expect(names(groups)).toEqual(['Flat', 'Trip', 'Office', 'Old']);

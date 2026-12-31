@@ -343,6 +343,36 @@ describe('POST /groups/:id/upi-payments', () => {
     expect(await t.kabirOwes()).toBe(1000);
   });
 
+  it('is kept whatever is owed by now, from an app that says what it knew of, and what’s over is owed back', async () => {
+    const t = await setup();
+    const [cab] = (await t.call<{ id: string }[]>('GET', `${t.base}/expenses`, undefined, t.riya.token)).body;
+    expect((await t.call('DELETE', `${t.base}/expenses/${cab!.id}`, undefined, t.riya.token)).status).toBe(200);
+    // An app from before this is told as it always was.
+    expect((await report(t, {})).status).toBe(409);
+    expect(await report(t, { seen: [] })).toMatchObject({ status: 201, body: { rail: 'upi', amount: 1000 } });
+    expect(await t.debts()).toMatchObject([{ fromMemberId: t.mRiya, toMemberId: t.mKabir, amount: 1000 }]);
+  });
+
+  it('isn’t counted twice when it was marked settled meanwhile', async () => {
+    const t = await setup();
+    const marked = await t.call<Settlement>(
+      'POST',
+      `${t.base}/settlements/manual`,
+      { fromMemberId: t.mKabir, toMemberId: t.mRiya, amount: 1000 },
+      t.riya.token
+    );
+    expect(marked.status).toBe(201);
+    expect(await report(t, { seen: [] })).toMatchObject({ status: 200, body: { id: marked.body.id, rail: 'manual' } });
+    expect(await t.kabirOwes()).toBe(0);
+
+    // It was known of before this one was paid, so this is another, and is owed back: by Aman, who still owes Riya as much.
+    expect(await report(t, { seen: [marked.body.id] })).toMatchObject({ status: 201, body: { rail: 'upi', amount: 1000 } });
+    expect(await t.debts()).toMatchObject([{ fromMemberId: t.mAman, toMemberId: t.mKabir, amount: 1000 }]);
+    // Still only the payer's to say, and only of two people in the group.
+    expect((await report(t, { seen: [] }, t.riya.token)).status).toBe(400);
+    expect((await report(t, { seen: [], toMemberId: 'm-nobody' })).status).toBe(404);
+  });
+
   it('is the payer’s to report, for no more than is owed, to someone who takes UPI', async () => {
     const t = await setup();
     const { call, base, riya, kabir, mRiya, mKabir, mAman } = t;

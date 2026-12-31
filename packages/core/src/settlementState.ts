@@ -62,3 +62,32 @@ export function canUndo(
     return m ? isHeldBy(m, userId) : false;
   });
 }
+
+type Paid = Pick<Debt, 'fromMemberId' | 'toMemberId' | 'amount'>;
+
+const between = (s: Settlement, debt: Pick<Debt, 'fromMemberId' | 'toMemberId'>) =>
+  s.fromMemberId === debt.fromMemberId && s.toMemberId === debt.toMemberId;
+
+/** The payments for a debt that are known of as someone sets out to pay it by UPI, by id (ReportUpiPaymentInput.seen). */
+export const paymentsFor = (settlements: readonly Settlement[], debt: Pick<Debt, 'fromMemberId' | 'toMemberId'>): string[] =>
+  settlements.filter((s) => between(s, debt)).map((s) => s.id);
+
+/**
+ * What's left to record of a debt that was paid by UPI, however much of it is
+ * still owed. The money has gone, so if an expense was changed or removed
+ * while it was being paid, all of it is recorded, and what's over is owed
+ * back.
+ *
+ * Unless somebody marked it settled in that time, which `seen` doesn't have:
+ * the person owed as the money arrived, or the payer on another device.
+ * That's this same payment, so only what it didn't cover is left. A payment
+ * by Lightning is never the same one: that money moved too.
+ */
+export function leftToRecord(
+  settlements: readonly Settlement[],
+  paid: Paid,
+  seen: readonly string[]
+): { amount: number; already: Settlement[] } {
+  const already = settlements.filter((s) => s.status === 'manually_confirmed' && between(s, paid) && !seen.includes(s.id));
+  return { amount: Math.max(0, already.reduce((left, s) => left - s.amount, paid.amount)), already };
+}

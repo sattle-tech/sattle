@@ -88,6 +88,13 @@ export interface Group {
    * account: a group nobody made goes only when one account is left in it.
    */
   createdByMemberId?: string;
+  /**
+   * Where two friends keep what's only between them (friends.ts). It is a
+   * group like any other to the ledger, with two people in it and never a
+   * third. The app shows it under the friend, not among the groups. An app
+   * from before this shows it as a group named after the two of them.
+   */
+  pair?: true;
 }
 
 export type SplitMode = 'equal' | 'shares' | 'exact';
@@ -317,6 +324,19 @@ export interface Settlement {
   upi?: UpiReceipt;
   /** Set with status `undone`: who undid it, and when. */
   undone?: { byMemberId: string; at: string };
+  /**
+   * Set when it was settled together with others, in other groups, between
+   * the same two people (SettleTogetherInput): the same on each of them.
+   * Undoing one undoes them all, since it was one payment, wherever the two
+   * are still who they were. Only those two are sent it.
+   */
+  batchId?: string;
+  /**
+   * How many of those there are, set with `batchId`. Someone who can't see
+   * them all (they've left one of the groups, or were only ever a name in it)
+   * can't tell from the rest what the payment came to.
+   */
+  batchOf?: number;
   createdAt: string;
   /**
    * When it was settled, or else when it last changed status. Undoing it
@@ -335,6 +355,24 @@ export interface CreateSettlementInput {
 
 /** Marking a debt settled. `original` when it was paid in another currency than the group's. */
 export type MarkSettledInput = Omit<CreateSettlementInput, 'rail'> & Pick<Settlement, 'note' | 'original'>;
+/** One debt of several being settled at once. */
+export type DebtToSettle = Pick<CreateSettlementInput, 'groupId' | 'fromMemberId' | 'toMemberId' | 'amount'>;
+
+/**
+ * Everything the user and one friend owe each other in one currency, settled
+ * as one payment: a debt per group, whichever way each goes. What changes
+ * hands is the difference.
+ */
+export interface SettleTogetherInput {
+  debts: DebtToSettle[];
+  /**
+   * Set when the difference was paid by UPI, by the user: what their UPI app
+   * said, or what they said themselves. Left out, it's marked as settled.
+   */
+  upi?: UpiReceipt;
+  /** With `upi`: as ReportUpiPaymentInput's. */
+  seen?: string[];
+}
 
 // -- history ---------------------------------------------------------------
 //
@@ -455,7 +493,7 @@ export type GuestSettlement = Pick<
 export interface GuestView {
   payerName: string;
   payeeName: string;
-  /** e.g. the group name. */
+  /** e.g. the group name. Empty for what's between two friends (Group.pair): there's no more to say than who they are. */
   reason: string;
   /** What the link asks for, in minor units of `currency`. */
   amount: number;
@@ -511,6 +549,8 @@ export interface JoinView {
   approveJoins: boolean;
   /** Everyone in the group, joined or not: who the person opening this could be. */
   members: JoinMember[];
+  /** Group.pair: it's between the two people listed, so nobody can join as someone new. */
+  pair?: true;
 }
 
 /**
@@ -628,6 +668,8 @@ export interface GroupGuestView {
   approveJoins: boolean;
   expenses: GroupGuestExpense[];
   debts: GroupGuestDebt[];
+  /** Group.pair: it's what two friends share, so the page doesn't call it a group. */
+  pair?: true;
 }
 
 // -- wallet connection -----------------------------------------------------
@@ -710,7 +752,64 @@ export interface ReportUpiPaymentInput extends UpiReceipt {
   fromMemberId: string;
   toMemberId: string;
   amount: number;
+  /**
+   * The payments between the two that the payer's app knew of as they set out
+   * to pay, by id. With it the payment is recorded even when less is owed by
+   * now than was paid, since the money has gone: what's over is owed back.
+   * One that was marked settled since, and so isn't among these, is taken to
+   * be this payment, and isn't counted twice (leftToRecord). Without it, more
+   * than is owed is refused, as any payment is.
+   */
+  seen?: string[];
 }
+
+// -- friends -----------------------------------------------------------------
+
+/**
+ * What the user has said about the people in their groups (friends.ts). Only
+ * they see it: nobody is told who somebody else counts as one person.
+ */
+export interface FriendPrefs {
+  /**
+   * Each list is one person, as the members they are in the user's groups.
+   * Two members in different lists are different people, whatever else about
+   * them matches. A member in no list is matched by their accounts.
+   */
+  people: string[][];
+  /**
+   * More lists like those, which nobody said: the server keeps who is one person where it would otherwise be lost, as
+   * when one of a friend's devices leaves a group. So an account they share still makes two of these one, and the user
+   * can still be asked about them.
+   */
+  kept: string[][];
+  /** Two-person groups (Group.pair) the user has hidden. They aren't shown, or counted in what's owed. */
+  hidden: string[];
+}
+
+/**
+ * Opens what two people share outside every group, in one currency
+ * (Group.pair), for the first spend in it. The friend is someone in the
+ * user's groups, given as one of the members they are there, by the name the
+ * user knows them by, or someone who's in none of them, by name.
+ * `someoneElse`: the user has a friend of that name, and says this isn't them.
+ */
+export type OpenPairInput = { currency: Currency } & ({ memberId: string } | { name: string; someoneElse?: boolean });
+
+/**
+ * That, opened: the group for it, whole, so a spend can show in it at once,
+ * and what the user has said about their friends, since opening it can add
+ * whose it is.
+ */
+export interface OpenedPair {
+  pair: GroupSnapshot;
+  friends: FriendPrefs;
+}
+
+/**
+ * Who the user is in a group, when they joined it as somebody else by
+ * mistake: one of the others in it, or a new member under that name.
+ */
+export type WhoIAm = { memberId: string } | { displayName: string };
 
 // -- sync --------------------------------------------------------------------
 
@@ -762,6 +861,11 @@ export interface SyncView {
    * server before it, and from a copy the app kept from one.
    */
   defaultGroupId?: string | null;
+  /**
+   * What the user has said about their friends, as GET /me/friends answers.
+   * Absent from a server before it, which has nothing of the kind to offer.
+   */
+  friends?: FriendPrefs;
 }
 
 /**

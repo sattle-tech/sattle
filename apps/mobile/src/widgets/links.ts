@@ -45,12 +45,13 @@ export function askedBy(url: string | null | undefined): Ask | null {
 
 /**
  * The groups it could be for, the one used last first: that's most likely the one they're out
- * with. A bill can be scanned only in a group kept in rupees, as on the group's own screen.
+ * with. A bill can be scanned only in a group kept in rupees, as on the group's own screen. What
+ * two friends share (Group.pair) is never shown as a group, so it isn't one of them.
  */
 export function groupsFor(ask: Ask, groups: readonly GroupSnapshot[]): GroupSnapshot[] {
   // A group's expenses come oldest first. One with none yet was last used when it was made.
   const used = ({ group, expenses }: GroupSnapshot) => expenses[expenses.length - 1]?.createdAt ?? group.createdAt;
   return groups
-    .filter((g) => !isBill(ask) || g.group.currency === 'INR')
+    .filter(({ group }) => !group.pair && (!isBill(ask) || group.currency === 'INR'))
     .sort((a, b) => Date.parse(used(b)) - Date.parse(used(a)));
 }

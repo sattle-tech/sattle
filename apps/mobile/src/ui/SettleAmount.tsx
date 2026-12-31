@@ -200,6 +200,7 @@ export function MarkSettledForm({
   onSettle,
   onCancel,
   cancelLabel = 'Cancel',
+  children,
 }: {
   /** "How much did Yash pay you?": the sheet's title. */
   question: string;
@@ -212,6 +213,8 @@ export function MarkSettledForm({
   onSettle: (amount: number, original?: ForeignAmount) => void;
   onCancel: () => void;
   cancelLabel?: string;
+  /** Something else to do about the debt, between the two buttons. */
+  children?: React.ReactNode;
 }) {
   const s = useStyles();
   const choice = useAmountChoice(owed, currency, usePaidIn(currency));
@@ -230,6 +233,7 @@ export function MarkSettledForm({
         disabled={choice.amount === null}
         onPress={() => choice.amount !== null && onSettle(choice.amount, choice.original)}
       />
+      {children}
       <Button label={cancelLabel} variant="quiet" disabled={busy} onPress={onCancel} />
     </View>
   );
@@ -255,7 +259,7 @@ const useStyles = makeStyles((color) => ({
   line: { ...type.caption, color: color.inkMuted, textAlign: 'center' },
   over: { color: color.danger },
 
-  sheet: { padding: space.xl, gap: space.sm, backgroundColor: color.surface },
+  sheet: { padding: space.xl, gap: space.sm },
   title: { ...type.title, color: color.ink, marginBottom: space.sm },
   note: { ...type.caption, color: color.inkMuted, marginBottom: space.sm },
   error: { ...type.caption, color: color.danger, marginBottom: space.sm },

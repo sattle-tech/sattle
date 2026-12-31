@@ -11,7 +11,7 @@ import type { Page } from '@playwright/test';
 
 import { button, makeAccount, openGroup, tab } from '../src/actions';
 import { coach, expectPointingAt, tip } from '../src/coach.helpers';
-import { expect, test, tipsKept } from '../src/fixtures';
+import { expect, test, tipsSeen } from '../src/fixtures';
 import { changeMessage, clearDonate, clearMessages, makeMessage, setDonate } from '../src/messages.helpers';
 
 test.describe.configure({ mode: 'serial' });
@@ -556,6 +556,6 @@ test.describe('Donate, in Account', () => {
     const [opened] = await Promise.all([page.waitForEvent('popup'), donate(page).click()]);
     await expect(opened).toHaveURL(GIVE);
     await expect(tour(page)).toHaveCount(0);
-    expect(await page.evaluate(() => localStorage.getItem('sattle.tips'))).toBe(tipsKept('contactUs', 'donate', 'reportBug', 'splitTour'));
+    expect(await page.evaluate(() => localStorage.getItem('sattle.tips'))).toBe(tipsSeen('contactUs', 'donate', 'reportBug', 'splitTour'));
   });
 });

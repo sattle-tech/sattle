@@ -22,29 +22,33 @@ import { giveScanner, type ScannerOptions } from './scanner';
 
 export type Currency = 'INR' | 'USD' | 'OMR' | 'BTC';
 
-/**
- * Every one-time tip seen, as the app keeps it (apps/mobile/src/ui/tips.ts).
- * A tip added to the app goes in here too, or it shows up in every test. Not
- * the two about scanning, which only come up on a phone that can: a test with
- * a scanner says whether they've been seen.
- */
-export const TIPS_SEEN = tipsKept('contactUs', 'donate', 'reportBug', 'splitTour', 'statsButton', 'statsTour');
+/** The app's one-time tips, by the names it keeps them under (apps/mobile/src/ui/tips.ts). */
+export type Tip = 'friendsTour' | 'splitTour' | 'scanCamera' | 'scanBill' | 'statsButton' | 'statsTour' | 'reportBug' | 'contactUs' | 'donate';
 
-/** These tips seen, and no others, as the app keeps them: in name order. */
-export function tipsKept(...tips: string[]) {
-  return JSON.stringify(Object.fromEntries([...tips].sort().map((tip) => [tip, true])));
-}
+/** What the app keeps once it has shown these: each one, in name order. */
+export const tipsSeen = (...tips: Tip[]) => JSON.stringify(Object.fromEntries([...tips].sort().map((tip) => [tip, true])));
+
+/**
+ * Every one-time tip seen, as the app keeps it once Skip or Got it has ended
+ * each of them (apps/mobile/src/ui/tips.ts). A tip added to the app goes in
+ * here too, or it shows up in every test. Not the two about scanning, which
+ * only come up on a phone that can: a test with a scanner says whether they've
+ * been seen. So this is also what someone has kept who's had the app since
+ * before it could scan.
+ */
+export const TIPS_SEEN = tipsSeen('contactUs', 'donate', 'friendsTour', 'reportBug', 'splitTour', 'statsButton', 'statsTour');
 
 export interface DeviceOptions {
   /** Whether this device has seen the first-launch tour. Default true: most tests start past it. */
   toured?: boolean;
   /**
-   * Whether this device has seen the app's one-time tips, like the tour of the split on Add expense.
-   * Default true, so they're in no test's way. A list is of the ones it has seen: `['splitTour']` is
-   * someone who's had the app since before there were others. Apart from `toured` and
+   * Whether this device has seen the app's one-time tips: the tour of friends, as the app opens
+   * with one to show, of the split on Add expense, and the rest. Default true, so they're in no
+   * test's way. A list is of the ones it has seen: `['splitTour']` is someone who's had the app
+   * since before there were others. Apart from `toured` and
    * `getPaidDone`: all three false is a phone opening the app for the very first time.
    */
-  tips?: boolean | readonly string[];
+  tips?: boolean | readonly Tip[];
   /** Whether this device is done with asking, at launch, where its owner is paid (GetPaidSheet). Default true, like `toured`. */
   getPaidDone?: boolean;
   /** An account's token, as a device signed in with it holds it. */
@@ -110,10 +114,11 @@ export const test = base.extend<Fixtures>({
     await use(async (opts = {}) => {
       const stored: Array<{ name: string; value: string }> = [];
       if (opts.toured ?? true) stored.push({ name: 'sattle.toured', value: '1' });
+      const tips = opts.tips ?? true;
       const seen = {
         ...(opts.scanner && (opts.scanner.noticed ?? true) ? { scanBill: true } : {}),
         ...(opts.scanner && (opts.scanner.tipped ?? true) ? { scanCamera: true } : {}),
-        ...JSON.parse(Array.isArray(opts.tips) ? tipsKept(...opts.tips) : (opts.tips ?? true) ? TIPS_SEEN : '{}'),
+        ...(tips ? JSON.parse(tips === true ? TIPS_SEEN : tipsSeen(...tips)) : {}),
       };
       if (Object.keys(seen).length > 0) stored.push({ name: 'sattle.tips', value: JSON.stringify(seen) });
       if (opts.getPaidDone ?? true) stored.push({ name: 'sattle.getPaidDone', value: '1' });

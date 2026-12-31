@@ -119,9 +119,15 @@ describe('MockClient.sync', () => {
     expect(flat.members).toEqual(await mock.getMembers('g-flat'));
     expect(flat.expenses).toEqual(await mock.getExpenses('g-flat'));
     expect(first.upiProfile).toEqual(await mock.getUpiId());
+    expect(first.friends).toEqual({ people: [], kept: [], hidden: [] });
 
     expect(await mock.sync(first.version)).toEqual({ version: first.version, unchanged: true });
     const only = await mock.sync(undefined, ['g-flat']);
     expect(!only.unchanged && only.groups.map((g) => g.group.id)).toEqual(['g-flat']);
+
+    // What the user says about their friends is news too, though no group changed.
+    const said = await mock.setFriends([['m-goa-priya', 'm-flat-priya']]);
+    const next = await mock.sync(first.version);
+    expect(!next.unchanged && next.friends).toEqual(said);
   });
 });

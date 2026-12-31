@@ -40,6 +40,19 @@ export function accountRoutes({ db, analyticsDb, feedback, repo, wallets }: Ctx)
   });
 
   /**
+   * Authed. What the caller is called, and the User. It's their own name, and
+   * no group's: a group they make from here on has it, and one they join
+   * offers it, but the name they have in a group is that group's, picked as
+   * they joined it, and stays (PUT /groups/:id/me).
+   */
+  r.put('/me', once, async (c) => {
+    const user = c.get('user');
+    const { displayName } = parse(AccountBody, await c.req.json());
+    repo.renameUser(user.id, displayName);
+    return c.json(repo.userById(user.id)!);
+  });
+
+  /**
    * A new sign-in key for the caller: `{ token }`. The old one stops working
    * at once, on every device that has it, so this is what to do about a key
    * that may have leaked. The device asking keeps going with the new one.

@@ -67,9 +67,30 @@ export async function sendOrCopy(message: string): Promise<ShareOutcome> {
   return outcome;
 }
 
+/** The phone's share sheet, while it's up as far as is known: when a tap beside it first came through to the app. */
+let sheet: { tappedAt?: number } | null = null;
+
+/**
+ * For a sheet of ours: whether a tap on it was for the phone's share sheet,
+ * which was over it. An iPhone's goes away on a tap beside it, and lets the
+ * tap through. If ours closed on that, with the other still sliding away, an
+ * iPhone would leave something unseen over the app that takes every tap.
+ *
+ * What's picked in the share sheet doesn't always say how it ended. So it's
+ * taken to be gone a second after the first tap, which is longer than it takes.
+ */
+export function tapIsForShareSheet(): boolean {
+  if (!sheet) return false;
+  sheet.tappedAt ??= Date.now();
+  if (Date.now() - sheet.tappedAt > 1000) sheet = null;
+  return sheet !== null;
+}
+
 async function shareOrCopy(message: string): Promise<ShareOutcome> {
   if (Platform.OS !== 'web') {
+    sheet = {};
     const r = await Share.share({ message }).catch(() => null);
+    sheet = null;
     return r?.action === Share.sharedAction ? 'sent' : 'not-sent';
   }
   const nav = typeof navigator === 'undefined' ? undefined : navigator;

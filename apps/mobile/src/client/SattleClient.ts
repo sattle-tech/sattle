@@ -20,6 +20,7 @@ import type {
   ExpenseInput,
   Feedback,
   FeedbackInput,
+  FriendPrefs,
   Group,
   GroupGuestView,
   GroupLink,
@@ -32,17 +33,21 @@ import type {
   LinkPayment,
   MarkSettledInput,
   Member,
+  OpenPairInput,
+  OpenedPair,
   PayLink,
   PendingJoin,
   ReceiveAddress,
   ReportUpiPaymentInput,
   Settlement,
+  SettleTogetherInput,
   SyncAnswer,
   UpiOnGroupLink,
   UpiPayee,
   UpiProfile,
   User,
   WalletConnection,
+  WhoIAm,
   PaymentMode,
 } from '@sattle/core';
 
@@ -59,6 +64,12 @@ export interface SattleClient {
   sync(version?: string, groups?: readonly string[]): Promise<SyncAnswer>;
 
   getCurrentUser(): Promise<User>;
+  /**
+   * What the user is called. Their own name, and no group's: the one they
+   * have in each group they're in stays (beSomeoneElse changes who they are
+   * in one).
+   */
+  setMyName(displayName: string): Promise<User>;
   /** Real money or a simulation. Decides who can be offered Pay; see canReceive. */
   getPaymentMode(): Promise<PaymentMode>;
 
@@ -101,9 +112,11 @@ export interface SattleClient {
    * Undoes a payment settled on someone's word (marked settled, paid by UPI,
    * or said on a shared link), for its payer, the person owed, or whoever
    * recorded it (canUndo). What it paid is owed again, and the history keeps
-   * both it and its undoing. Returns it, `undone`; undoing it again changes
-   * nothing. Throws `conflict` for a Lightning payment, `invalid_input` for
-   * anyone else.
+   * both it and its undoing. One settled together with others
+   * (settleTogether) undoes them all, in each of their groups. Returns it,
+   * `undone`. Undoing it again takes back any of those that still count, and
+   * otherwise changes nothing. Throws `conflict` for a Lightning payment,
+   * `invalid_input` for anyone else.
    */
   undoSettlement(settlementId: string, idempotencyKey?: string): Promise<Settlement>;
   /** Returns an unsubscribe function. */
@@ -206,6 +219,49 @@ export interface SattleClient {
   approveJoin(requestId: string, idempotencyKey?: string): Promise<Member>;
   /** Anyone in the group. The person asking sees it was turned down. */
   declineJoin(requestId: string, idempotencyKey?: string): Promise<void>;
+  /**
+   * For someone who joined as the wrong person: from here on they are the
+   * member they say, another of the group's or a new one under their own
+   * name. The name they had keeps its balance and history, for whoever it
+   * belongs to. Returns who they are now. Throws `conflict` while a payment
+   * that name is part of is under way, or for a new name the group already
+   * has (pick them instead), and `invalid_input` for whoever made the group.
+   */
+  beSomeoneElse(groupId: string, who: WhoIAm, idempotencyKey?: string): Promise<Member>;
+
+  // -- friends --------------------------------------------------------------
+  //
+  // The people in the user's groups, each one person however many they share.
+  // The app works out who is who from what it already has (matchFriends).
+  // What it can't tell, the user says, for themselves alone: FriendPrefs, in
+  // SyncView.friends too, which an older server leaves out.
+
+  /**
+   * Each list is one person, as the members they are in the user's groups:
+   * everyone in one list are the same person, and two lists are two people.
+   * It replaces whatever was said about any of them before. Throws
+   * `conflict` for two people in one group.
+   */
+  setFriends(people: string[][], idempotencyKey?: string): Promise<FriendPrefs>;
+  /**
+   * What the user and one friend share outside every group, in one currency
+   * (Group.pair): the one there is, or a new one, whole. Ask for it as the
+   * first spend in it is saved. A friend who has joined since it was made is
+   * let into it. After that it's a group like any other to every call here.
+   */
+  openPair(input: OpenPairInput, idempotencyKey?: string): Promise<OpenedPair>;
+  /** Puts one of those out of the user's sight, or back in it. The friend keeps it, and isn't told. */
+  hidePair(groupId: string, hidden: boolean, idempotencyKey?: string): Promise<FriendPrefs>;
+  /**
+   * Settles what the user and one friend owe each other in several groups, in
+   * one currency, as one payment of the difference: all of it or none. With
+   * `upi` the user paid the difference by UPI. Undoing one undoes them all.
+   * With `seen` too, the money has gone, so it's kept whatever is owed by now:
+   * what was marked settled meanwhile is answered as it is, and not again.
+   * Throws `conflict` when any of it has a Lightning payment under way or,
+   * without `seen`, isn't owed any more.
+   */
+  settleTogether(input: SettleTogetherInput, idempotencyKey?: string): Promise<Settlement[]>;
 
   // -- group links ----------------------------------------------------------
   //
@@ -290,7 +346,9 @@ export interface SattleClient {
   /**
    * Your member becomes a ghost again, with its name and balance, and you
    * lose the group; its link brings you back. Throws `conflict` if you're
-   * the only one with an account, or a payment to you is under way.
+   * the only one with an account, or a payment to you is under way. What two
+   * friends share (Group.pair) is left only by one of several devices on a
+   * name, and otherwise throws `invalid_input`: it's hidden instead.
    */
   leaveGroup(groupId: string, idempotencyKey?: string): Promise<void>;
 
@@ -359,7 +417,9 @@ export interface SattleClient {
    * it is the payer (`byPayer`), with the `reference` their UPI app showed
    * them if they have it. Either way it settles the debt straight away on
    * their word, keeping what was given, with nothing for the person owed to
-   * confirm; they can undo it if it never arrived (undoSettlement). Throws as
+   * confirm; they can undo it if it never arrived (undoSettlement). With
+   * `seen`, it's kept whatever is owed by now, and if it was marked settled
+   * meanwhile the answer can be that payment. Throws as
    * any payment does (not the payer, more than is owed, nothing owed),
    * `member_cannot_receive` when the person owed has no UPI ID, and
    * `invalid_input` for a reference that couldn't be one.

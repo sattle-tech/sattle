@@ -12,13 +12,27 @@
  * list. Join stays at the bottom of the screen once someone is picked, so a
  * long list never hides it.
  *
+ * Someone with no account on this device is asked what they're called first,
+ * as the first screen asks (JoinAsNewScreen). That's their own name, and the
+ * account's. Who they are in the group is picked after it, and is the group's:
+ * the two can differ, and neither changes the other.
+ *
  * Nobody on the list types who they are. The group already has a row for each
  * person, so the page lists them all and the person picks one. Someone who
  * has joined can be picked like anyone else: that is how one person is in the
  * group from a second phone or browser, and how someone gets back in after
  * losing the one they joined with. Both devices are then that member. The
  * screen says so when such a name is picked. Someone the group hasn't listed
- * taps + and gives their name, and joins as a new member.
+ * taps + and joins as a new member, under their own name unless they give
+ * another.
+ *
+ * What two friends share outside every group (Group.pair) is joined here too,
+ * and isn't called a group. It's between the two of them, so there's no + for
+ * anyone else. The page doesn't start on the one who has still to join: the
+ * link is also how the other gets it on a second device, and one tap would
+ * make them their friend. What joining lets them see goes unsaid: it's only
+ * what's between them already. It never approves joins: the server won't have
+ * it turned on.
  *
  * Someone already in the group is one of these people on this device already.
  * For them the link just opens the group.
@@ -37,8 +51,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { SattleError, parseGroupLinkToken, type JoinAs } from '@sattle/core';
-import { clearToken, writeToken } from '../account/tokenStore';
+import { SattleError, parseGroupLinkToken, type JoinAs, type JoinView } from '@sattle/core';
+import { writeToken } from '../account/tokenStore';
 import { analytics } from '../analytics/analytics';
 import { useScreenView } from '../analytics/useScreenView';
 import { useInviteScan } from '../bill/useBillScan';
@@ -49,6 +63,7 @@ import { useAppData } from '../data/useAppData';
 import { onlyIn } from '../prefs/currencyPrefs';
 import { chooseCurrencies } from '../prefs/useCurrencyPrefs';
 import { API_URL, buildClient, useActionKeys, useAsync, useClient, useRead } from '../react/SattleProvider';
+import { FirstRunScreen, NameQuestion } from './FirstRunScreen';
 import { Avatar, Button, Card, Divider, ErrorState, Glyph, Loading, Screen, SectionLabel } from './primitives';
 import { makeStyles, radius, space, type, useColors } from './theme';
 import { useUnsaved } from './unsaved';
@@ -120,7 +135,9 @@ export function JoinScreen({ token, onBack, onAsked, onJoined, onAlreadyIn }: Jo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client, appData, active]);
 
-  const frame = { title: 'Join a group', onBack };
+  // What two friends share isn't called a group. Whether it's that is known once the link has been
+  // read, which the page that led here has usually done.
+  const frame = (view?: JoinView) => ({ title: view?.pair ? 'Join' : 'Join a group', onBack });
   return active && outside === active ? (
     <WhoAreYou
       frame={frame}
@@ -145,18 +162,19 @@ export function JoinScreen({ token, onBack, onAsked, onJoined, onAlreadyIn }: Jo
       otherwise={{ label: 'Use a different link', onPress: () => setActive(null) }}
     />
   ) : active ? (
-    <Screen {...frame}>
+    <Screen {...frame(recent(appData, reads.joinView(active), JOIN_HEAD_MS)?.value)}>
       <Loading lines={3} />
     </Screen>
   ) : (
-    <WhichLink frame={frame} onToken={setActive} />
+    <WhichLink frame={frame()} onToken={setActive} />
   );
 }
 
 /**
- * For someone who came to join with no account on this device. Saying who
- * they are is also how they get one: the account takes the name they picked,
- * or the one they gave if they added themselves.
+ * For someone who came to join with no account on this device. They say what
+ * they're called, then who they are in the group, and Join makes the account,
+ * under their own name, and joins with it. A link that's no use says so
+ * without asking them anything.
  */
 export function JoinAsNewScreen({
   token,
@@ -173,51 +191,50 @@ export function JoinAsNewScreen({
   /** The link is no use to them, and they have no account yet. They start the app without it. */
   onSkip: () => void;
 }) {
-  useScreenView('Join as new');
-  // The account made for a join that hasn't gone through, and the name it was made under.
-  // It exists to be that member. If they can't be, or they pick someone else, it is deleted,
-  // so nobody ends up with an account named after a person they didn't join as.
+  const [name, setName] = useState('');
+  const [named, setNamed] = useState(false);
+  // The account made for a join that hasn't gone through yet, and what it's called. It's theirs
+  // whoever they end up joining as, so another try uses it.
   const made = useRef<{ token: string; name: string } | null>(null);
   const keys = useActionKeys();
+  // Read while they say their name, so the list is there when they go on.
+  const link = useRead(reads.joinView(token), { maxAge: JOIN_HEAD_MS });
+  const dead = link.error instanceof SattleError && link.error.code !== 'network';
+  const asking = !named && !dead;
+  useScreenView('Join as new', { step: asking ? 'name' : 'who' });
 
-  const forget = async () => {
-    const stale = made.current;
-    if (!stale) return;
-    made.current = null;
-    await clearToken();
-    // Best effort: an account whose token nobody holds can't do anything.
-    await buildClient(stale.token)
-      .deleteAccount()
-      .catch(() => {});
-  };
+  if (asking) return <YourName name={name} onChange={setName} onNext={() => setNamed(true)} />;
 
   return (
     <WhoAreYou
       // Another link starts its answers over. This screen stays, and with it the account in `made`.
       key={token}
-      frame={{ title: 'Sattle', subtitle: 'Split bills with friends. Only one of you needs the app.' }}
+      frame={() => ({
+        title: 'Sattle',
+        subtitle: 'Split bills with friends. Only one of you needs the app.',
+        onBack: named ? () => setNamed(false) : undefined,
+      })}
       token={token}
       aboutAccount="No email, phone or password: your account lives on this device. Save your sign-in key from Account to use it anywhere else."
-      join={async (as, name, atOnce, currency) => {
-        if (made.current && made.current.name !== name) await forget();
+      suggestedName={name.trim()}
+      join={async (as, _name, atOnce, currency) => {
+        const own = name.trim();
         if (!made.current) {
-          const account = await createAccount(API_URL, name);
+          const account = await createAccount(API_URL, own);
           await writeToken(account.token);
-          made.current = { token: account.token, name };
+          made.current = { token: account.token, name: own };
         }
         const accountToken = made.current.token;
         const input = { token, as };
         const client = buildClient(accountToken);
-        await keys
-          .run<unknown>(atOnce ? 'join' : 'ask-to-join', input, (k) =>
-            atOnce ? client.join(input.token, input.as, k) : client.askToJoin(input.token, input.as, k)
-          )
-          .catch(async (e) => {
-            // A lost connection is worth keeping the account for: the retry replays this join.
-            // Anything else means they can't be this person, so the account goes.
-            if (!(e instanceof SattleError && e.code === 'network')) await forget();
-            throw e;
-          });
+        // They went back and put it right after a try that didn't go through.
+        if (made.current.name !== own) {
+          await client.setMyName(own);
+          made.current.name = own;
+        }
+        await keys.run<unknown>(atOnce ? 'join' : 'ask-to-join', input, (k) =>
+          atOnce ? client.join(input.token, input.as, k) : client.askToJoin(input.token, input.as, k)
+        );
         // What the group is kept in is what they use, until they say otherwise under Account.
         const prefs = onlyIn(currency);
         if (prefs) chooseCurrencies(prefs);
@@ -228,6 +245,30 @@ export function JoinAsNewScreen({
         onPress: () => (made.current ? onJoined(made.current.token) : onSkip()),
       }}
     />
+  );
+}
+
+/** What they're called, asked as the first screen asks it, before who they are in the group. */
+function YourName({ name, onChange, onNext }: { name: string; onChange: (name: string) => void; onNext: () => void }) {
+  const trimmed = name.trim();
+  const next = () => {
+    if (trimmed) onNext();
+  };
+  return (
+    <FirstRunScreen
+      footer={
+        <Button
+          label={trimmed ? `Continue as ${trimmed}` : 'Continue'}
+          // The label holds their name, which doesn't belong in the usage record.
+          track="Continue"
+          variant="primary"
+          disabled={!trimmed}
+          onPress={next}
+        />
+      }
+    >
+      <NameQuestion name={name} onChange={onChange} onSubmit={next} />
+    </FirstRunScreen>
   );
 }
 
@@ -290,11 +331,12 @@ const NEW = '+';
 /**
  * Which group it is, the people in it, and Join. Anyone on the list can be
  * picked, whether or not someone has joined as them. Someone who isn't any of
- * them taps + and gives their own name. `join` does the joining and leaves
- * the screen; if it throws, the message is shown and the list is read again,
- * since the group may have started approving joins, or the person may have
- * been removed. A group that stopped approving since is found on the tap:
- * they join instead of asking.
+ * them taps + and is added under a name of their own, except in what two
+ * friends share, which nobody else is in. `join` does the joining and leaves the screen; if
+ * it throws, the message is shown and the list is read again, since the group
+ * may have started approving joins, or the person may have been removed. A
+ * group that stopped approving since is found on the tap: they join instead
+ * of asking.
  *
  * It draws the screen around it, so Join can sit in the screen's footer.
  */
@@ -306,9 +348,10 @@ function WhoAreYou({
   join,
   otherwise,
 }: {
-  frame: Frame;
+  /** By what the link is for: not known until it has been read. */
+  frame: (view?: JoinView) => Frame;
   token: string;
-  /** Said after what joining means: for someone whose account this tap makes. */
+  /** Said under the list: for someone whose account this tap makes. */
   aboutAccount?: string;
   /** What someone adding themselves is already called, if they have an account. */
   suggestedName?: string;
@@ -333,10 +376,11 @@ function WhoAreYou({
   const [typed, setTyped] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  const head = frame(data);
 
   if (loading) {
     return (
-      <Screen {...frame}>
+      <Screen {...head}>
         <Loading lines={3} />
       </Screen>
     );
@@ -346,16 +390,17 @@ function WhoAreYou({
     // Only a network failure is worth retrying; a dead link stays dead.
     const retry = error instanceof SattleError && error.code === 'network' ? reload : undefined;
     return (
-      <Screen {...frame}>
-        <ErrorState message={error?.message ?? 'Couldn’t load this group.'} error={error} onRetry={retry} />
+      <Screen {...head}>
+        <ErrorState message={error?.message ?? 'Couldn’t open this link.'} error={error} onRetry={retry} />
         <Button label={otherwise.label} onPress={otherwise.onPress} />
       </Screen>
     );
   }
 
+  const { pair } = data;
   const listed = data.members.length;
   // With nobody on the list at all, adding yourself is the only thing to do.
-  const adding = picked === NEW || listed === 0;
+  const adding = !pair && (picked === NEW || listed === 0);
   const member = adding ? null : (data.members.find((m) => m.ref === picked) ?? null);
   const atOnce = !data.approveJoins;
   const draft = typed ?? suggestedName ?? '';
@@ -402,7 +447,7 @@ function WhoAreYou({
     ) : undefined;
 
   return (
-    <Screen {...frame} footer={footer}>
+    <Screen {...head} footer={footer}>
       <Card style={{ gap: space.xs }}>
         <Text style={s.label}>{atOnce ? 'You’re joining' : 'You’re asking to join'}</Text>
         <Text style={s.group}>{data.groupName}</Text>
@@ -424,7 +469,15 @@ function WhoAreYou({
                   disabled={busy}
                   accessibilityRole="radio"
                   accessibilityState={{ selected: on }}
-                  style={({ pressed }) => [s.row, i === 0 && s.rowFirst, (on || pressed) && s.rowOn]}
+                  // A browser is told separately: react-native-web doesn't read accessibilityState.
+                  aria-checked={on}
+                  style={({ pressed }) => [
+                    s.row,
+                    i === 0 && s.rowFirst,
+                    // With no + after it, the last name is the end of the card.
+                    pair && i === listed - 1 && s.rowLast,
+                    (on || pressed) && s.rowOn,
+                  ]}
                 >
                   <Avatar name={m.name} dim={!on} />
                   <Text style={s.name}>{m.name}</Text>
@@ -433,28 +486,33 @@ function WhoAreYou({
               </View>
             );
           })}
-          {listed > 0 && <Divider />}
-          <Pressable
-            onPress={() => {
-              analytics.tap('Add myself', { control: 'radio' });
-              setPicked(NEW);
-            }}
-            disabled={busy}
-            accessibilityRole="radio"
-            accessibilityState={{ selected: adding }}
-            style={({ pressed }) => [
-              s.row,
-              listed === 0 && s.rowFirst,
-              !adding && s.rowLast,
-              (adding || pressed) && s.rowOn,
-            ]}
-          >
-            <View style={[s.plus, adding && { backgroundColor: color.surface }]}>
-              <Text style={s.plusText}>+</Text>
-            </View>
-            <Text style={s.name}>{listed === 0 ? 'Add yourself' : 'I’m not on this list'}</Text>
-            <View style={[s.radio, adding && s.radioOn]}>{adding && <View style={s.radioDot} />}</View>
-          </Pressable>
+          {!pair && (
+            <>
+              {listed > 0 && <Divider />}
+              <Pressable
+                onPress={() => {
+                  analytics.tap('Add myself', { control: 'radio' });
+                  setPicked(NEW);
+                }}
+                disabled={busy}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: adding }}
+                aria-checked={adding}
+                style={({ pressed }) => [
+                  s.row,
+                  listed === 0 && s.rowFirst,
+                  !adding && s.rowLast,
+                  (adding || pressed) && s.rowOn,
+                ]}
+              >
+                <View style={[s.plus, adding && { backgroundColor: color.surface }]}>
+                  <Text style={s.plusText}>+</Text>
+                </View>
+                <Text style={s.name}>{listed === 0 ? 'Add yourself' : 'I’m not on this list'}</Text>
+                <View style={[s.radio, adding && s.radioOn]}>{adding && <View style={s.radioDot} />}</View>
+              </Pressable>
+            </>
+          )}
           {adding && (
             <View style={[s.adding, s.rowLast]}>
               <TextInput
@@ -466,29 +524,40 @@ function WhoAreYou({
                 placeholder="Your name"
                 placeholderTextColor={color.inkFaint}
                 maxLength={40}
+                // Done joins at once, so what goes is what they typed and saw.
+                autoCapitalize="words"
+                autoCorrect={false}
                 editable={!busy}
                 autoFocus
               />
             </View>
           )}
         </Card>
-        <Text style={s.hint}>
-          {adding
-            ? 'You’ll be added to the group as a new member, with nothing owed either way.'
-            : member?.joined
-              ? `${member.name} has already joined on another device. You’ll be ${member.name} here too, with the same balance, and both devices stay in.`
-              : member
-                ? 'You’ll take over that name as it is, with the balance already on it.'
-                : 'Pick who you are in this group.'}
-        </Text>
+        {/* Between two friends, all that needs saying is that someone is that name already. */}
+        {(!pair || member?.joined) && (
+          <Text style={s.hint}>
+            {adding
+              ? 'You’ll be added to the group as a new member, with nothing owed either way.'
+              : member?.joined
+                ? `${member.name} has already joined on another device. You’ll be ${member.name} here too, with the same balance, and both devices stay in.`
+                : member
+                  ? 'You’ll take over that name as it is, with the balance already on it.'
+                  : 'Pick who you are in this group.'}
+          </Text>
+        )}
       </View>
 
-      <Text style={s.note}>
-        {atOnce
-          ? 'You’re in as soon as you tap Join, and can see everything in the group and add to it.'
-          : 'Someone in the group lets you in. Then you can see everything in it and add to it.'}
-        {aboutAccount ? ` ${aboutAccount}` : ''}
-      </Text>
+      {/* What joining lets them see needs no saying between two friends. */}
+      {pair ? (
+        aboutAccount && <Text style={s.note}>{aboutAccount}</Text>
+      ) : (
+        <Text style={s.note}>
+          {atOnce
+            ? 'You’re in as soon as you tap Join, and can see everything in the group and add to it.'
+            : 'Someone in the group lets you in. Then you can see everything in it and add to it.'}
+          {aboutAccount ? ` ${aboutAccount}` : ''}
+        </Text>
+      )}
     </Screen>
   );
 }

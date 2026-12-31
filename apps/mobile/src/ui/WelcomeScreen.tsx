@@ -40,7 +40,7 @@ import { RUPEES_ONLY, type CurrencyPrefs } from '../prefs/currencyPrefs';
 import { chooseCurrencies } from '../prefs/useCurrencyPrefs';
 import { API_URL, buildClient } from '../react/SattleProvider';
 import { CurrencyChips } from './CurrencyPicker';
-import { FirstRunScreen, Headline, Hero, Rise, useFirstRunStyles } from './FirstRunScreen';
+import { FirstRunScreen, NameQuestion, Rise, useFirstRunStyles } from './FirstRunScreen';
 import { NostrKeyForm } from './NostrKeyForm';
 import { Button, Card, ErrorState, Screen } from './primitives';
 import { makeStyles, radius, space, type, useColors } from './theme';
@@ -144,30 +144,8 @@ function NewAccount({
         </View>
       }
     >
-      <Hero />
-      <Rise order={1} style={s.ask}>
-        <Text style={f.kicker}>Hi there.</Text>
-        <Headline before={'What should we\n'} em="call you" after="?" />
-      </Rise>
-
-      <Rise order={2} style={s.field}>
-        <TextInput
-          style={f.input}
-          value={name}
-          onChangeText={setName}
-          // Enter only puts the keyboard away: the currencies under it are part of the answer.
-          returnKeyType="done"
-          placeholder="Your name"
-          placeholderTextColor={color.inkFaint}
-          maxLength={40}
-          editable={!busy}
-          // The iPhone's keyboard offers the name on their own contact card. Reading it ourselves
-          // would take the Contacts permission.
-          textContentType="name"
-          autoComplete="name"
-          autoCapitalize="words"
-        />
-      </Rise>
+      {/* Enter only puts the keyboard away: the currencies under it are part of the answer. */}
+      <NameQuestion name={name} onChange={setName} disabled={busy} />
 
       <Rise order={3} style={s.currencies}>
         <Text style={f.subhead}>
@@ -288,8 +266,6 @@ function SignInWithNostr({ onReady, onBack }: { onReady: (token: string) => void
 
 const useStyles = makeStyles((color) => ({
   label: { ...type.label, color: color.inkMuted },
-  ask: { alignItems: 'center', gap: space.sm },
-  field: { alignSelf: 'stretch' },
   currencies: { alignSelf: 'stretch', gap: space.md, marginTop: space.md },
   input: {
     height: 46,

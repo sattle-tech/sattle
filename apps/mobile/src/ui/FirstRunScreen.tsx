@@ -1,6 +1,7 @@
 /**
  * The frame for the first screens of a new account: the first screen
- * (WelcomeScreen) and the UPI step after it (UpiStepScreen).
+ * (WelcomeScreen) and the UPI step after it (UpiStepScreen), or, for someone
+ * who came by a group's link, their name before they join (JoinScreen).
  *
  * Unlike Screen, there's no title bar and no lines: one question in the
  * middle of the page, set large, with what answers it under it and the one
@@ -11,8 +12,8 @@
  * draws edge to edge, so its window isn't shrunk for the keyboard either: the
  * page ends where the keyboard begins (KeyboardBar), and scrolls above it.
  *
- * Headline, Hero and the styles here are the pieces both screens share, so
- * they read as one sequence.
+ * Headline, Hero, NameQuestion and the styles here are the pieces those
+ * screens share, so they read as one sequence.
  *
  * On a phone the screen comes in moving: each block rises into place a beat
  * after the one above it (Rise), and the hero pops in and then floats,
@@ -29,6 +30,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
   type StyleProp,
   type ViewStyle,
@@ -37,7 +39,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useReducedMotion } from './Coachmarks';
 import { KeyboardBar, useKeyboardUp } from './primitives';
-import { brandBlue, makeStyles, radius, space, type } from './theme';
+import { brandBlue, makeStyles, radius, space, type, useColors } from './theme';
 
 const LOGO_MARK = require('../../assets/logo-mark.png');
 
@@ -178,6 +180,54 @@ export function Hero({ sign }: { sign?: string }) {
   );
 }
 
+/**
+ * What anyone new is asked first, however they came: what they're called.
+ * It's their own name, and no group's, where they can go by another.
+ */
+export function NameQuestion({
+  name,
+  onChange,
+  onSubmit,
+  disabled,
+}: {
+  name: string;
+  onChange: (name: string) => void;
+  /** Enter goes on. Without it, it only puts the keyboard away, for a screen that asks more under this. */
+  onSubmit?: () => void;
+  disabled?: boolean;
+}) {
+  const color = useColors();
+  const s = useFirstRunStyles();
+  return (
+    <>
+      <Hero />
+      <Rise order={1} style={s.ask}>
+        <Text style={s.kicker}>Hi there.</Text>
+        <Headline before={'What should we\n'} em="call you" after="?" />
+      </Rise>
+
+      <Rise order={2} style={s.field}>
+        <TextInput
+          style={s.input}
+          value={name}
+          onChangeText={onChange}
+          onSubmitEditing={onSubmit}
+          returnKeyType="done"
+          placeholder="Your name"
+          placeholderTextColor={color.inkFaint}
+          maxLength={40}
+          editable={!disabled}
+          // The iPhone's keyboard offers the name on their own contact card. Reading it ourselves
+          // would take the Contacts permission.
+          textContentType="name"
+          autoComplete="name"
+          autoCapitalize="words"
+        />
+      </Rise>
+    </>
+  );
+}
+
 export const useFirstRunStyles = makeStyles((color) => ({
   screen: { flex: 1, backgroundColor: color.paper },
   top: {
@@ -211,6 +261,8 @@ export const useFirstRunStyles = makeStyles((color) => ({
   },
   signText: { fontSize: 28, fontWeight: '600', color: color.accent },
 
+  ask: { alignItems: 'center', gap: space.sm },
+  field: { alignSelf: 'stretch' },
   // Above the question, a quiet hello.
   kicker: { ...type.label, fontSize: 15, color: color.inkMuted, textAlign: 'center' },
   headline: {

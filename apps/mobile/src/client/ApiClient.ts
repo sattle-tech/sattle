@@ -20,6 +20,7 @@ import {
   type ExpenseInput,
   type Feedback,
   type FeedbackInput,
+  type FriendPrefs,
   type Group,
   type GroupGuestView,
   type GroupLink,
@@ -33,17 +34,21 @@ import {
   type LinkPayment,
   type MarkSettledInput,
   type Member,
+  type OpenPairInput,
+  type OpenedPair,
   type PayLink,
   type PaymentMode,
   type ReceiveAddress,
   type ReportUpiPaymentInput,
   type Settlement,
+  type SettleTogetherInput,
   type SyncAnswer,
   type UpiOnGroupLink,
   type UpiPayee,
   type UpiProfile,
   type User,
   type WalletConnection,
+  type WhoIAm,
 } from '@sattle/core';
 import { newIdempotencyKey, type SattleClient } from './SattleClient';
 
@@ -251,6 +256,9 @@ export class ApiClient implements SattleClient {
   getCurrentUser() {
     return this.request<User>('GET', '/me');
   }
+  setMyName(displayName: string) {
+    return this.request<User>('PUT', '/me', { displayName });
+  }
   getPaymentMode() {
     // Asked once: it only changes when the server restarts. A server too old
     // to say is treated as real, so nobody is offered a payment it can't make.
@@ -368,6 +376,23 @@ export class ApiClient implements SattleClient {
   }
   async declineJoin(requestId: string, idempotencyKey = newIdempotencyKey()) {
     await this.request('POST', `/join-requests/${encodeURIComponent(requestId)}/decline`, undefined, idempotencyKey);
+  }
+
+  beSomeoneElse(groupId: string, who: WhoIAm, idempotencyKey = newIdempotencyKey()) {
+    return this.request<Member>('PUT', `/groups/${groupId}/me`, who, idempotencyKey);
+  }
+
+  setFriends(people: string[][], idempotencyKey = newIdempotencyKey()) {
+    return this.request<FriendPrefs>('PUT', '/me/friends', { people }, idempotencyKey);
+  }
+  openPair(input: OpenPairInput, idempotencyKey = newIdempotencyKey()) {
+    return this.request<OpenedPair>('POST', '/pairs', input, idempotencyKey);
+  }
+  hidePair(groupId: string, hidden: boolean, idempotencyKey = newIdempotencyKey()) {
+    return this.request<FriendPrefs>('PUT', `/groups/${groupId}/hidden`, { hidden }, idempotencyKey);
+  }
+  settleTogether(input: SettleTogetherInput, idempotencyKey = newIdempotencyKey()) {
+    return this.request<Settlement[]>('POST', '/settlements/together', input, idempotencyKey);
   }
 
   getGroupLink(groupId: string) {
