@@ -50,11 +50,12 @@ import { currencyWord, formatAmount, isBitcoin, settledByMarking, type Debt, typ
 import { useScreenView } from '../analytics/useScreenView';
 import { useSettleFlow } from '../react/useSettleFlow';
 import { InvoicePanel } from './InvoicePanel';
+import { Ambient, useHeroSize } from './Hero';
 import { Button, Card, Dialog, ErrorState, QuoteBreakdown, SatLine } from './primitives';
 import { share } from './share';
 import { makeStyles, radius, space, type, useColors } from './theme';
 import { usePaidIn } from './PaidIn';
-import { MarkSettledForm, SettleAmount, useAmountChoice } from './SettleAmount';
+import { LIT, MarkSettledForm, SettleAmount, useAmountChoice } from './SettleAmount';
 import { copyToPayLine, UpiPanel } from './UpiPanel';
 import { UpiReceiptRows } from './UpiReceiptRows';
 
@@ -76,6 +77,8 @@ export function SettleUpSheet({
   const color = useColors();
   const s = useStyles();
   const flow = useSettleFlow(debt, members, groupName, currency);
+  // The sheet's edges.
+  const sizeOf = useHeroSize(2 * space.xl);
   // Each step of paying is its own showing, so where people stop is in the record.
   useScreenView('Settle up', { groupId: debt.groupId, step: flow.step });
   const [draft, setDraft] = useState('');
@@ -192,7 +195,8 @@ export function SettleUpSheet({
       <View style={s.sheet}>
         <Text style={s.title}>Pay {recipient.displayName} by UPI</Text>
         <View style={s.amountBlock}>
-          <Text style={s.amount}>{amount}</Text>
+          <Ambient strength={LIT} />
+          <Text style={[s.amount, { fontSize: sizeOf(amount) }]}>{amount}</Text>
         </View>
         <Text style={s.body}>{instructions}</Text>
 
@@ -250,7 +254,8 @@ export function SettleUpSheet({
       <View style={s.sheet}>
         <Text style={s.title}>Pay {recipient.displayName}</Text>
         <View style={s.amountBlock}>
-          <Text style={s.amount}>{amount}</Text>
+          <Ambient strength={LIT} />
+          <Text style={[s.amount, { fontSize: sizeOf(amount) }]}>{amount}</Text>
           {/* Under a rupee amount, what it comes to. A sats amount says it already. */}
           {invoice.quote && !sats && <SatLine sats={invoice.quote.amountSat} />}
         </View>
@@ -521,7 +526,7 @@ const useStyles = makeStyles((color) => ({
   title: { ...type.title, color: color.ink, marginBottom: space.xs },
   body: { ...type.body, color: color.inkMuted, marginBottom: space.md },
   input: {
-    height: 46,
+    height: 48,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: color.lineStrong,
     borderRadius: radius.md,
@@ -550,7 +555,6 @@ const useStyles = makeStyles((color) => ({
     backgroundColor: color.surfaceSunken,
     borderRadius: radius.md,
     padding: space.md,
-    gap: 2,
     marginBottom: space.md,
   },
   receiptRows: {

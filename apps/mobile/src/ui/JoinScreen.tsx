@@ -49,8 +49,9 @@ import { useAppData } from '../data/useAppData';
 import { onlyIn } from '../prefs/currencyPrefs';
 import { chooseCurrencies } from '../prefs/useCurrencyPrefs';
 import { API_URL, buildClient, useActionKeys, useAsync, useClient, useRead } from '../react/SattleProvider';
+import { Hero, HERO_INSET, heroInk, useHeroNameSize } from './Hero';
 import { Avatar, Button, Card, Divider, ErrorState, Glyph, Loading, Screen, SectionLabel } from './primitives';
-import { makeStyles, radius, space, type, useColors } from './theme';
+import { coverFor, makeStyles, radius, space, type, useColors } from './theme';
 import { useUnsaved } from './unsaved';
 
 /** The header of the screen that something is on. */
@@ -324,6 +325,7 @@ function WhoAreYou({
 }) {
   const color = useColors();
   const s = useStyles();
+  const sizeOf = useHeroNameSize(HERO_INSET);
   const client = useClient();
   // Read ahead by the screen that led here, when one did: the list is there as this opens. It's
   // asked for again behind that, and a link turned off since shows as that.
@@ -403,10 +405,10 @@ function WhoAreYou({
 
   return (
     <Screen {...frame} footer={footer}>
-      <Card style={{ gap: space.xs }}>
-        <Text style={s.label}>{atOnce ? 'You’re joining' : 'You’re asking to join'}</Text>
-        <Text style={s.group}>{data.groupName}</Text>
-      </Card>
+      <Hero cover={coverFor(data.groupName)} style={{ gap: space.xs }}>
+        <Text style={s.joining}>{atOnce ? 'You’re joining' : 'You’re asking to join'}</Text>
+        <Text style={[s.group, sizeOf(data.groupName)]}>{data.groupName}</Text>
+      </Hero>
 
       <View>
         <SectionLabel>Who are you?</SectionLabel>
@@ -495,9 +497,10 @@ function WhoAreYou({
 
 const useStyles = makeStyles((color) => ({
   label: { ...type.label, color: color.inkMuted },
-  group: { ...type.display, color: color.ink },
-  hint: { ...type.caption, color: color.inkFaint, lineHeight: 18, marginTop: space.sm },
-  note: { ...type.caption, color: color.inkFaint, lineHeight: 18 },
+  joining: { ...type.label, color: heroInk.ink },
+  group: { ...type.display, color: heroInk.ink },
+  hint: { ...type.caption, color: color.inkFaint, marginTop: space.sm },
+  note: { ...type.caption, color: color.inkFaint },
   error: { ...type.caption, color: color.danger },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.lg },
   // The card's corners are rounded and it doesn't clip, so the rows at its ends are too.
@@ -506,8 +509,8 @@ const useStyles = makeStyles((color) => ({
   rowOn: { backgroundColor: color.accentWash },
   // The same circle an avatar is, for the row that has no name yet.
   plus: {
-    width: 36,
-    height: 36,
+    width: 40,
+    height: 40,
     borderRadius: radius.pill,
     backgroundColor: color.surfaceSunken,
     alignItems: 'center',
@@ -517,8 +520,8 @@ const useStyles = makeStyles((color) => ({
   adding: { backgroundColor: color.accentWash, paddingHorizontal: space.lg, paddingBottom: space.lg },
   name: { ...type.body, flex: 1, fontWeight: '500', color: color.ink },
   radio: {
-    width: 20,
-    height: 20,
+    width: 24,
+    height: 24,
     borderRadius: radius.pill,
     borderWidth: 1.5,
     borderColor: color.lineStrong,
@@ -526,11 +529,11 @@ const useStyles = makeStyles((color) => ({
     justifyContent: 'center',
   },
   radioOn: { borderColor: color.accent },
-  radioDot: { width: 10, height: 10, borderRadius: radius.pill, backgroundColor: color.accent },
+  radioDot: { width: 12, height: 12, borderRadius: radius.pill, backgroundColor: color.accent },
   // The camera's own room to be tapped reaches the card's edge, so the icon lines up with the field's end.
   linkRow: { flexDirection: 'row', alignItems: 'center', gap: space.xs, marginRight: -space.sm },
   input: {
-    height: 46,
+    height: 48,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: color.lineStrong,
     borderRadius: radius.md,

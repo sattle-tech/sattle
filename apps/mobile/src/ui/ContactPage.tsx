@@ -89,11 +89,11 @@ function Mark({ name }: { name: GlyphName }) {
   );
 }
 
-const MARK = 44;
+const MARK = 48;
 
 const useStyles = makeStyles((color) => ({
   top: { flexDirection: 'row', gap: space.md },
-  words: { flex: 1, gap: 2 },
+  words: { flex: 1 },
   mark: { width: MARK, height: MARK, borderRadius: MARK / 2, alignItems: 'center', justifyContent: 'center', backgroundColor: color.accentWash },
   title: { ...type.heading, color: color.ink },
   body: { ...type.body, color: color.inkMuted },

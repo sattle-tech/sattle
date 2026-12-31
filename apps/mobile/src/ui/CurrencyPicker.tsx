@@ -241,8 +241,8 @@ const useStyles = makeStyles((color) => ({
   rowOn: { backgroundColor: color.accentWash },
   // The circle an avatar is, holding the unit the currency is counted in.
   mark: {
-    width: 44,
-    height: 44,
+    width: 48,
+    height: 48,
     borderRadius: radius.pill,
     backgroundColor: color.surfaceSunken,
     alignItems: 'center',
@@ -250,12 +250,12 @@ const useStyles = makeStyles((color) => ({
   },
   markText: { ...type.amountSm, fontWeight: '500', color: color.ink },
   // A sign on its own is set larger, to weigh the same as a word.
-  markSign: { fontSize: 20 },
+  markSign: { ...type.title },
   name: { ...type.body, fontWeight: '500', color: color.ink },
-  detail: { ...type.caption, color: color.inkMuted, lineHeight: 17, marginTop: 1 },
+  detail: { ...type.caption, color: color.inkMuted },
   check: {
-    width: 22,
-    height: 22,
+    width: 24,
+    height: 24,
     borderRadius: radius.sm,
     borderWidth: 1.5,
     borderColor: color.lineStrong,
@@ -263,16 +263,16 @@ const useStyles = makeStyles((color) => ({
     justifyContent: 'center',
   },
   checkOn: { backgroundColor: color.accent, borderColor: color.accent },
-  checkMark: { color: color.onAccent, fontSize: 13, fontWeight: '700' },
+  checkMark: { color: color.onAccent, ...type.caption, fontWeight: '700' },
   label: { ...type.label, color: color.inkMuted },
-  outcome: { ...type.caption, color: color.inkMuted, lineHeight: 18 },
+  outcome: { ...type.caption, color: color.inkMuted },
   chips: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: space.sm },
   // The edge is there, clear, when it's off, so a chip doesn't move as it's ticked.
   // Three to a line on a phone, ticked or not.
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: space.sm,
     minHeight: 48,
     minWidth: 96,
     justifyContent: 'center',
@@ -283,6 +283,6 @@ const useStyles = makeStyles((color) => ({
     backgroundColor: color.surfaceSunken,
   },
   chipOn: { borderColor: color.accent, backgroundColor: color.accentWash },
-  chipLabel: { fontSize: 16, fontWeight: '500', color: color.inkMuted },
+  chipLabel: { ...type.body, fontWeight: '500', color: color.inkMuted },
   chipLabelOn: { color: color.ink, fontWeight: '700' },
 }));

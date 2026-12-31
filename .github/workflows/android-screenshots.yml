@@ -1,0 +1,106 @@
+name: android-screenshots
+
+# Pictures of the app on an Android phone: a demo build, opened in the emulator Android Studio runs,
+# and gone round by scripts/android-screenshots.mjs. The PNGs are the run's artifact.
+on:
+  pull_request:
+    # What can change how the app looks. Nothing else is worth an emulator.
+    paths:
+      - 'apps/mobile/**'
+      - 'packages/core/**'
+      - 'package-lock.json'
+      - 'scripts/android-screenshots.mjs'
+      - '.github/workflows/android-screenshots.yml'
+  workflow_dispatch:
+
+# A new push to a pull request makes the pictures of the previous one pointless.
+concurrency:
+  group: android-screenshots-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  screenshots:
+    name: android screenshots
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # No secrets and no variables anywhere in this file, so it works the same for a fork.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          # As in android-build.yml: the default's legacy 'tools' package no longer exists.
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: false
+
+      # The build and the emulator's own disk want more room than the image leaves. None of this is used here.
+      - name: Make room
+        run: sudo rm -rf /usr/share/dotnet /usr/local/.ghcup /opt/ghc /opt/hostedtoolcache/CodeQL
+
+      # android/ is not committed; this creates it from app.json and the config plugins.
+      - name: Generate native Android project
+        working-directory: ./apps/mobile
+        run: npx expo prebuild --platform android --no-install
+
+      # A release build, since a debug one shows its developer's menu and wants Metro running. With
+      # no SATTLE_UPLOAD_* properties it's signed with the debug key. Only for the emulator's
+      # processor, which is a quarter of the native code.
+      #
+      # The APK stays on this machine. It has made-up balances in it and looks like the app, so it's
+      # never uploaded, under any name: android-build.yml has the one to install.
+      - name: Build the demo app
+        working-directory: ./apps/mobile/android
+        env:
+          # The demo's data, so it needs no server and no address of one.
+          EXPO_PUBLIC_USE_MOCK: 'true'
+        run: |
+          ./gradlew assembleRelease -PreactNativeArchitectures=x86_64
+          # Gradle stays in memory for the next build. The emulator needs it more.
+          ./gradlew --stop
+
+      # Without KVM the emulator runs in software, too slowly to be any use.
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Take the pictures
+        # Its own limit, inside the job's: out of time here is a failed step, and the upload still runs.
+        timeout-minutes: 25
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          # With Google's services, as on nearly every phone, but not Play, whose image gives no root
+          # and so no way to set the clock.
+          target: google_apis
+          arch: x86_64
+          # 1080x2400.
+          profile: pixel_7
+          cores: 4
+          ram-size: 4096M
+          # So that the keyboard on the screen stays out of the pictures.
+          enable-hw-keyboard: true
+          disable-animations: true
+          disable-spellchecker: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: node scripts/android-screenshots.mjs apps/mobile/android/app/build/outputs/apk/release/app-release.apk android-screenshots
+
+      # Also when a screen wasn't reached: then the folder has the pictures up to there, the screen it
+      # stopped on and the phone's log.
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: android-screenshots
+          path: android-screenshots/
+          retention-days: 14

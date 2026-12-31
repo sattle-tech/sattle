@@ -673,7 +673,7 @@ const useStyles = makeStyles((color) => ({
   switchTitle: { ...type.body, fontWeight: '600', color: color.ink },
   input: {
     flex: 1,
-    height: 46,
+    height: 48,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: color.lineStrong,
     borderRadius: radius.md,

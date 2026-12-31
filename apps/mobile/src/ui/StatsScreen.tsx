@@ -29,10 +29,10 @@ import { useScreenView } from '../analytics/useScreenView';
 import { groupStatsOf, monthsOf, percent, periodLabel, type Bucket, type GroupStats, type Most, type Period, type PersonStats, type Way } from '../data/stats';
 import { KEEP_CURRENT_MS, useGroupSnapshot, useKeepCurrent, useView } from '../data/useAppData';
 import { Coachmarks, type Coachmark } from './Coachmarks';
-import { CoverArt } from './CoverArt';
+import { Hero, HERO_INSET, heroInk, Pane, useHeroSize } from './Hero';
 import { count } from './GroupDetailScreen';
 import { Avatar, BreakdownRow, Card, ErrorState, Glyph, Loading, Screen, Segmented, useScroller, type GlyphName } from './primitives';
-import { barFor, coverFor, makeStyles, radius, shadow, space, type, useColorMode, useColors } from './theme';
+import { barFor, coverFor, makeStyles, radius, shadow, space, textSize, type, useColorMode, useColors } from './theme';
 import { markTipSeen, useOnce } from './tips';
 import { OnTop } from './TopLayer';
 
@@ -185,6 +185,9 @@ function Months({ months, period, onPick }: { months: Period[]; period: Period; 
   );
 }
 
+/** The longest amount the averages' three columns, or the total's two, have room for on a small phone: "₹1,23,456". */
+const FITS = 9;
+
 /** What the group spent, on its own cover, and what of that was the user's. */
 function Total({
   name,
@@ -200,38 +203,36 @@ function Total({
   fmt: Fmt;
 }) {
   const s = useStyles();
-  const cover = coverFor(name);
+  const sizeOf = useHeroSize(HERO_INSET);
+  // One under the other, then, or an amount breaks in the middle.
+  const long = mine && [mine.paid, mine.share].some((amount) => fmt(amount).length > FITS);
   return (
-    <View style={[s.total, { backgroundColor: cover.bg }]}>
-      <CoverArt cover={cover} plain />
+    <Hero cover={coverFor(name)}>
       <View>
         <Text style={s.totalLabel}>{period === 'all' ? 'Spent together' : `Spent in ${periodLabel(period)}`}</Text>
-        <Text style={s.totalAmount}>{fmt(stats.spent)}</Text>
+        <Text style={[s.totalAmount, { fontSize: sizeOf(fmt(stats.spent)) }]}>{fmt(stats.spent)}</Text>
         <Text style={s.totalMeta}>
           {count(stats.count, 'expense')} · {stats.when}
         </Text>
       </View>
       {mine && (
-        <View style={s.mine}>
+        <View style={[s.mine, long && s.mineLong]}>
           {(
             [
               ['You paid', mine.paid],
               ['Your share', mine.share],
             ] as const
           ).map(([label, amount]) => (
-            <View key={label} style={s.mineHalf}>
+            <Pane key={label} style={long ? s.mineWhole : s.mineHalf}>
               <Text style={s.mineLabel}>{label}</Text>
               <Text style={s.mineAmount}>{fmt(amount)}</Text>
-            </View>
+            </Pane>
           ))}
         </View>
       )}
-    </View>
+    </Hero>
   );
 }
-
-/** The longest amount three columns have room for on a small phone: "₹1,23,456". */
-const FITS = 9;
 
 /** Side by side, or one under another where the amounts are long ones, as in rials or sats. */
 function Averages({ stats, fmt }: { stats: GroupStats; fmt: Fmt }) {
@@ -329,7 +330,7 @@ function People({
               aria-expanded={opened}
               style={({ pressed }) => [s.person, pressed && { backgroundColor: color.surfaceSunken }]}
             >
-              <Avatar name={p.memberId === me ? myName : name} me={p.memberId === me} size={36} />
+              <Avatar name={p.memberId === me ? myName : name} me={p.memberId === me} size={40} />
               <View style={s.grow}>
                 <View style={s.between}>
                   <Text style={s.name} numberOfLines={1}>
@@ -475,10 +476,10 @@ function Things({ stats, fmt, bar }: { stats: GroupStats; fmt: Fmt; bar: string 
   // One more is shown and not hidden behind a button that takes up as much room.
   const more = !all && spentOn.length > THINGS + 1;
   return (
-    <Card style={{ gap: space.md + 2, ...(more && { paddingBottom: space.xs }) }}>
+    <Card style={{ gap: space.md, ...(more && { paddingBottom: space.xs }) }}>
       <Title>What it went on</Title>
       {(more ? spentOn.slice(0, THINGS) : spentOn).map((t) => (
-        <View key={t.name} style={{ gap: 6 }}>
+        <View key={t.name} style={{ gap: space.sm }}>
           <View style={s.between}>
             <Text style={s.name} numberOfLines={1}>
               {t.name}
@@ -633,20 +634,20 @@ function Bar({ part, ink, bare }: { part: number; ink: string; bare?: boolean })
 const useStyles = makeStyles((color) => ({
   empty: { ...type.body, color: color.inkMuted },
   pad: { paddingHorizontal: space.lg },
-  grow: { flex: 1, minWidth: 0, gap: 6 },
+  grow: { flex: 1, minWidth: 0, gap: space.sm },
   between: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: space.md },
   line: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.line },
-  title: { fontSize: 16, fontWeight: '700', color: color.ink },
-  name: { flexShrink: 1, fontSize: 15, fontWeight: '600', color: color.ink },
-  times: { fontSize: 13, fontWeight: '400', color: color.inkMuted },
-  amount: { ...type.amountMd, fontSize: 15, fontWeight: '600', color: color.ink },
+  title: { ...type.body, fontWeight: '700', color: color.ink },
+  name: { flexShrink: 1, ...type.body, fontWeight: '600', color: color.ink },
+  times: { fontSize: textSize.small, fontWeight: '400', color: color.inkMuted },
+  amount: { ...type.amountMd, fontWeight: '600', color: color.ink },
 
   // To the edges of the screen, so months go off it and not into its margin.
   months: { marginHorizontal: -space.lg, flexGrow: 0 },
   monthsRow: { paddingHorizontal: space.lg, gap: space.sm },
   month: {
-    height: 36,
-    paddingHorizontal: space.md + 2,
+    height: 40,
+    paddingHorizontal: space.lg,
     borderRadius: radius.pill,
     borderWidth: 1,
     borderColor: color.line,
@@ -655,33 +656,34 @@ const useStyles = makeStyles((color) => ({
     justifyContent: 'center',
   },
   monthOn: { backgroundColor: color.accent, borderColor: color.accent },
-  monthLabel: { fontSize: 14, fontWeight: '600', color: color.inkMuted },
+  monthLabel: { ...type.caption, fontWeight: '600', color: color.inkMuted },
   monthLabelOn: { color: color.onAccent },
 
-  total: { borderRadius: radius.lg + 2, padding: space.lg + 4, gap: space.lg, overflow: 'hidden', ...shadow },
-  totalLabel: { fontSize: 14, fontWeight: '600', color: '#FFFFFFE6' },
-  totalAmount: { ...type.amountLg, fontSize: 36, fontWeight: '600', letterSpacing: -0.8, color: '#FFFFFF', marginTop: 2 },
-  totalMeta: { fontSize: 14, color: '#FFFFFFD9', marginTop: 2 },
+  totalLabel: { ...type.label, color: heroInk.ink },
+  totalAmount: { ...type.amountLg, color: heroInk.ink },
+  totalMeta: { ...type.caption, color: heroInk.muted },
   mine: { flexDirection: 'row', gap: space.sm },
-  mineHalf: { flex: 1, gap: 2, paddingVertical: space.sm + 2, paddingHorizontal: space.md, borderRadius: radius.md + 2, backgroundColor: '#00000033' },
-  mineLabel: { fontSize: 13, color: '#FFFFFFD9' },
-  mineAmount: { ...type.amountMd, fontSize: 17, fontWeight: '600', color: '#FFFFFF' },
+  mineLong: { flexDirection: 'column' },
+  mineWhole: { paddingVertical: space.sm, paddingHorizontal: space.md },
+  mineHalf: { flex: 1, paddingVertical: space.sm, paddingHorizontal: space.md },
+  mineLabel: { ...type.caption, color: heroInk.muted },
+  mineAmount: { ...type.amountMd, fontWeight: '600', color: heroInk.ink },
 
-  average: { flex: 1, gap: 2, paddingHorizontal: space.md + 2 },
+  average: { flex: 1, paddingHorizontal: space.lg },
   averageLine: { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: color.line },
   averageRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: space.md, paddingVertical: space.md },
-  averageLabel: { fontSize: 13, color: color.inkMuted },
-  averageAmount: { ...type.amountMd, fontSize: 15, fontWeight: '600', color: color.ink },
+  averageLabel: { ...type.caption, color: color.inkMuted },
+  averageAmount: { ...type.amountMd, fontWeight: '600', color: color.ink },
 
   person: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md, paddingHorizontal: space.lg },
-  barRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm + 2 },
+  barRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   bar: { flex: 1, minHeight: 8, maxHeight: 8, borderRadius: radius.pill, backgroundColor: color.surfaceSunken, overflow: 'hidden' },
   fill: { height: 8, minWidth: 4, borderRadius: radius.pill },
   // As wide as "100%", so the bars all end in the same place.
-  percent: { width: 42, textAlign: 'right', fontSize: 13, fontVariant: type.amountSm.fontVariant, color: color.inkMuted },
+  percent: { width: 48, textAlign: 'right', ...type.caption, fontVariant: type.amountSm.fontVariant, color: color.inkMuted },
   // Lines up under the name: row padding, face, gap.
   detail: {
-    marginLeft: space.lg + 36 + space.md,
+    marginLeft: space.lg + 40 + space.md,
     marginRight: space.lg,
     marginBottom: space.md,
     paddingHorizontal: space.md,
@@ -690,33 +692,33 @@ const useStyles = makeStyles((color) => ({
     backgroundColor: color.surfaceSunken,
   },
 
-  readLabel: { flexShrink: 1, fontSize: 15, fontWeight: '600', color: color.ink },
-  readCount: { fontSize: 13, fontWeight: '400', color: color.inkMuted },
+  readLabel: { flexShrink: 1, ...type.body, fontWeight: '600', color: color.ink },
+  readCount: { fontSize: textSize.small, fontWeight: '400', color: color.inkMuted },
   plot: { flexDirection: 'row', height: PLOT, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.lineStrong },
   slot: { flex: 1, paddingHorizontal: 1, justifyContent: 'flex-end', alignItems: 'center' },
   column: { width: '100%', maxWidth: 24, borderTopLeftRadius: 4, borderTopRightRadius: 4 },
   columnOff: { opacity: 0.4 },
-  ticks: { flexDirection: 'row', height: 18, marginTop: 6 },
+  ticks: { flexDirection: 'row', height: 20, marginTop: space.xs },
   tickSlot: { flex: 1 },
   // Wider than its column, where the columns are thin, and centred under it all the same.
   tickBox: { position: 'absolute', width: 64, left: '50%', marginLeft: -32, alignItems: 'center' },
-  tick: { fontSize: 12, color: color.inkFaint },
+  tick: { ...type.caption, color: color.inkFaint },
   tickOn: { color: color.ink, fontWeight: '600' },
 
-  more: { minHeight: 44, justifyContent: 'center', alignItems: 'center', marginTop: -space.sm },
-  moreLabel: { fontSize: 14, fontWeight: '600', color: color.accent },
+  more: { minHeight: 48, justifyContent: 'center', alignItems: 'center', marginTop: -space.sm },
+  moreLabel: { ...type.caption, fontWeight: '600', color: color.accent },
 
   fact: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md, paddingHorizontal: space.lg },
-  factTile: { width: 40, height: 40, borderRadius: 12, backgroundColor: color.surfaceSunken, alignItems: 'center', justifyContent: 'center' },
-  factText: { flex: 1, minWidth: 0, gap: 2 },
-  factLabel: { fontSize: 13, color: color.inkMuted },
+  factTile: { width: 40, height: 40, borderRadius: radius.md, backgroundColor: color.surfaceSunken, alignItems: 'center', justifyContent: 'center' },
+  factText: { flex: 1, minWidth: 0 },
+  factLabel: { ...type.caption, color: color.inkMuted },
   // No more than half the row, whatever the payer is called.
-  factSide: { maxWidth: '50%', alignItems: 'flex-end', gap: 2 },
-  factNote: { fontSize: 13, color: color.inkMuted },
+  factSide: { maxWidth: '50%', alignItems: 'flex-end' },
+  factNote: { ...type.caption, color: color.inkMuted },
 
-  meterLabel: { fontSize: 14, color: color.inkMuted },
+  meterLabel: { ...type.caption, color: color.inkMuted },
   table: { borderRadius: radius.md, backgroundColor: color.surfaceSunken, paddingHorizontal: space.md },
-  tableRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: space.md, paddingVertical: space.sm + 2 },
-  tableName: { flexShrink: 1, fontSize: 14, color: color.ink },
-  tableAmount: { ...type.amountSm, fontSize: 14, color: color.ink },
+  tableRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: space.md, paddingVertical: space.sm },
+  tableName: { flexShrink: 1, ...type.caption, color: color.ink },
+  tableAmount: { ...type.amountSm, color: color.ink },
 }));

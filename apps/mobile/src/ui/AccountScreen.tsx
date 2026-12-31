@@ -46,6 +46,7 @@ import { homeWidgets } from '../widgets/homeWidgets';
 import { AppearancePicker, PAGE_TITLES, useGetPaid, type AccountPage } from './AccountPages';
 import { Coachmarks, type Coachmark } from './Coachmarks';
 import { currencyName } from './CurrencyPicker';
+import { Hero, HERO_INSET, heroInk, useHeroNameSize } from './Hero';
 import { Avatar, Card, Divider, ErrorState, Glyph, Loading, Screen, SectionLabel, useScroller, type GlyphName } from './primitives';
 import { makeStyles, radius, space, type, useColors } from './theme';
 import { markTipSeen, useTipSeen, type Tip } from './tips';
@@ -67,6 +68,8 @@ export function AccountScreen({ onOpen, onOpenFaq, errand = false }: AccountScre
   useScreenView('Account');
   const s = useStyles();
   const prefs = useCurrencyPrefs();
+  // Beside it, the face and the gap.
+  const sizeOf = useHeroNameSize(HERO_INSET + 56 + space.lg);
   const wallet = useWallet();
   // Who they are is what the app already has (AppData): nothing to wait for.
   const user = useViewPart((v) => v?.user);
@@ -146,15 +149,15 @@ export function AccountScreen({ onOpen, onOpenFaq, errand = false }: AccountScre
       {first.error && !user && <ErrorState message={first.error.message} error={first.error} onRetry={first.retry} />}
 
       {user && (
-        <View style={s.me}>
+        <Hero style={s.me}>
           <Avatar name={user.displayName} me size={56} />
           <View style={{ flex: 1 }}>
-            <Text style={s.name} numberOfLines={1}>
+            <Text style={[s.name, sizeOf(user.displayName)]} numberOfLines={1}>
               {user.displayName}
             </Text>
             <Text style={s.meta}>Signed in on this device</Text>
           </View>
-        </View>
+        </Hero>
       )}
 
       <Group label="Get paid">{getPaid}</Group>
@@ -301,10 +304,10 @@ function Row({
 }
 
 const useStyles = makeStyles((color) => ({
-  me: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.sm },
-  name: { ...type.title, fontSize: 22, color: color.ink },
-  meta: { ...type.caption, color: color.inkFaint, marginTop: 2 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 50, paddingHorizontal: space.lg },
+  me: { flexDirection: 'row', alignItems: 'center' },
+  name: { ...type.display, color: heroInk.ink },
+  meta: { ...type.caption, color: heroInk.muted },
+  row: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 56, paddingHorizontal: space.lg },
   rowLabel: { ...type.body, color: color.ink, flexShrink: 0 },
   rowValue: { ...type.body, color: color.inkFaint, flex: 1, textAlign: 'right' },
   label: { ...type.body, color: color.ink },

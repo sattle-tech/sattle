@@ -400,6 +400,6 @@ const useStyles = makeStyles((color) => ({
   question: { flexDirection: 'row', alignItems: 'flex-start', gap: space.sm },
   q: { ...type.label, color: color.ink, flex: 1 },
   mark: { ...type.label, color: color.inkMuted },
-  a: { ...type.caption, color: color.inkMuted, lineHeight: 18 },
+  a: { ...type.caption, color: color.inkMuted },
   footer: { ...type.caption, color: color.inkFaint, marginTop: space.sm },
 }));

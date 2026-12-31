@@ -12,8 +12,9 @@
  *    Beside the name, once something has been spent, the group's stats
  *    (StatsScreen).
  * 2. Where the user stands: owed, owing or square, and what the group has
- *    spent together next to their share of it. An expense that didn't save
- *    is said here, above the tabs, so it shows on either.
+ *    spent together next to their share of it. It's the page's hero, on a
+ *    pane of glass at the bottom of the cover (Hero.tsx). An expense that
+ *    didn't save is said under it, above the tabs, so it shows on either.
  * 3. Two tabs (Tabs), once something has been spent. They stay at the top as
  *    the list scrolls under them (PinnedTabs). The group opens on Activity.
  *
@@ -132,12 +133,13 @@ import type { ExpenseStart } from './AddExpenseScreen';
 import { useBack } from './backNavigation';
 import { Coachmarks, type Coachmark } from './Coachmarks';
 import { CoverArt } from './CoverArt';
+import { heroInk, heroNet, Pane, useHeroSize } from './Hero';
 import { currencyName } from './CurrencyPicker';
 import { QrCode } from './QrCode';
 import { MarkSettledForm } from './SettleAmount';
 import { ShareVia } from './ShareVia';
 import { Tabs, TABS_HEIGHT } from './Tabs';
-import { coverFor, initialOf, makeStyles, radius, shadow, space, type, useColorMode, useColors, wash } from './theme';
+import { coverFor, initialOf, makeStyles, radius, shadow, space, textSize, type, useColorMode, useColors, wash } from './theme';
 import { markTipSeen, useOnce, useTipSeen } from './tips';
 
 /** The two things a group is opened for. */
@@ -148,8 +150,12 @@ const TABS: ReadonlyArray<{ key: GroupTab; label: string }> = [
   { key: 'settle', label: 'Settle up' },
 ];
 
-/** Between where the user stands and the tabs. Underlined tabs have room of their own over their labels. */
-const TABS_GAP = Platform.OS === 'ios' ? space.lg : space.sm;
+/**
+ * What puts the amount under "You owe", in one text, so it's read out in one go. A browser breaks
+ * the line itself, which leaves the words as they'd be said: "You owe ₹300".
+ */
+const ONTO_ITS_LINE = Platform.OS === 'web' ? ' ' : '\n';
+const ITS_LINE = Platform.OS === 'web' ? ({ display: 'block' } as object) : null;
 
 export interface GroupDetailScreenProps {
   groupId: string;
@@ -251,10 +257,10 @@ export function GroupDetailScreen({
   const onCoverLayout = useCallback((e: LayoutChangeEvent) => {
     coverHeight.current = e.nativeEvent.layout.height;
   }, []);
-  // How far down the tabs reach the top: what's above them, and the gap. The page rises over the
-  // cover by as much as it's padded at its top, so neither counts.
+  // How far down the tabs reach the top: the cover, and what's said above them, with the gap under
+  // it. The page rises over the cover by as much as it's padded at its top, so neither counts.
   const tabsReachTop = useCallback(
-    () => coverHeight.current + aboveHeight.current + TABS_GAP - insets.top,
+    () => coverHeight.current + aboveHeight.current - insets.top,
     [insets.top]
   );
   const onScroll = useCallback(
@@ -262,7 +268,7 @@ export function GroupDetailScreen({
       const y = e.nativeEvent.contentOffset.y;
       scrolled.current = y;
       overCover.current?.(y + insets.top / 2 < coverHeight.current);
-      pinTabs.current?.(aboveHeight.current > 0 && y >= tabsReachTop() - 1);
+      pinTabs.current?.(coverHeight.current > 0 && y >= tabsReachTop() - 1);
     },
     [insets.top, tabsReachTop]
   );
@@ -298,6 +304,8 @@ export function GroupDetailScreen({
   }, [sending, showToast]);
   const refresh = useCallback(() => void appData.sync([groupId]), [appData, groupId]);
   const ways = usePayWays(data?.currency);
+  // The page's edges, and the pane's.
+  const sizeOf = useHeroSize(4 * space.lg);
 
   // Only a tap changes it: paying the last debt leaves the user on Settle up.
   const [tab, setTab] = useState<GroupTab>(tabAsked ?? 'activity');
@@ -528,42 +536,42 @@ export function GroupDetailScreen({
           onManage={onManage}
           onStats={tabbed ? onStats : undefined}
           onLayout={onCoverLayout}
-        />
+        >
+          {data.expenses.length === 0 ? (
+            // Zero because nothing has happened yet, not because it was paid off.
+            <>
+              <Text style={s.standingTitle}>No expenses yet</Text>
+              <Text style={s.standingSub}>Add the first one and you’ll see who owes what.</Text>
+            </>
+          ) : (
+            <>
+              {data.myNet === 0 ? (
+                <View style={s.squareRow}>
+                  <Glyph name="check" ink={heroInk.ink} size={20} weight={2.6} />
+                  <Text style={s.standingTitle}>All square</Text>
+                </View>
+              ) : (
+                <Text style={[s.standingTitle, { color: heroNet(data.myNet) }]}>
+                  {data.myNet > 0 ? 'You’re owed' : 'You owe'}
+                  {ONTO_ITS_LINE}
+                  <Text style={[s.standingAmount, ITS_LINE, { fontSize: sizeOf(fmt(Math.abs(data.myNet))) }]}>{fmt(Math.abs(data.myNet))}</Text>
+                </Text>
+              )}
+              <Text style={s.standingSub}>
+                Spent together <Text style={s.num}>{fmt(data.spent)}</Text> · your share{' '}
+                <Text style={s.num}>{fmt(data.myShare)}</Text>
+              </Text>
+            </>
+          )}
+        </Cover>
 
         <View style={s.body}>
           <View
-            style={s.above}
+            style={[s.above, tabbed && !!notSaved && s.aboveSaid]}
             onLayout={(e) => {
               aboveHeight.current = e.nativeEvent.layout.height;
             }}
           >
-            <View style={s.standing}>
-              {data.expenses.length === 0 ? (
-                // Zero because nothing has happened yet, not because it was paid off.
-                <>
-                  <Text style={s.standingTitle}>No expenses yet</Text>
-                  <Text style={s.standingSub}>Add the first one and you’ll see who owes what.</Text>
-                </>
-              ) : (
-                <>
-                  {data.myNet === 0 ? (
-                    <View style={s.squareRow}>
-                      <Glyph name="check" ink={color.settled} size={18} weight={2.6} />
-                      <Text style={[s.standingTitle, { color: color.settled }]}>All square</Text>
-                    </View>
-                  ) : (
-                    <Text style={[s.standingTitle, { color: data.myNet > 0 ? color.owed : color.owe }]}>
-                      {data.myNet > 0 ? 'You’re owed ' : 'You owe '}
-                      <Text style={s.standingAmount}>{fmt(Math.abs(data.myNet))}</Text>
-                    </Text>
-                  )}
-                  <Text style={s.standingSub}>
-                    Spent together <Text style={s.num}>{fmt(data.spent)}</Text> · your share{' '}
-                    <Text style={s.num}>{fmt(data.myShare)}</Text>
-                  </Text>
-                </>
-              )}
-            </View>
             {tabbed && notSaved}
           </View>
 
@@ -825,10 +833,11 @@ function SeeAll({ onPress }: { onPress: () => void }) {
 }
 
 /**
- * The top of the group: its colour, with two shapes and a dotted line drawn
- * on it so it reads as the group's own and not a plain bar, then its letter,
- * name and who is in it. White on every cover holds at least 6:1, and the
- * status bar's icons are white on it too (CoverStatusBar).
+ * The top of the group: its colour, with panes of glass drawn on it so it
+ * reads as the group's own and not a plain bar (CoverArt), then its letter,
+ * name and who is in it, and on a pane under those, where the user stands.
+ * White holds 4.5:1 wherever it's written there, and the status bar's icons
+ * are white on it too (CoverStatusBar).
  */
 function Cover({
   name,
@@ -842,6 +851,7 @@ function Cover({
   onManage,
   onStats,
   onLayout,
+  children,
 }: {
   name: string;
   line: string;
@@ -858,6 +868,8 @@ function Cover({
   /** Absent until something has been spent. */
   onStats?: () => void;
   onLayout: (e: LayoutChangeEvent) => void;
+  /** What's on the pane. */
+  children: React.ReactNode;
 }) {
   const s = useStyles();
   const insets = useSafeAreaInsets();
@@ -865,7 +877,7 @@ function Cover({
   const over = '#00000029';
   return (
     <View style={[s.cover, { backgroundColor: cover.bg, paddingTop: insets.top + space.md }]} onLayout={onLayout}>
-      <CoverArt cover={cover} />
+      <CoverArt cover={cover} plain />
       <View style={s.coverBar}>
         <Glyph name="back" label="Back to groups" onPress={onBack} ink="#FFFFFF" on={over} weight={2.2} />
         <View style={s.coverActions}>
@@ -895,7 +907,7 @@ function Cover({
         <View style={s.coverTile} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           <Text style={[s.coverLetter, { color: cover.bg }]}>{initialOf(name)}</Text>
         </View>
-        <View style={{ flex: 1, gap: 2 }}>
+        <View style={{ flex: 1 }}>
           <Text style={s.coverName} accessibilityRole="header" numberOfLines={2}>
             {name}
           </Text>
@@ -909,6 +921,7 @@ function Cover({
           </View>
         )}
       </View>
+      <Pane>{children}</Pane>
     </View>
   );
 }
@@ -1130,7 +1143,7 @@ function Activity({
     else days.push({ key, ...dayLabel(e.createdAt), items: [e] });
   }
   return (
-    <View style={{ gap: space.md + 2 }}>
+    <View style={{ gap: space.md }}>
       {days.map((day, d) => (
         <View key={day.key} style={{ gap: space.sm }}>
           <View style={d === 0 ? s.firstDay : null}>
@@ -1167,7 +1180,7 @@ function Activity({
                   <View style={s.expenseTile} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
                     <Text style={s.expenseLetter}>{initialOf(expense.description)}</Text>
                   </View>
-                  <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
                     <Text style={s.expenseName} numberOfLines={1}>
                       {expense.description}
                     </Text>
@@ -1234,7 +1247,7 @@ function Unsaved({
     <View style={[s.listCard, s.unsavedCard]} accessibilityLabel="Not saved">
       {expenses.map(({ expense, reason, unanswered }, i) => (
         <View key={expense.id} style={[s.unsavedRow, i < expenses.length - 1 && s.rowLine]}>
-          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={s.expenseName} numberOfLines={1}>
               {expense.description}
             </Text>
@@ -1703,7 +1716,7 @@ function JoinRequestCard({
         <View style={s.ring}>
           <Avatar name={request.name} size={40} />
         </View>
-        <View style={{ flex: 1, gap: 2 }}>
+        <View style={{ flex: 1 }}>
           <Text style={s.waitName}>
             {request.joined === 'you'
               ? 'Someone says they’re you, on another device'
@@ -1836,7 +1849,7 @@ function MemberRow({
   return (
     <View style={s.memberRow}>
       <Avatar name={member.displayName} me={isMe} dim={member.status === 'ghost'} size={40} />
-      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+      <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={s.memberName}>
           {member.displayName}
           {isMe ? ' (you)' : ''}
@@ -1898,7 +1911,7 @@ function AddMember({
   };
 
   return (
-    <View style={{ gap: space.sm + 2 }}>
+    <View style={{ gap: space.md }}>
       <View style={s.addRow}>
         <TextInput
           style={s.addInput}
@@ -2021,67 +2034,69 @@ function MarkSettledSheet({
 const useStyles = makeStyles((color) => ({
   screen: { flex: 1, backgroundColor: color.paper },
 
-  cover: { paddingHorizontal: space.lg + 4, paddingBottom: 38, gap: space.md + 2, overflow: 'hidden' },
+  cover: { paddingHorizontal: space.lg, paddingBottom: space.lg + radius.xl, gap: space.lg, overflow: 'hidden' },
   coverBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   coverActions: { flexDirection: 'row', gap: space.sm },
   waitingBadge: {
     position: 'absolute',
-    top: 2,
-    right: 2,
-    minWidth: 18,
-    height: 18,
-    paddingHorizontal: 5,
+    top: 0,
+    right: 0,
+    minWidth: 20,
+    height: 20,
+    paddingHorizontal: space.xs,
     borderRadius: 999,
     backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  waitingCount: { fontSize: 11, fontWeight: '800' },
-  coverTitle: { flexDirection: 'row', alignItems: 'center', gap: space.md + 2 },
+  waitingCount: { ...type.caption, fontWeight: '700' },
+  coverTitle: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   coverTile: {
     width: 56,
     height: 56,
-    borderRadius: 16,
+    borderRadius: radius.lg,
     backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
     ...shadow,
   },
   coverLetter: { fontSize: 26, fontWeight: '800' },
-  coverName: { fontSize: 26, fontWeight: '700', letterSpacing: -0.5, color: '#FFFFFF' },
-  coverLine: { fontSize: 14, color: '#FFFFFFD9' },
+  coverName: { ...type.title, fontWeight: '700', letterSpacing: -0.5, color: '#FFFFFF' },
+  coverLine: { ...type.caption, color: heroInk.muted },
 
   // Rises over the bottom of the cover, so the page reads as lying on it.
   body: {
     flexGrow: 1,
-    marginTop: -20,
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
+    marginTop: -radius.xl,
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
     backgroundColor: color.paper,
-    paddingHorizontal: space.lg + 4,
-    paddingTop: space.lg + 4,
+    paddingHorizontal: space.lg,
+    // As much as it rises, which is what tabsReachTop counts on.
+    paddingTop: radius.xl,
     paddingBottom: space.xl,
     gap: space.lg,
   },
-  above: { gap: space.lg },
-  standing: { gap: 2 },
-  standingTitle: { fontSize: 15, fontWeight: '600', color: color.ink },
-  standingAmount: { ...type.amountLg, fontSize: 26 },
-  standingSub: { fontSize: 13, color: color.inkMuted },
+  // Mostly there's nothing here, so the gap under it is its own, and only there with something said.
+  above: { gap: space.lg, marginBottom: -space.lg },
+  aboveSaid: { paddingBottom: space.lg },
+  standingTitle: { ...type.heading, color: heroInk.ink },
+  standingAmount: { ...type.amountLg },
+  standingSub: { ...type.caption, color: heroInk.muted },
   squareRow: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
   num: { fontFamily: type.amountSm.fontFamily, fontVariant: type.amountSm.fontVariant },
 
   card: {
     backgroundColor: color.surface,
-    borderRadius: 16,
+    borderRadius: radius.lg,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: color.line,
     ...shadow,
   },
   square: { alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, paddingVertical: space.xl },
   squareMark: {
-    width: 44,
-    height: 44,
+    width: 48,
+    height: 48,
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
@@ -2098,29 +2113,30 @@ const useStyles = makeStyles((color) => ({
     paddingLeft: space.lg,
     // The buttons' edge, in the rows above.
     paddingRight: space.md,
-    paddingVertical: 2,
+    paddingVertical: space.xs,
   },
-  how: { fontSize: 13, color: color.inkMuted },
-  linkBtn: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },
-  link: { fontSize: 14, fontWeight: '600', color: color.accent },
+  how: { ...type.caption, color: color.inkMuted },
+  linkBtn: { alignSelf: 'flex-start', minHeight: 48, justifyContent: 'center' },
+  link: { ...type.caption, fontWeight: '600', color: color.accent },
 
   debt: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.line, paddingBottom: space.xs },
-  debtRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm + 2, minHeight: 56, paddingLeft: space.lg, paddingRight: space.md },
-  debtLine: { flex: 1, fontSize: 15, color: color.ink },
+  // On a small phone, a long amount leaves the button no room: it goes under, at the same edge.
+  debtRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', alignContent: 'center', gap: space.md, minHeight: 56, paddingLeft: space.lg, paddingRight: space.md },
+  debtLine: { flexGrow: 1, flexShrink: 1, flexBasis: 40, ...type.body, color: color.ink },
   muted: { color: color.inkMuted },
-  debtAmount: { ...type.amountMd, fontSize: 15, fontWeight: '600' },
+  debtAmount: { ...type.amountMd, fontWeight: '600' },
   // Lines up under the names: row padding, face, gap.
-  under: { marginLeft: space.lg + 32 + space.sm + 2, marginRight: space.md, marginBottom: space.sm, gap: space.xs },
+  under: { marginLeft: space.lg + 32 + space.md, marginRight: space.md, marginBottom: space.sm, gap: space.xs },
   // Up into the bottom of the row's own height, which has nothing in it there: the link is about that row.
   // Not on a debt owed to the user: that row has Remind, and the link would lie over the bottom of it.
   settledUnder: { marginTop: -space.md },
   settledRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, flexWrap: 'wrap' },
   // Up under the note: a link's height is mostly room to tap, and would leave a gap.
-  asks: { flexDirection: 'row', alignItems: 'center', gap: space.lg + 4, flexWrap: 'wrap', marginTop: -space.sm, marginBottom: -space.xs },
+  asks: { flexDirection: 'row', alignItems: 'center', gap: space.lg, flexWrap: 'wrap', marginTop: -space.sm, marginBottom: -space.xs },
   pair: { flexDirection: 'row', gap: space.sm },
 
   // Android's and the web's tabs run the width of the page; an iPhone's keep its margins.
-  tabs: { marginTop: TABS_GAP - space.lg, ...(Platform.OS !== 'ios' && { marginHorizontal: -(space.lg + 4) }) },
+  tabs: { ...(Platform.OS !== 'ios' && { marginHorizontal: -space.lg }) },
   panel: { gap: space.lg },
   pinned: {
     position: 'absolute',
@@ -2129,7 +2145,7 @@ const useStyles = makeStyles((color) => ({
     right: 0,
     backgroundColor: color.paper,
     ...(Platform.OS === 'ios' && {
-      paddingHorizontal: space.lg + 4,
+      paddingHorizontal: space.lg,
       paddingBottom: space.sm,
       borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: color.line,
@@ -2137,25 +2153,25 @@ const useStyles = makeStyles((color) => ({
   },
 
   activityHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  h2: { fontSize: 16, fontWeight: '700', color: color.ink },
-  h3: { fontSize: 15, fontWeight: '700', color: color.ink },
+  h2: { ...type.body, fontWeight: '700', color: color.ink },
+  h3: { ...type.body, fontWeight: '700', color: color.ink },
   emptyLine: { ...type.body, color: color.inkMuted },
   // As tall as its link has to be to tap, less what that adds over and under the words.
   firstDay: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: -space.md, marginBottom: -space.sm },
-  dayLabel: { fontSize: 13, fontWeight: '700', color: color.ink },
+  dayLabel: { ...type.caption, fontWeight: '700', color: color.ink },
   dayDate: { fontWeight: '400', color: color.inkFaint },
   listCard: {
     backgroundColor: color.surface,
-    borderRadius: 16,
+    borderRadius: radius.lg,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: color.line,
     overflow: 'hidden',
     ...shadow,
   },
-  expenseRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md, paddingHorizontal: space.md + 2 },
+  expenseRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md, paddingHorizontal: space.lg },
   rowLine: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.line },
   unsavedCard: { borderColor: color.danger },
-  unsavedRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingVertical: space.md, paddingHorizontal: space.md + 2 },
+  unsavedRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingVertical: space.md, paddingHorizontal: space.lg },
   unsavedNote: { ...type.caption, color: color.danger },
   expenseTile: {
     width: 40,
@@ -2165,16 +2181,16 @@ const useStyles = makeStyles((color) => ({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  expenseLetter: { fontSize: 17, fontWeight: '700', color: color.inkMuted },
-  expenseName: { fontSize: 15, fontWeight: '600', color: color.ink },
-  expenseMeta: { fontSize: 13, color: color.inkMuted },
-  expenseSide: { alignItems: 'flex-end', gap: 2 },
-  sideLabel: { fontSize: 12 },
-  sideAmount: { ...type.amountSm, fontSize: 15, fontWeight: '700' },
+  expenseLetter: { ...type.body, fontWeight: '700', color: color.inkMuted },
+  expenseName: { ...type.body, fontWeight: '600', color: color.ink },
+  expenseMeta: { ...type.caption, color: color.inkMuted },
+  expenseSide: { alignItems: 'flex-end' },
+  sideLabel: { ...type.caption },
+  sideAmount: { ...type.amountMd, fontWeight: '700' },
 
   footer: {
-    paddingHorizontal: space.lg + 4,
-    paddingTop: space.md + 2,
+    paddingHorizontal: space.lg,
+    paddingTop: space.md,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: color.line,
     backgroundColor: color.paper,
@@ -2183,24 +2199,24 @@ const useStyles = makeStyles((color) => ({
   getPaid: { borderColor: color.accent, padding: space.lg, gap: space.sm },
   getPaidTitle: { ...type.body, fontWeight: '600', color: color.ink },
   getPaidBody: { ...type.body, color: color.inkMuted },
-  note: { fontSize: 13, lineHeight: 19, color: color.inkMuted },
+  note: { ...type.caption, color: color.inkMuted },
   error: { ...type.caption, color: color.danger },
 
   whyBody: { ...type.body, color: color.inkMuted },
-  table: { borderWidth: StyleSheet.hairlineWidth, borderColor: color.line, borderRadius: radius.md + 2, overflow: 'hidden' },
+  table: { borderWidth: StyleSheet.hairlineWidth, borderColor: color.line, borderRadius: radius.md, overflow: 'hidden' },
   tableRow: {
     flexDirection: 'row',
     // Two amounts in rials fill their columns.
     columnGap: space.sm,
-    paddingHorizontal: space.md + 2,
-    paddingVertical: space.sm + 2,
+    paddingHorizontal: space.lg,
+    paddingVertical: space.sm,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: color.line,
   },
   tableHead: { backgroundColor: color.surfaceSunken, borderTopWidth: 0 },
-  tableHeadText: { fontSize: 12, fontWeight: '600', color: color.inkMuted },
-  tableCell: { flex: 1, fontSize: 14, color: color.ink },
-  tableNum: { textAlign: 'right', fontSize: 13, fontFamily: type.amountSm.fontFamily, fontVariant: type.amountSm.fontVariant },
+  tableHeadText: { ...type.caption, fontWeight: '600', color: color.inkMuted },
+  tableCell: { flex: 1, ...type.caption, color: color.ink },
+  tableNum: { textAlign: 'right', ...type.caption, fontFamily: type.amountSm.fontFamily, fontVariant: type.amountSm.fontVariant },
   right: { textAlign: 'right' },
   tableStrong: { fontWeight: '600' },
 
@@ -2208,30 +2224,30 @@ const useStyles = makeStyles((color) => ({
     alignSelf: 'flex-start',
     maxWidth: 320,
     paddingVertical: space.md,
-    paddingHorizontal: space.md + 2,
+    paddingHorizontal: space.lg,
     borderTopLeftRadius: 4,
     borderTopRightRadius: 16,
     borderBottomLeftRadius: 16,
     borderBottomRightRadius: 16,
     backgroundColor: color.accentWash,
   },
-  bubbleText: { fontSize: 15, lineHeight: 22, color: color.ink },
+  bubbleText: { ...type.body, color: color.ink },
 
-  section: { gap: space.sm + 2 },
+  section: { gap: space.md },
   sectionRule: { paddingTop: space.lg, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.line },
   linkBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: space.sm + 2,
+    gap: space.md,
     height: 48,
-    paddingHorizontal: space.md + 2,
-    borderRadius: radius.md + 2,
+    paddingHorizontal: space.lg,
+    borderRadius: radius.md,
     backgroundColor: color.surfaceSunken,
   },
-  linkText: { flex: 1, fontSize: 15, fontWeight: '500', color: color.ink },
+  linkText: { flex: 1, ...type.body, fontWeight: '500', color: color.ink },
   qr: { alignSelf: 'center', padding: space.md, borderRadius: radius.md, backgroundColor: '#FFFFFF' },
-  infoBox: { flexDirection: 'row', gap: space.sm + 2, padding: space.md, borderRadius: radius.md + 2, backgroundColor: color.accentWash },
-  infoText: { flex: 1, fontSize: 13, lineHeight: 19, color: color.ink },
+  infoBox: { flexDirection: 'row', gap: space.md, padding: space.md, borderRadius: radius.md, backgroundColor: color.accentWash },
+  infoText: { flex: 1, ...type.caption, color: color.ink },
   addRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   addInput: {
     flex: 1,
@@ -2239,8 +2255,8 @@ const useStyles = makeStyles((color) => ({
     height: 48,
     borderWidth: 1,
     borderColor: color.lineStrong,
-    borderRadius: radius.md + 2,
-    paddingHorizontal: space.md + 2,
+    borderRadius: radius.md,
+    paddingHorizontal: space.lg,
     ...type.body,
     color: color.ink,
     backgroundColor: color.surface,
@@ -2250,28 +2266,28 @@ const useStyles = makeStyles((color) => ({
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.sm,
-    height: 44,
-    paddingLeft: 6,
-    paddingRight: space.md + 2,
+    height: 48,
+    paddingLeft: space.sm,
+    paddingRight: space.lg,
     borderRadius: 999,
     borderWidth: 1,
     borderColor: color.line,
     backgroundColor: color.surface,
   },
-  suggestName: { fontSize: 14, fontWeight: '600', color: color.ink },
+  suggestName: { ...type.caption, fontWeight: '600', color: color.ink },
 
-  waitCard: { padding: space.md + 2, borderRadius: radius.lg, gap: space.md },
+  waitCard: { padding: space.lg, borderRadius: radius.lg, gap: space.md },
   waitHead: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   ring: { borderRadius: 999, borderWidth: 2, borderColor: color.surface },
-  waitName: { fontSize: 15, fontWeight: '600', color: color.ink },
-  waitMeta: { fontSize: 13, color: color.inkMuted },
-  waitCode: { fontSize: 13, lineHeight: 19, color: color.ink },
-  code: { fontFamily: type.amountSm.fontFamily, fontSize: 15, fontWeight: '700', letterSpacing: 2 },
+  waitName: { ...type.body, fontWeight: '600', color: color.ink },
+  waitMeta: { ...type.caption, color: color.inkMuted },
+  waitCode: { ...type.caption, color: color.ink },
+  code: { fontFamily: type.amountSm.fontFamily, fontSize: textSize.body, fontWeight: '700', letterSpacing: 2 },
 
-  memberRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 60, paddingVertical: space.sm },
-  memberName: { fontSize: 15, fontWeight: '600', color: color.ink },
-  memberMeta: { fontSize: 13, color: color.inkMuted },
-  memberSide: { alignItems: 'flex-end', gap: 2 },
+  memberRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 64, paddingVertical: space.sm },
+  memberName: { ...type.body, fontWeight: '600', color: color.ink },
+  memberMeta: { ...type.caption, color: color.inkMuted },
+  memberSide: { alignItems: 'flex-end' },
   // Lines up under the name: face, gap.
   memberAction: { paddingLeft: 40 + space.md, paddingBottom: space.sm },
 }));

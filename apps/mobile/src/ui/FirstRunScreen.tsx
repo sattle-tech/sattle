@@ -195,7 +195,7 @@ export const useFirstRunStyles = makeStyles((color) => ({
   mark: {
     width: 64,
     height: 64,
-    borderRadius: 18,
+    borderRadius: radius.lg,
     overflow: 'hidden',
     backgroundColor: brandBlue,
     marginBottom: space.xs,
@@ -209,37 +209,37 @@ export const useFirstRunStyles = makeStyles((color) => ({
     justifyContent: 'center',
     marginBottom: space.xs,
   },
+  // A picture in its circle, not text.
   signText: { fontSize: 28, fontWeight: '600', color: color.accent },
 
   // Above the question, a quiet hello.
-  kicker: { ...type.label, fontSize: 15, color: color.inkMuted, textAlign: 'center' },
+  kicker: { ...type.body, fontWeight: '500', color: color.inkMuted, textAlign: 'center' },
   headline: {
-    fontSize: 32,
-    lineHeight: 38,
+    ...type.display,
     fontWeight: '400',
-    letterSpacing: -0.6,
     color: color.ink,
     textAlign: 'center',
   },
   headlineEm: { fontWeight: '800' },
-  lead: { ...type.body, fontSize: 16, lineHeight: 23, color: color.inkMuted, textAlign: 'center', maxWidth: 340 },
+  lead: { ...type.body, color: color.inkMuted, textAlign: 'center', maxWidth: 340 },
 
   // The one field, as wide as the column and as round as the chips.
   input: {
     alignSelf: 'stretch',
-    height: 58,
+    height: 56,
     borderRadius: radius.pill,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: color.line,
     backgroundColor: color.surface,
     paddingHorizontal: space.xl,
-    fontSize: 20,
+    ...type.title,
+    lineHeight: undefined,
     fontWeight: '500',
     color: color.ink,
     textAlign: 'center',
   },
-  hint: { ...type.caption, fontSize: 13, lineHeight: 18, color: color.inkFaint, textAlign: 'center' },
+  hint: { ...type.caption, color: color.inkFaint, textAlign: 'center' },
   // A second question further down the same screen.
-  subhead: { fontSize: 21, lineHeight: 27, fontWeight: '400', letterSpacing: -0.3, color: color.ink, textAlign: 'center' },
+  subhead: { ...type.title, fontWeight: '400', color: color.ink, textAlign: 'center' },
   subheadEm: { fontWeight: '800' },
 }));

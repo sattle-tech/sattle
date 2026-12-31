@@ -15,7 +15,7 @@ import { Animated, Easing, Platform, Pressable, StyleSheet, Text, View } from 'r
 
 import { analytics } from '../analytics/analytics';
 import { useReducedMotion } from './Coachmarks';
-import { makeStyles, radius, useColorMode, useColors } from './theme';
+import { makeStyles, radius, type, useColorMode, useColors } from './theme';
 
 const IOS = Platform.OS === 'ios';
 const MOVES = Platform.OS !== 'web';
@@ -131,8 +131,8 @@ const useStyles = makeStyles((color) => ({
     borderBottomColor: color.line,
   },
   markSlot: { position: 'absolute', left: 0, bottom: 0, alignItems: 'center' },
-  mark: { width: MARK, height: 3, borderTopLeftRadius: 3, borderTopRightRadius: 3, backgroundColor: color.accent },
+  mark: { width: MARK, height: 4, borderTopLeftRadius: 4, borderTopRightRadius: 4, backgroundColor: color.accent },
 
   tab: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  label: { fontSize: 15, fontWeight: '600' },
+  label: { ...type.body, fontWeight: '600' },
 }));

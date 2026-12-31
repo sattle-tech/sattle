@@ -129,5 +129,5 @@ const useStyles = makeStyles((color) => ({
   field: { alignSelf: 'stretch', gap: space.sm },
   warning: { gap: space.xs, padding: space.md, borderRadius: radius.lg, backgroundColor: color.dangerWash },
   warningTitle: { ...type.label, color: color.danger },
-  warningBody: { ...type.caption, color: color.ink, lineHeight: 18 },
+  warningBody: { ...type.caption, color: color.ink },
 }));

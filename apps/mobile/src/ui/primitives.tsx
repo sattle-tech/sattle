@@ -35,7 +35,7 @@ import { brandBlue, faceFor, layout, makeStyles, radius, shadow, space, type, us
 const LOGO_MARK = require('../../assets/logo-mark.png');
 
 /** The app icon's mark on its blue tile, then the name. The same in both modes but for the name's ink. */
-export function Logo({ label = 'Sattle', size = 30 }: { label?: string; size?: number }) {
+export function Logo({ label = 'Sattle', size = 32 }: { label?: string; size?: number }) {
   const s = useStyles();
   return (
     <View style={s.logo} accessible accessibilityRole="header" accessibilityLabel={label}>
@@ -593,7 +593,7 @@ export function SheetBody({
         keyboardShouldPersistTaps="handled"
       >
         <View style={s.sheetHead}>
-          <View style={{ flex: 1, gap: 2 }}>
+          <View style={{ flex: 1 }}>
             <Text style={s.sheetTitle} accessibilityRole="header">
               {title}
             </Text>
@@ -909,7 +909,7 @@ export function Segmented<T extends string>({
 }
 
 /** Someone's initials on their own tint (faceFor), or the accent for the person looking. Dim for someone left out. */
-export function Avatar({ name, dim, me, size = 36 }: { name: string; dim?: boolean; me?: boolean; size?: number }) {
+export function Avatar({ name, dim, me, size = 40 }: { name: string; dim?: boolean; me?: boolean; size?: number }) {
   const color = useColors();
   const mode = useColorMode();
   const s = useStyles();
@@ -1105,12 +1105,12 @@ const useStyles = makeStyles((color) => ({
     borderBottomColor: color.line,
   },
   back: { paddingRight: space.xs },
-  backText: { fontSize: 28, lineHeight: 30, color: color.inkMuted },
+  backText: { fontSize: 28, lineHeight: 32, color: color.inkMuted },
   headerTitle: { ...type.title, color: color.ink },
   logo: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   logoTile: { backgroundColor: brandBlue, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   logoName: { fontWeight: '800', letterSpacing: -0.6, color: color.ink },
-  headerSubtitle: { ...type.caption, color: color.inkFaint, marginTop: 1 },
+  headerSubtitle: { ...type.caption, color: color.inkFaint },
   scrollBody: { padding: space.lg, gap: space.lg },
   footer: {
     paddingHorizontal: space.lg,
@@ -1183,32 +1183,32 @@ const useStyles = makeStyles((color) => ({
     maxWidth: layout.maxWidth,
     maxHeight: '94%',
     backgroundColor: color.surface,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
   },
   sheetHandle: {
     alignSelf: 'center',
     width: 40,
     height: 4,
-    marginTop: space.sm + 2,
+    marginTop: space.sm,
     borderRadius: radius.pill,
     backgroundColor: color.line,
   },
-  sheetBody: { paddingHorizontal: space.lg + 4, paddingTop: space.md, paddingBottom: space.xl, gap: space.lg },
+  sheetBody: { paddingHorizontal: space.lg, paddingTop: space.md, paddingBottom: space.xl, gap: space.lg },
   sheetHead: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md },
-  sheetTitle: { fontSize: 20, fontWeight: '700', color: color.ink },
-  sheetSubtitle: { ...type.body, fontSize: 14, color: color.inkMuted },
+  sheetTitle: { ...type.title, fontWeight: '700', color: color.ink },
+  sheetSubtitle: { ...type.caption, color: color.inkMuted },
   glyphBtn: {
-    width: 44,
-    height: 44,
+    width: 48,
+    height: 48,
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
   },
   pill: {
-    minHeight: 44,
-    minWidth: 76,
-    paddingHorizontal: 14,
+    minHeight: 48,
+    minWidth: 80,
+    paddingHorizontal: space.lg,
     borderRadius: radius.pill,
     borderWidth: 1,
     borderColor: color.lineStrong,
@@ -1218,21 +1218,21 @@ const useStyles = makeStyles((color) => ({
   },
   pillPrimary: { backgroundColor: color.accent, borderColor: color.accent },
   pillSoft: { backgroundColor: color.surfaceSunken, borderColor: color.surfaceSunken },
-  pillLabel: { fontSize: 14, fontWeight: '600', color: color.ink },
+  pillLabel: { ...type.caption, fontWeight: '600', color: color.ink },
   toast: {
     position: 'absolute',
-    left: space.lg + 4,
-    right: space.lg + 4,
+    left: space.lg,
+    right: space.lg,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: space.sm + 2,
+    gap: space.md,
     paddingVertical: space.md,
     paddingHorizontal: space.lg,
-    borderRadius: radius.md + 2,
+    borderRadius: radius.md,
     backgroundColor: '#0B1426',
     ...shadow,
   },
-  toastText: { flex: 1, fontSize: 14, lineHeight: 20, color: '#FFFFFF' },
+  toastText: { flex: 1, ...type.caption, color: '#FFFFFF' },
   btn: {
     height: 48,
     borderRadius: radius.md,
@@ -1245,7 +1245,7 @@ const useStyles = makeStyles((color) => ({
   },
   btnPrimary: { backgroundColor: color.accent, borderColor: 'transparent' },
   btnQuiet: { backgroundColor: 'transparent', borderColor: 'transparent' },
-  btnLabel: { ...type.label, fontSize: 15, color: color.ink },
+  btnLabel: { ...type.body, fontWeight: '500', color: color.ink },
   btnLabelPrimary: { color: color.onAccent },
   btnHint: {
     ...type.caption,
@@ -1262,26 +1262,25 @@ const useStyles = makeStyles((color) => ({
   },
 
   learnMore: { ...type.label, color: color.accent },
-  learnMoreBody: { ...type.caption, color: color.inkMuted, lineHeight: 18 },
+  learnMoreBody: { ...type.caption, color: color.inkMuted },
 
   avatar: {
-    width: 36,
-    height: 36,
+    width: 40,
+    height: 40,
     borderRadius: radius.pill,
     backgroundColor: color.accentWash,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  avatarText: { ...type.label, fontSize: 12, color: color.accent },
+  avatarText: { ...type.label, color: color.accent },
 
   badge: {
     paddingHorizontal: space.sm,
-    paddingVertical: 3,
     borderRadius: radius.sm,
     backgroundColor: color.surfaceSunken,
     alignSelf: 'flex-start',
   },
-  badgeText: { ...type.caption, fontSize: 11, color: color.inkMuted },
+  badgeText: { ...type.caption, color: color.inkMuted },
 
   segments: {
     flexDirection: 'row',
@@ -1290,7 +1289,7 @@ const useStyles = makeStyles((color) => ({
     borderRadius: radius.md,
     backgroundColor: color.surfaceSunken,
   },
-  segment: { flex: 1, height: 36, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
+  segment: { flex: 1, height: 40, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
   segmentSelected: {
     backgroundColor: color.surface,
     borderWidth: StyleSheet.hairlineWidth,
@@ -1318,7 +1317,7 @@ const useStyles = makeStyles((color) => ({
   // Grows into the room the label leaves: measured to its own width, Android rounds a pixel off and
   // drops the last word ("A shared link" read "A shared").
   breakdownValue: { ...type.caption, color: color.inkMuted, flexGrow: 1, flexShrink: 1, textAlign: 'right' },
-  breakdownNumeric: { ...type.amountSm, fontSize: 12 },
+  breakdownNumeric: { ...type.amountSm },
 
   skeleton: {
     height: 56,

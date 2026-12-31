@@ -19,6 +19,17 @@
  *
  * Text and the edges of controls meet WCAG AA in both modes: 4.5:1 for text,
  * inkFaint included, and 3:1 for lineStrong. Check a new colour before it goes in.
+ *
+ * Five rules hold every screen together:
+ *
+ * 1. One hero. What a screen was opened for is the biggest thing on it, and
+ *    alone at that size; labels and the rest step back.
+ * 2. An 8-point grid. Gaps, insets and heights are on 8, the small ones on 4 (`space`).
+ * 3. Four sizes of text (`textSize`). Weight and colour do the rest.
+ * 4. The hero is glass: layers that let what's under them through, each with a
+ *    fine light edge (Hero.tsx).
+ * 5. The hero gives off a soft light of its own colour, the group's or the
+ *    brand's, and nothing else on the screen does.
  */
 
 import { useSyncExternalStore } from 'react';
@@ -42,8 +53,8 @@ const light = {
   line: '#E3E7ED',
   lineStrong: '#838B98',
 
-  // Accent — actions only, never decoration. The wash, with a 2px accent edge,
-  // marks the one thing on a screen that should stand out: the balance, a chosen chip.
+  // Accent — actions only, never decoration. The wash marks what's chosen, or, with a 2px accent
+  // edge, where to start. What a screen is about stands out by being its hero (Hero.tsx).
   accent: '#0B57D0',
   accentPressed: '#0842A0',
   accentWash: '#E8EEFC',
@@ -164,6 +175,7 @@ export function makeStyles<T extends Styles>(build: (color: Palette) => T): () =
   };
 }
 
+/** On 8, and on 4 for the small ones. Nothing in between: a gap that needs 10 or 14 is a gap that isn't one of these. */
 export const space = {
   xs: 4,
   sm: 8,
@@ -185,9 +197,11 @@ export const layout = {
 } as const;
 
 export const radius = {
-  sm: 6,
-  md: 10,
-  lg: 14,
+  sm: 8,
+  md: 12,
+  lg: 16,
+  /** The hero, and a sheet's top. */
+  xl: 24,
   pill: 999,
 } as const;
 
@@ -208,16 +222,31 @@ export const mono = Platform.select({
 
 const tabular: TextStyle['fontVariant'] = ['tabular-nums'];
 
+/**
+ * The four sizes text comes in. A letter or a sign drawn as a picture (a tile's initial, an
+ * emoji) is sized to its tile instead, and the tab bar keeps the sizes of a system's own.
+ */
+export const textSize = {
+  /** The hero: one to a screen. */
+  hero: 40,
+  /** What a screen, a sheet or a card is called. */
+  title: 20,
+  body: 16,
+  /** Labels, notes and everything else that steps back. */
+  small: 13,
+} as const;
+
+/** Lines are on the grid too: 48, 28, 24 and 20 tall, with room in them for scripts taller than Latin. */
 export const type = {
-  display: { fontSize: 28, fontWeight: '600' as const, letterSpacing: -0.4 },
-  title: { fontSize: 19, fontWeight: '600' as const, letterSpacing: -0.2 },
-  heading: { fontSize: 16, fontWeight: '600' as const },
-  body: { fontSize: 15, fontWeight: '400' as const, lineHeight: 21 },
-  label: { fontSize: 13, fontWeight: '500' as const },
-  caption: { fontSize: 12, fontWeight: '400' as const },
-  amountLg: { fontSize: 30, fontWeight: '500' as const, fontFamily: mono, fontVariant: tabular },
-  amountMd: { fontSize: 16, fontWeight: '500' as const, fontFamily: mono, fontVariant: tabular },
-  amountSm: { fontSize: 13, fontWeight: '400' as const, fontFamily: mono, fontVariant: tabular },
+  display: { fontSize: textSize.hero, fontWeight: '700' as const, letterSpacing: -1, lineHeight: 48 },
+  title: { fontSize: textSize.title, fontWeight: '600' as const, letterSpacing: -0.2, lineHeight: 28 },
+  heading: { fontSize: textSize.body, fontWeight: '600' as const, lineHeight: 24 },
+  body: { fontSize: textSize.body, fontWeight: '400' as const, lineHeight: 24 },
+  label: { fontSize: textSize.small, fontWeight: '500' as const, lineHeight: 20 },
+  caption: { fontSize: textSize.small, fontWeight: '400' as const, lineHeight: 20 },
+  amountLg: { fontSize: textSize.hero, fontWeight: '600' as const, letterSpacing: -1, lineHeight: 48, fontFamily: mono, fontVariant: tabular },
+  amountMd: { fontSize: textSize.body, fontWeight: '500' as const, lineHeight: 24, fontFamily: mono, fontVariant: tabular },
+  amountSm: { fontSize: textSize.small, fontWeight: '400' as const, lineHeight: 20, fontFamily: mono, fontVariant: tabular },
 } as const;
 
 /** Soft, low-contrast elevation. Nothing should float dramatically. */
@@ -252,7 +281,13 @@ export const covers = [
   { name: 'slate', bg: '#2E3A4F', light: '#3F4D66', dark: '#1F283A', glow: '#94A5C2' },
 ] as const;
 
-export type Cover = (typeof covers)[number];
+export type Cover = Readonly<Record<'name' | 'bg' | 'light' | 'dark' | 'glow', string>>;
+
+/**
+ * The brand's own cover, for a hero that is no one group's: the logo's blue, deeper, so that it
+ * isn't taken for something to press.
+ */
+export const brandCover: Cover = { name: 'brand', bg: '#0A2C73', light: '#1746A8', dark: '#071F54', glow: '#7FA2FF' };
 
 /**
  * The letter that stands for a name on a tile: its first character, taken

@@ -664,11 +664,11 @@ const useStyles = makeStyles((color) => ({
   empty: { ...type.caption, color: color.inkFaint },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.lg },
   rowTitle: { ...type.body, fontWeight: '500', color: color.ink },
-  rowMeta: { ...type.caption, color: color.inkFaint, marginTop: 1 },
+  rowMeta: { ...type.caption, color: color.inkFaint },
   rowAmountGone: { ...type.amountMd, color: color.inkFaint, textDecorationLine: 'line-through' },
   rowAmountUndo: { alignItems: 'flex-end' },
   rowAmountQuiet: { ...type.amountMd, color: color.inkFaint },
-  rowUndone: { ...type.caption, color: color.owe, marginTop: 1 },
+  rowUndone: { ...type.caption, color: color.owe },
 
   sheet: { padding: space.xl, gap: space.sm },
   title: { ...type.title, color: color.ink, marginBottom: space.xs },
@@ -682,8 +682,8 @@ const useStyles = makeStyles((color) => ({
     paddingVertical: space.sm,
   },
   rowsLabel: { ...type.caption, color: color.inkFaint, marginTop: space.sm },
-  note: { ...type.caption, color: color.inkMuted, lineHeight: 18 },
-  error: { ...type.caption, color: color.danger, lineHeight: 18 },
+  note: { ...type.caption, color: color.inkMuted },
+  error: { ...type.caption, color: color.danger },
   ask: { gap: space.sm, padding: space.md, borderRadius: radius.md, backgroundColor: color.surfaceSunken },
   askTitle: { ...type.body, fontWeight: '600', color: color.ink },
   proof: {
@@ -694,5 +694,5 @@ const useStyles = makeStyles((color) => ({
   },
   proofLabel: { ...type.caption, color: color.inkFaint },
   proofValue: { ...type.amountSm, color: color.ink },
-  proofNote: { ...type.caption, color: color.inkMuted, lineHeight: 18 },
+  proofNote: { ...type.caption, color: color.inkMuted },
 }));

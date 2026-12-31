@@ -170,7 +170,7 @@ const useStyles = makeStyles((color) => ({
     borderRadius: radius.md,
     padding: space.md,
   },
-  idText: { flex: 1, gap: 2 },
+  idText: { flex: 1 },
   idLabel: { ...type.caption, color: color.inkFaint },
   id: { ...type.amountMd, color: color.ink },
   copied: { ...type.caption, color: color.inkMuted },

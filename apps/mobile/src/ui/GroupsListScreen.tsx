@@ -3,10 +3,10 @@
  * familiar within a second — this is deliberately Splitwise-shaped.
  *
  * The headline number is the user's net position across every group, which
- * is the one thing people open this kind of app to check, on the accent wash
- * so it's the first thing seen. Rupees and sats don't add up to one number, so
- * someone with groups in both gets one each, side by side. What's owed each way
- * is on the groups' own rows below.
+ * is the one thing people open this kind of app to check, so it's the
+ * screen's hero (Hero.tsx), in the brand's blue. Rupees and sats don't add up
+ * to one number, so someone with groups in both gets one each, side by side.
+ * What's owed each way is on the groups' own rows below.
  *
  * Each group's tile is its cover colour (coverFor) with its first letter, the
  * same colour its own screen opens on. With no groups yet, the list is
@@ -31,6 +31,7 @@ import { useActionKeys, useClient } from '../react/SattleProvider';
 import { siriAvailable } from '../siri/siri';
 import { Amount, Avatar, Badge, Button, Card, ErrorState, Loading, Screen, SectionLabel } from './primitives';
 import { useCurrencyPrefs } from '../prefs/useCurrencyPrefs';
+import { Hero, HERO_INSET, heroInk, heroNet, useHeroSize } from './Hero';
 import { coverFor, initialOf, makeStyles, radius, space, type, useColors } from './theme';
 
 /** How often the list checks for other people's changes while it's up and nothing is waiting. */
@@ -58,6 +59,7 @@ export function GroupsListScreen({
   const s = useStyles();
   // Before any group, nothing is owed in any currency: say it in the one they start groups in.
   const prefs = useCurrencyPrefs();
+  const sizeOf = useHeroSize(HERO_INSET);
 
   // Drawn from what the app already has (AppData), so it's up the moment it opens, and kept
   // current behind it: a payment, someone else's spend, or a request to join being let in.
@@ -98,29 +100,33 @@ export function GroupsListScreen({
 
   return (
     <Screen title="Sattle" brand>
-      <View style={s.balance}>
+      <Hero style={s.balance}>
         <Text style={s.balanceLabel}>Across all groups</Text>
         {first.waiting ? (
           // Not "nothing to settle" before it's known that there isn't.
           <Loading lines={1} />
         ) : totals.size === 0 ? (
           <>
-            <Text style={[s.big, { color: color.settled }]}>{formatAmount(0, prefs.newGroups)}</Text>
-            <Text style={[s.nothingYet, s.strong]}>Nothing to settle yet.</Text>
+            <Text style={s.big}>{formatAmount(0, prefs.newGroups)}</Text>
+            <Text style={s.nothingYet}>Nothing to settle yet.</Text>
           </>
         ) : (
           <View style={s.totals}>
             {[...totals].map(([currency, net]) => (
               <View key={currency} style={s.total}>
-                <Text style={[s.direction, { color: net > 0 ? color.owed : net < 0 ? color.owe : color.inkMuted }]}>
+                <Text style={[s.direction, { color: heroNet(net) }]}>
                   {net > 0 ? 'You’re owed' : net < 0 ? 'You owe' : 'All square'}
                 </Text>
-                {net !== 0 && <Amount minor={net} currency={currency} size="lg" net />}
+                {net !== 0 && (
+                  <Text style={[s.big, { color: heroNet(net), fontSize: sizeOf(formatAmount(Math.abs(net), currency)) }]}>
+                    {formatAmount(Math.abs(net), currency)}
+                  </Text>
+                )}
               </View>
             ))}
           </View>
         )}
-      </View>
+      </Hero>
 
       {asked && asked.length > 0 && (
         <View>
@@ -262,7 +268,7 @@ function FirstGroup({ onNewGroup, onJoin }: { onNewGroup?: (example?: string) =>
       )}
       {onJoin && (
         <View style={s.joinCard}>
-          <View style={{ flex: 1, gap: 2 }}>
+          <View style={{ flex: 1 }}>
             <Text style={s.kindTitle}>Got a link from a friend?</Text>
             <Text style={s.startBody}>Open it, then pick your name to join their group.</Text>
           </View>
@@ -333,27 +339,18 @@ function WaitingToJoin({ request }: { request: JoinRequest }) {
 }
 
 const useStyles = makeStyles((color) => ({
-  // The one thing on Home that should stand out: the wash with a 2px accent edge.
-  balance: {
-    backgroundColor: color.accentWash,
-    borderWidth: 2,
-    borderColor: color.accent,
-    borderRadius: radius.lg + 2,
-    padding: space.lg + 2,
-    gap: space.xs,
-  },
-  balanceLabel: { ...type.label, color: color.inkMuted },
+  balance: { gap: space.sm },
+  balanceLabel: { ...type.label, color: heroInk.muted },
   // Each as wide as its own amount: ones too long to share a line go under each other, and one
-  // too long for the card wraps inside it.
-  totals: { flexDirection: 'row', flexWrap: 'wrap', columnGap: space.xxl, rowGap: space.md },
-  total: { flexShrink: 1, gap: space.xs },
+  // too long for the card is set smaller (useHeroSize).
+  totals: { flexDirection: 'row', flexWrap: 'wrap', columnGap: space.xl, rowGap: space.md },
+  total: { flexShrink: 1 },
   direction: { ...type.heading },
-  big: { ...type.amountLg },
-  nothingYet: { ...type.body, color: color.inkMuted },
-  strong: { fontWeight: '600', color: color.ink },
-  groupsHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 },
+  big: { ...type.amountLg, color: heroInk.ink },
+  nothingYet: { ...type.heading, color: heroInk.ink },
+  groupsHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 48 },
   groupsTitle: { ...type.heading, color: color.ink },
-  link: { minHeight: 44, justifyContent: 'center' },
+  link: { minHeight: 48, justifyContent: 'center' },
   linkText: { ...type.body, fontWeight: '500', color: color.accent },
   netWord: { ...type.caption },
   square: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
@@ -363,25 +360,24 @@ const useStyles = makeStyles((color) => ({
     backgroundColor: color.accentWash,
     borderWidth: 2,
     borderColor: color.accent,
-    borderRadius: radius.lg + 2,
+    borderRadius: radius.lg,
     padding: space.lg,
     gap: space.md,
   },
   startTitle: { ...type.heading, color: color.ink },
-  startBody: { ...type.label, fontWeight: '400', lineHeight: 19, color: color.inkMuted },
+  startBody: { ...type.label, fontWeight: '400', color: color.inkMuted },
   kinds: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   kind: {
     flexBasis: '47%',
     flexGrow: 1,
-    minHeight: 76,
+    minHeight: 80,
     padding: space.md,
-    gap: 2,
-    borderRadius: radius.md + 2,
+    borderRadius: radius.md,
     borderWidth: 1,
     borderColor: color.line,
     backgroundColor: color.surface,
   },
-  kindEmoji: { fontSize: 20, lineHeight: 24 },
+  kindEmoji: { ...type.title, lineHeight: 24 },
   kindTitle: { ...type.body, fontWeight: '600', color: color.ink },
   joinCard: {
     flexDirection: 'row',
@@ -389,7 +385,7 @@ const useStyles = makeStyles((color) => ({
     gap: space.md,
     padding: space.md,
     paddingLeft: space.lg,
-    borderRadius: radius.lg + 2,
+    borderRadius: radius.lg,
     backgroundColor: color.surfaceSunken,
   },
   row: {
@@ -401,7 +397,7 @@ const useStyles = makeStyles((color) => ({
   net: { alignItems: 'flex-end' },
   rowBorder: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.line },
   groupName: { ...type.body, fontWeight: '500', color: color.ink },
-  groupMeta: { ...type.caption, color: color.inkFaint, marginTop: 1 },
+  groupMeta: { ...type.caption, color: color.inkFaint },
   waitingTop: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   waitingBody: { ...type.body, color: color.inkMuted },
   code: { ...type.amountLg, color: color.ink, letterSpacing: 6 },

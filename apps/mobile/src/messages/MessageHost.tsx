@@ -317,7 +317,7 @@ function Banner({ message, onAct, onClose }: { message: AppMessageView; onAct: (
   return (
     <View style={[s.bannerWrap, { paddingTop: insets.top + space.sm }]}>
       <View style={s.banner} accessibilityRole="summary">
-        <View style={{ flex: 1, gap: 2 }}>
+        <View style={{ flex: 1 }}>
           <Text style={s.bannerTitle} numberOfLines={1}>
             {message.title}
           </Text>
@@ -355,7 +355,7 @@ const useStyles = makeStyles((color) => ({
     ...shadow,
   },
   bannerTitle: { ...type.heading, color: color.ink },
-  bannerBody: { ...type.caption, fontSize: 13, lineHeight: 18, color: color.inkMuted },
-  bannerAction: { alignSelf: 'flex-start', marginTop: space.xs, paddingVertical: 2 },
-  bannerActionText: { ...type.label, fontSize: 14, fontWeight: '600', color: color.accent },
+  bannerBody: { ...type.caption, color: color.inkMuted },
+  bannerAction: { alignSelf: 'flex-start', marginTop: space.xs, paddingVertical: space.xs },
+  bannerActionText: { ...type.label, fontWeight: '600', color: color.accent },
 }));

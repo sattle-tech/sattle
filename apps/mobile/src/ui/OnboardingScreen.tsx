@@ -26,6 +26,7 @@ import { settledByMarking } from '@sattle/core';
 import { useScreenView } from '../analytics/useScreenView';
 import { useCurrencyPrefs, usePayWays } from '../prefs/useCurrencyPrefs';
 import { currencyNames, markedKind } from './CurrencyPicker';
+import { Ambient } from './Hero';
 import { Amount, Avatar, Badge, Button, Card, Divider, Screen } from './primitives';
 import { makeStyles, radius, space, type } from './theme';
 
@@ -88,6 +89,16 @@ function Step({ title, body, children }: { title: string; body: string; children
   );
 }
 
+/** What a step shows, with the brand's light behind it. */
+function LitCard({ style, children }: React.ComponentProps<typeof Card>) {
+  return (
+    <View>
+      <Ambient />
+      <Card style={style}>{children}</Card>
+    </View>
+  );
+}
+
 /**
  * The tour's money: in dollars or rials for someone whose new groups start in
  * them, scaled so a dinner costs what one does, and in rupees otherwise.
@@ -113,7 +124,7 @@ function Split() {
       title="Split bills without the maths"
       body="Start a group for a trip, a flat or a night out. Add what each of you paid, and Sattle works out who owes whom."
     >
-      <Card style={{ padding: 0 }}>
+      <LitCard style={{ padding: 0 }}>
         <Spend name="Dinner" meta="You paid · split 3 ways" {...money(240_000)} />
         <Divider />
         <Spend name="Cab" meta="Riya paid · split 3 ways" {...money(60_000)} />
@@ -121,7 +132,7 @@ function Split() {
           <Owes name="Kabir" {...money(100_000)} />
           <Owes name="Riya" {...money(40_000)} />
         </View>
-      </Card>
+      </LitCard>
       <Text style={s.note}>Split equally, by amount, by parts, by percent or by item. Every split shows each person’s part before you save it.</Text>
     </Step>
   );
@@ -137,13 +148,13 @@ function NoApp() {
       title="Only one of you needs the app"
       body={`Add your friends by name. Send the group’s link to your chat, and they see what they owe and ${fromLink}. Nothing to install, nothing to sign up for.`}
     >
-      <Card style={{ padding: 0 }}>
+      <LitCard style={{ padding: 0 }}>
         <Person name="You" meta="In app" />
         <Divider />
         <Person name="Riya" meta="Opens the link" noApp />
         <Divider />
         <Person name="Kabir" meta="Opens the link" noApp />
-      </Card>
+      </LitCard>
       <Text style={s.note}>
         Anyone who wants the app can join from the same link. They pick their name, and someone in the group lets them
         in.
@@ -166,12 +177,12 @@ function Settle() {
         title="Settle up your way"
         body="Pay what you owe however you like. The money goes straight from you to them: Sattle never holds it or moves it."
       >
-        <Card style={{ gap: space.md }}>
+        <LitCard style={{ gap: space.md }}>
           <Way
             title="Cash, a bank transfer, any app"
             body="Once you’ve paid, tap Mark as settled on the debt. Anyone in the group can, and the history says who did."
           />
-        </Card>
+        </LitCard>
         <Text style={s.note}>
           Nothing settles by itself: a balance only moves when someone in the group marks the debt settled.
         </Text>
@@ -183,7 +194,7 @@ function Settle() {
       title="Settle up your way"
       body="Pay what you owe from an app you already have. The money goes straight from you to them: Sattle never holds it."
     >
-      <Card style={{ gap: space.md }}>
+      <LitCard style={{ gap: space.md }}>
         {lightning && (
           <>
             <Way
@@ -212,7 +223,7 @@ function Settle() {
           </>
         )}
         <Way title="Cash, or anything else" body="The person who was paid marks it settled." />
-      </Card>
+      </LitCard>
       <Text style={s.note}>
         You’re offered whichever of these the person you owe has set up, and a balance only moves once the payment is
         confirmed. To get paid yourself, add {getPaid} under Account.
@@ -262,7 +273,7 @@ function Person({ name, meta, noApp }: { name: string; meta: string; noApp?: boo
 function Way({ title, body }: { title: string; body: string }) {
   const s = useStyles();
   return (
-    <View style={{ gap: 3 }}>
+    <View>
       <Text style={s.rowName}>{title}</Text>
       <Text style={s.wayBody}>{body}</Text>
     </View>
@@ -274,14 +285,14 @@ const styles = StyleSheet.create({ noSkip: { height: 48 } });
 
 const useStyles = makeStyles((color) => ({
   progress: { flexDirection: 'row', gap: space.xs },
-  dot: { flex: 1, height: 3, borderRadius: radius.pill, backgroundColor: color.line },
+  dot: { flex: 1, height: 4, borderRadius: radius.pill, backgroundColor: color.line },
   dotDone: { backgroundColor: color.ink },
   title: { ...type.display, color: color.ink },
   body: { ...type.body, color: color.inkMuted },
-  note: { ...type.caption, color: color.inkFaint, lineHeight: 18 },
+  note: { ...type.caption, color: color.inkFaint },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.lg },
   rowName: { ...type.body, fontWeight: '500', color: color.ink },
-  rowMeta: { ...type.caption, color: color.inkFaint, marginTop: 1 },
+  rowMeta: { ...type.caption, color: color.inkFaint },
   rowText: { ...type.body, color: color.ink },
   // What the spends above come to, set into the bottom of the same card.
   result: {
@@ -292,5 +303,5 @@ const useStyles = makeStyles((color) => ({
     borderBottomRightRadius: radius.lg,
   },
   owes: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  wayBody: { ...type.caption, color: color.inkMuted, lineHeight: 18 },
+  wayBody: { ...type.caption, color: color.inkMuted },
 }));

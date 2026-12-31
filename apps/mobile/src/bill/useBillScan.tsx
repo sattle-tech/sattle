@@ -472,6 +472,6 @@ const useStyles = makeStyles((color) => ({
   body: { ...type.body, color: color.inkMuted },
   reading: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   readingText: { ...type.heading, color: color.ink },
-  track: { height: 6, marginTop: space.sm, borderRadius: radius.pill, backgroundColor: color.surfaceSunken, overflow: 'hidden' },
+  track: { height: 8, marginTop: space.sm, borderRadius: radius.pill, backgroundColor: color.surfaceSunken, overflow: 'hidden' },
   done: { ...StyleSheet.absoluteFill, right: undefined, borderRadius: radius.pill, backgroundColor: color.accent },
 }));

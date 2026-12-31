@@ -112,7 +112,7 @@ export function DefaultGroupPage() {
         <SectionLabel>Say to Siri</SectionLabel>
         <Card style={{ gap: space.md }}>
           {SAY.map((x) => (
-            <View key={x.say} style={{ gap: 2 }}>
+            <View key={x.say}>
               <Text style={s.say}>“{x.say}”</Text>
               <Text style={s.caption}>{x.does}</Text>
             </View>
@@ -167,17 +167,17 @@ export function DefaultGroupSwitch({ groupId }: { groupId: string }) {
 
 const useStyles = makeStyles((color) => ({
   body: { ...type.body, color: color.inkMuted },
-  caption: { ...type.caption, color: color.inkMuted, lineHeight: 18 },
+  caption: { ...type.caption, color: color.inkMuted },
   error: { ...type.caption, color: color.danger },
-  row: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, minHeight: 52 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, minHeight: 56 },
   // The card's corners are rounded and it doesn't clip, so the rows at its ends are too.
   rowFirst: { borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg },
   rowLast: { borderBottomLeftRadius: radius.lg, borderBottomRightRadius: radius.lg },
   rowOn: { backgroundColor: color.accentWash },
   name: { ...type.body, flex: 1, fontWeight: '500', color: color.ink },
   radio: {
-    width: 22,
-    height: 22,
+    width: 24,
+    height: 24,
     borderRadius: radius.pill,
     borderWidth: 1.5,
     borderColor: color.lineStrong,

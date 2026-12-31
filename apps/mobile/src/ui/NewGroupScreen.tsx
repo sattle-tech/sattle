@@ -152,7 +152,7 @@ export function NewGroupScreen({ example, forBill, onBack, onCreated }: NewGroup
             <Text style={s.barTitle} accessibilityRole="header">
               New group
             </Text>
-            <View style={{ width: 44 }} />
+            <View style={{ width: 48 }} />
           </View>
           <View style={s.nameRow}>
             <View style={s.tile} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
@@ -216,7 +216,7 @@ export function NewGroupScreen({ example, forBill, onBack, onCreated }: NewGroup
           <View style={s.card}>
             <View style={s.row}>
               <Avatar name="You" me />
-              <View style={{ flex: 1, gap: 1 }}>
+              <View style={{ flex: 1 }}>
                 <Text style={s.rowName}>You</Text>
                 <Text style={s.rowSub}>That’s you</Text>
               </View>
@@ -296,20 +296,20 @@ export function NewGroupScreen({ example, forBill, onBack, onCreated }: NewGroup
 
 const useStyles = makeStyles((color) => ({
   screen: { flex: 1, backgroundColor: color.paper },
-  cover: { paddingHorizontal: space.lg + 4, paddingBottom: 40, gap: space.md + 2, overflow: 'hidden' },
+  cover: { paddingHorizontal: space.lg, paddingBottom: 40, gap: space.md, overflow: 'hidden' },
   bar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  barTitle: { fontSize: 15, fontWeight: '600', color: '#FFFFFF' },
-  nameRow: { flexDirection: 'row', alignItems: 'center', gap: space.md + 2 },
+  barTitle: { ...type.body, fontWeight: '600', color: '#FFFFFF' },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   tile: {
-    width: 60,
-    height: 60,
-    borderRadius: 16,
+    width: 56,
+    height: 56,
+    borderRadius: radius.lg,
     backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
     ...shadow,
   },
-  tileLetter: { fontSize: 30, fontWeight: '800' },
+  tileLetter: { fontSize: 26, fontWeight: '800' },
   nameField: { flex: 1, minWidth: 0 },
   nameInput: {
     height: 48,
@@ -319,42 +319,42 @@ const useStyles = makeStyles((color) => ({
     paddingVertical: 0,
     borderBottomWidth: 2,
     borderBottomColor: '#FFFFFF66',
-    fontSize: 28,
+    ...type.title,
+    lineHeight: undefined,
     fontWeight: '700',
-    letterSpacing: -0.6,
     color: '#FFFFFF',
   },
   // Over the field, down to its underline, set as the field sets what's typed.
   namePlaceholder: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 2, justifyContent: 'center' },
-  namePlaceholderText: { fontSize: 28, fontWeight: '700', letterSpacing: -0.6, color: PLACEHOLDER_INK },
+  namePlaceholderText: { ...type.title, fontWeight: '700', color: PLACEHOLDER_INK },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    minHeight: 36,
+    gap: space.sm,
+    minHeight: 40,
     paddingHorizontal: space.md,
     borderRadius: radius.pill,
     backgroundColor: '#00000029',
   },
-  chipText: { fontSize: 14, fontWeight: '600', color: '#FFFFFF' },
+  chipText: { ...type.caption, fontWeight: '600', color: '#FFFFFF' },
 
   // Rises over the bottom of the cover, as on the group screen.
   body: {
     flexGrow: 1,
-    marginTop: -20,
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
+    marginTop: -radius.xl,
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
     backgroundColor: color.paper,
-    paddingHorizontal: space.lg + 4,
-    paddingTop: space.lg + 6,
+    paddingHorizontal: space.lg,
+    paddingTop: space.xl,
     paddingBottom: space.xl,
-    gap: space.sm + 2,
+    gap: space.md,
   },
-  h2: { fontSize: 17, fontWeight: '700', color: color.ink },
+  h2: { ...type.body, fontWeight: '700', color: color.ink },
   card: {
     backgroundColor: color.surface,
-    borderRadius: 16,
+    borderRadius: radius.lg,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: color.line,
     ...shadow,
@@ -368,12 +368,12 @@ const useStyles = makeStyles((color) => ({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: color.line,
   },
-  rowName: { fontSize: 15, fontWeight: '600', color: color.ink },
-  rowSub: { fontSize: 12, color: color.inkMuted },
+  rowName: { ...type.body, fontWeight: '600', color: color.ink },
+  rowSub: { ...type.caption, color: color.inkMuted },
   addRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, padding: space.sm, paddingLeft: space.lg },
   addFace: {
-    width: 36,
-    height: 36,
+    width: 40,
+    height: 40,
     borderRadius: 999,
     borderWidth: 1.5,
     borderStyle: 'dashed',
@@ -384,7 +384,7 @@ const useStyles = makeStyles((color) => ({
   addInput: {
     flex: 1,
     minWidth: 0,
-    height: 44,
+    height: 48,
     borderWidth: 1,
     borderColor: color.lineStrong,
     borderRadius: radius.md,
@@ -396,16 +396,16 @@ const useStyles = makeStyles((color) => ({
   info: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    gap: space.sm + 2,
+    gap: space.md,
     paddingVertical: space.md,
-    paddingHorizontal: space.md + 2,
-    borderRadius: radius.md + 2,
+    paddingHorizontal: space.lg,
+    borderRadius: radius.md,
     backgroundColor: color.surfaceSunken,
   },
-  infoText: { flex: 1, fontSize: 13, lineHeight: 19, color: color.ink },
-  note: { fontSize: 13, lineHeight: 18, color: color.inkMuted },
+  infoText: { flex: 1, ...type.caption, color: color.ink },
+  note: { ...type.caption, color: color.inkMuted },
   footer: {
-    paddingHorizontal: space.lg + 4,
+    paddingHorizontal: space.lg,
     paddingTop: space.lg,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: color.line,

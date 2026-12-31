@@ -915,7 +915,7 @@ export function TrustModel({ ways }: { ways: PayWays }) {
 function Row({ title, body }: { title: string; body: string }) {
   const s = useStyles();
   return (
-    <View style={{ gap: 3 }}>
+    <View>
       <Text style={s.rowTitle}>{title}</Text>
       <Text style={s.rowBody}>{body}</Text>
     </View>
@@ -929,17 +929,17 @@ const useStyles = makeStyles((color) => ({
   unit: { ...type.body, color: color.inkFaint },
   address: { ...type.amountMd, color: color.ink },
   key: { ...type.amountSm, color: color.ink },
-  note: { ...type.caption, color: color.inkFaint, lineHeight: 18 },
+  note: { ...type.caption, color: color.inkFaint },
   rowTitle: { ...type.label, color: color.ink },
-  rowBody: { ...type.caption, color: color.inkMuted, lineHeight: 18 },
+  rowBody: { ...type.caption, color: color.inkMuted },
   trustFooter: { ...type.caption, color: color.inkFaint, marginTop: space.sm },
   privacyLink: { ...type.caption, color: color.accent, marginTop: space.sm, textDecorationLine: 'underline' },
   methods: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs },
   warning: { gap: space.xs, padding: space.md, borderRadius: radius.md, backgroundColor: color.dangerWash },
   warningTitle: { ...type.label, color: color.danger },
-  warningBody: { ...type.caption, color: color.ink, lineHeight: 18 },
+  warningBody: { ...type.caption, color: color.ink },
   input: {
-    height: 46,
+    height: 48,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: color.lineStrong,
     borderRadius: radius.md,

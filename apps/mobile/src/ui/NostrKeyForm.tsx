@@ -103,9 +103,9 @@ export function NostrKeyForm({
 
 const useStyles = makeStyles((color) => ({
   label: { ...type.label, color: color.inkMuted },
-  note: { ...type.caption, color: color.inkFaint, lineHeight: 18 },
+  note: { ...type.caption, color: color.inkFaint },
   input: {
-    height: 46,
+    height: 48,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: color.lineStrong,
     borderRadius: radius.md,

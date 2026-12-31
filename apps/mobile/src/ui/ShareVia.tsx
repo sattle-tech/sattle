@@ -13,7 +13,7 @@ import { Linking, Platform, Pressable, Text, View } from 'react-native';
 import { analytics } from '../analytics/analytics';
 import { Glyph, type GlyphName } from './primitives';
 import { copyText, sendOrCopy } from './share';
-import { makeStyles, space, useColors } from './theme';
+import { makeStyles, space, type, useColors } from './theme';
 
 export type Via = 'whatsapp' | 'text' | 'copy' | 'more';
 
@@ -116,7 +116,7 @@ async function open(url: string, fallback?: string) {
 
 const useStyles = makeStyles((color) => ({
   row: { flexDirection: 'row', gap: space.sm },
-  way: { flex: 1, minHeight: 80, alignItems: 'center', justifyContent: 'center', gap: 6 },
+  way: { flex: 1, minHeight: 80, alignItems: 'center', justifyContent: 'center', gap: space.sm },
   circle: { width: 48, height: 48, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
-  label: { fontSize: 13, fontWeight: '500', color: color.ink },
+  label: { ...type.caption, fontWeight: '500', color: color.ink },
 }));

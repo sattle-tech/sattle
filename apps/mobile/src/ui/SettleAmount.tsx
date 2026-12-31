@@ -29,9 +29,10 @@ import {
   type ForeignAmount,
 } from '@sattle/core';
 import { currencyName } from './CurrencyPicker';
+import { Ambient, useHeroSize } from './Hero';
 import { Converted, PaidInPicker, PaidInSign, usePaidIn, type PaidIn } from './PaidIn';
 import { Button, Segmented } from './primitives';
-import { makeStyles, space, type, useColors } from './theme';
+import { makeStyles, space, textSize, type, useColors } from './theme';
 
 export interface AmountChoice {
   /** What's owed: all of it is the choice it starts on. */
@@ -82,6 +83,9 @@ export function useAmountChoice(owed: number, currency: string, paidIn?: PaidIn)
     : { ...common, most: all.amount, amount: null };
 }
 
+/** How much of a hero's light is behind the amount: there's no card in front of it here. */
+export const LIT = 0.3;
+
 const WAYS = [
   { value: 'all', label: 'All of it' },
   { value: 'part', label: 'Part of it' },
@@ -116,6 +120,8 @@ export function SettleAmount({
           : choice.amount === owed
             ? 'That’s all of it.'
             : choice.amount !== null && `The other ${formatAmount(owed - choice.amount, currency)} stays owed.`;
+  // What's either side of it where there's least room, in a debt's card on the group's link.
+  const sizeOf = useHeroSize(5 * space.xl);
   // With another to pick, the sign stands apart from the amount, as a button.
   const pick = paidIn && paidIn.options.length > 1 ? () => setPicking(true) : undefined;
   const sign = <PaidInSign currency={shown} text={sats ? 'sats' : undefined} style={s.sign} onPress={pick} />;
@@ -125,13 +131,15 @@ export function SettleAmount({
       <Segmented options={WAYS} value={part ? 'part' : 'all'} onChange={(v) => choice.setPart(v === 'part')} />
       {part ? (
         <View style={s.amountRow}>
+          <Ambient strength={LIT} />
           {!sats && sign}
           <TextInput
             style={s.input}
             value={text}
             onChangeText={choice.setText}
             placeholder="0"
-            placeholderTextColor={color.inkFaint}
+            // Faint ink isn’t dark enough on the light behind it.
+            placeholderTextColor={color.inkMuted}
             keyboardType={sats ? 'number-pad' : 'decimal-pad'}
             accessibilityLabel={`How much, in ${sats ? 'sats' : currencyName(shown).toLowerCase()}`}
             autoFocus
@@ -140,9 +148,10 @@ export function SettleAmount({
         </View>
       ) : pick ? (
         <View style={s.amountRow}>
+          <Ambient strength={LIT} />
           {!sats && sign}
           {most !== null && (
-            <Text style={s.amount} accessibilityLabel={formatAmount(most, shown)}>
+            <Text style={[s.amount, { fontSize: sizeOf(formatAmount(most, shown)) }]} accessibilityLabel={formatAmount(most, shown)}>
               {withoutSign(most, shown)}
             </Text>
           )}
@@ -150,7 +159,8 @@ export function SettleAmount({
         </View>
       ) : (
         <View style={s.amountRow}>
-          <Text style={s.amount}>{formatAmount(owed, currency)}</Text>
+          <Ambient strength={LIT} />
+          <Text style={[s.amount, { fontSize: sizeOf(formatAmount(owed, currency)) }]}>{formatAmount(owed, currency)}</Text>
         </View>
       )}
       {!foreign && comesTo}
@@ -239,13 +249,15 @@ const useStyles = makeStyles((color) => ({
   wrap: { gap: space.xs, marginBottom: space.md },
   amountRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.xs, minHeight: 64 },
   amount: { ...type.amountLg, color: color.ink },
-  sign: { fontSize: 28, fontWeight: '600', color: color.inkMuted },
+  sign: { ...type.title, color: color.inkMuted },
   input: {
     minWidth: 80,
     maxWidth: 240,
-    fontSize: 34,
+    // In a browser an input is otherwise under the light behind it.
+    position: 'relative',
+    fontSize: textSize.hero,
     fontWeight: '600',
-    letterSpacing: -0.5,
+    letterSpacing: -1,
     fontFamily: type.amountLg.fontFamily,
     fontVariant: type.amountLg.fontVariant,
     color: color.ink,

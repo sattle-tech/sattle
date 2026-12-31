@@ -152,11 +152,11 @@ const useStyles = makeStyles((color) => ({
   title: { ...type.body, fontWeight: '500', color: color.ink },
   // A change to a group isn't money, so it's set lighter than what was spent or paid.
   change: { fontWeight: '400', color: color.inkMuted },
-  meta: { ...type.caption, color: color.inkFaint, marginTop: 1 },
+  meta: { ...type.caption, color: color.inkFaint },
   mine: { alignItems: 'flex-end' },
   // What it came to is what the line is for, so it's set bold, the way the group's list sets it.
   amount: { ...type.amountMd, fontWeight: '700' },
-  effect: { ...type.caption, color: color.inkFaint, marginTop: 1 },
+  effect: { ...type.caption, color: color.inkFaint },
   quiet: { ...type.amountSm, color: color.inkFaint },
   // Taken out: it no longer counts towards what anyone owes, as History shows it.
   gone: { textDecorationLine: 'line-through' },

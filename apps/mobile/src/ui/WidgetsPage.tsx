@@ -85,8 +85,8 @@ const useStyles = makeStyles((color) => ({
   body: { ...type.body, color: color.inkMuted },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.lg },
   tile: {
-    width: 44,
-    height: 44,
+    width: 48,
+    height: 48,
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: color.line,
@@ -95,6 +95,6 @@ const useStyles = makeStyles((color) => ({
     justifyContent: 'center',
   },
   name: { ...type.label, color: color.ink },
-  does: { ...type.caption, color: color.inkFaint, marginTop: 2 },
+  does: { ...type.caption, color: color.inkFaint },
   add: { ...type.label, color: color.accent },
 }));

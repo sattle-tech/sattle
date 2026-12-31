@@ -210,22 +210,22 @@ export function Converted({
 }
 
 const useStyles = makeStyles((color) => ({
-  sign: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 44 },
+  sign: { flexDirection: 'row', alignItems: 'center', minHeight: 48 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   chip: {
     minHeight: 40,
     justifyContent: 'center',
-    paddingHorizontal: space.md + 2,
+    paddingHorizontal: space.lg,
     borderRadius: radius.pill,
     borderWidth: 1,
     borderColor: color.line,
     backgroundColor: color.surface,
   },
   chipOn: { backgroundColor: color.accentWash, borderColor: color.accent },
-  chipText: { fontSize: 14, color: color.ink },
+  chipText: { ...type.caption, color: color.ink },
   chipTextOn: { fontWeight: '600', color: color.accent },
   // Close under the amount it's of.
   converted: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: space.sm, marginTop: -space.sm },
-  convertedAmount: { ...type.amountMd, fontSize: 15, color: color.ink },
-  note: { fontSize: 13, lineHeight: 18, color: color.inkMuted },
+  convertedAmount: { ...type.amountMd, color: color.ink },
+  note: { ...type.caption, color: color.inkMuted },
 }));

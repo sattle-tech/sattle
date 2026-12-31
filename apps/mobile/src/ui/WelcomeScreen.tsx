@@ -292,7 +292,7 @@ const useStyles = makeStyles((color) => ({
   field: { alignSelf: 'stretch' },
   currencies: { alignSelf: 'stretch', gap: space.md, marginTop: space.md },
   input: {
-    height: 46,
+    height: 48,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: color.lineStrong,
     borderRadius: radius.md,
@@ -301,6 +301,6 @@ const useStyles = makeStyles((color) => ({
     color: color.ink,
     backgroundColor: color.paper,
   },
-  note: { ...type.caption, color: color.inkFaint, lineHeight: 18 },
+  note: { ...type.caption, color: color.inkFaint },
   others: { alignSelf: 'stretch', alignItems: 'center', gap: space.xs, marginTop: space.sm },
 }));

@@ -83,6 +83,7 @@ import { useAppData, useGroupSnapshot } from '../data/useAppData';
 import { useBack } from './backNavigation';
 import { Coachmarks, type Coachmark } from './Coachmarks';
 import { ItemSplit, type ItemisedSoFar, type ItemisedSplit } from './ItemSplit';
+import { Ambient } from './Hero';
 import {
   Avatar,
   ConfirmButton,
@@ -95,7 +96,7 @@ import {
   useFieldInView,
 } from './primitives';
 import { Converted, PaidInPicker, PaidInSign, usePaidIn } from './PaidIn';
-import { makeStyles, radius, shadow, space, type, useColors } from './theme';
+import { makeStyles, radius, shadow, space, textSize, type, useColors } from './theme';
 import { markTipSeen, useTipSeen } from './tips';
 import { useUnsaved } from './unsaved';
 
@@ -679,6 +680,8 @@ export function AddExpenseScreen({
 
         <View pointerEvents={locked ? 'none' : 'auto'} style={[{ gap: space.md }, locked && { opacity: 0.55 }]}>
           <View style={s.amountRow}>
+            {/* Less of it than a hero's: there's no card in front of it here. */}
+            <Ambient strength={0.3} />
             {!(sats && !foreign) && sign()}
             <TextInput
               ref={amountField}
@@ -689,7 +692,8 @@ export function AddExpenseScreen({
                 setAmountText(v);
               }}
               placeholder="0"
-              placeholderTextColor={color.inkFaint}
+              // Faint ink isn’t dark enough on the light behind it.
+              placeholderTextColor={color.inkMuted}
               keyboardType={foreign ? 'decimal-pad' : keyboard}
               accessibilityLabel={`Amount in ${currencyWord(paidIn)}`}
               // Back from Split by item with what the bill came to, there's nothing to type.
@@ -849,7 +853,7 @@ export function AddExpenseScreen({
                             // select what's in it when tapped, and what's typed would be added on.
                             key={way}
                             // An amount has the row to itself; parts and percents have what they come to beside them.
-                            style={[s.field, { width: way === 'exact' ? 96 : 60 }]}
+                            style={[s.field, { width: way === 'exact' ? 96 : 64 }]}
                             value={raw(way, m.id)}
                             onChangeText={(v) => typeFor(way, m.id, v)}
                             placeholder="0"
@@ -939,24 +943,27 @@ const useStyles = makeStyles((color) => ({
   screen: { flex: 1, backgroundColor: color.paper },
   lifted: { zIndex: 1 },
   top: { flexDirection: 'row', alignItems: 'center', gap: space.xs, paddingLeft: space.sm, paddingRight: space.lg },
-  topLabel: { fontSize: 12, color: color.inkMuted },
-  topGroup: { fontSize: 17, fontWeight: '600', color: color.ink },
-  body: { paddingHorizontal: space.lg + 4, paddingTop: space.sm, gap: space.lg },
+  topLabel: { ...type.caption, color: color.inkMuted },
+  topGroup: { ...type.body, fontWeight: '600', color: color.ink },
+  // At the top, as far as the light behind the amount reaches, or the scroller cuts it off.
+  body: { paddingHorizontal: space.lg, paddingTop: space.lg, gap: space.lg },
 
-  refused: { paddingHorizontal: space.lg + 4, paddingVertical: space.sm },
+  refused: { paddingHorizontal: space.lg, paddingVertical: space.sm },
   notice: { padding: space.md, borderRadius: radius.md, backgroundColor: color.surfaceSunken },
   noticeText: { ...type.body, color: color.inkMuted },
-  note: { fontSize: 13, lineHeight: 18, color: color.inkMuted },
+  note: { ...type.caption, color: color.inkMuted },
   muted: { color: color.inkMuted },
-  label: { fontSize: 13, fontWeight: '500', color: color.inkMuted },
+  label: { ...type.caption, fontWeight: '500', color: color.inkMuted },
 
   amountRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.xs, minHeight: 64 },
-  amountSymbol: { fontSize: 32, fontWeight: '600', color: color.inkMuted },
+  amountSymbol: { ...type.title, color: color.inkMuted },
   amountInput: {
     minWidth: 80,
     maxWidth: 260,
     flexShrink: 1,
-    fontSize: 40,
+    // In a browser an input is otherwise under the light behind it.
+    position: 'relative',
+    fontSize: textSize.hero,
     fontWeight: '700',
     letterSpacing: -1,
     fontFamily: type.amountLg.fontFamily,
@@ -966,11 +973,11 @@ const useStyles = makeStyles((color) => ({
     paddingVertical: space.xs,
   },
   input: {
-    height: 46,
+    height: 48,
     borderWidth: 1,
     borderColor: color.lineStrong,
     borderRadius: radius.md,
-    paddingHorizontal: space.md + 2,
+    paddingHorizontal: space.lg,
     ...type.body,
     color: color.ink,
     backgroundColor: color.surface,
@@ -978,7 +985,7 @@ const useStyles = makeStyles((color) => ({
 
   card: {
     backgroundColor: color.surface,
-    borderRadius: 16,
+    borderRadius: radius.lg,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: color.line,
     ...shadow,
@@ -988,7 +995,7 @@ const useStyles = makeStyles((color) => ({
   part: { gap: space.md, padding: space.lg },
   partUnder: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.line },
   partHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm },
-  splitTitle: { flex: 1, fontSize: 15, fontWeight: '600', color: color.ink },
+  splitTitle: { flex: 1, ...type.body, fontWeight: '600', color: color.ink },
   // A full-size target that takes no more room than the line it's on.
   info: { marginVertical: -space.md, marginRight: -space.md },
 
@@ -996,35 +1003,35 @@ const useStyles = makeStyles((color) => ({
   chip: {
     minHeight: 40,
     justifyContent: 'center',
-    paddingHorizontal: space.md + 2,
+    paddingHorizontal: space.lg,
     borderRadius: radius.pill,
     borderWidth: 1,
     borderColor: color.line,
     backgroundColor: color.surface,
   },
   chipOn: { backgroundColor: color.accentWash, borderColor: color.accent },
-  chipText: { fontSize: 14, color: color.ink },
+  chipText: { ...type.caption, color: color.ink },
   chipTextOn: { fontWeight: '600', color: color.accent },
   byItemRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.md },
 
   personRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: space.sm + 2,
-    minHeight: 52,
+    gap: space.md,
+    minHeight: 56,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: color.line,
   },
-  personToggle: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.sm + 2, minHeight: 48 },
-  personName: { fontSize: 15, color: color.ink },
-  shareUnder: { ...type.amountSm, fontSize: 13, color: color.inkMuted },
+  personToggle: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 48 },
+  personName: { ...type.body, color: color.ink },
+  shareUnder: { ...type.amountSm, color: color.inkMuted },
   personOut: { color: color.inkFaint, textDecorationLine: 'line-through' },
   tick: {
     position: 'absolute',
     right: -4,
     bottom: -4,
-    width: 18,
-    height: 18,
+    width: 20,
+    height: 20,
     borderRadius: 999,
     borderWidth: 2,
     borderColor: color.surface,
@@ -1032,20 +1039,21 @@ const useStyles = makeStyles((color) => ({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  personShare: { minWidth: 72, textAlign: 'right', ...type.amountMd, fontSize: 15, color: color.ink },
-  personShareOut: { fontFamily: undefined, fontSize: 13, color: color.inkFaint },
+  personShare: { minWidth: 72, textAlign: 'right', ...type.amountMd, color: color.ink },
+  personShareOut: { fontFamily: undefined, ...type.caption, color: color.inkFaint },
   toDo: { paddingTop: space.md },
   fieldWrap: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
-  fieldAffix: { fontSize: 13, color: color.inkMuted },
+  fieldAffix: { ...type.caption, color: color.inkMuted },
   field: {
-    width: 76,
+    width: 80,
     height: 40,
     borderWidth: 1,
     borderColor: color.lineStrong,
-    borderRadius: radius.sm + 2,
+    borderRadius: radius.sm,
     paddingHorizontal: space.sm,
     ...type.amountMd,
-    fontSize: 15,
+    // One line, so no line height: Android would sit the text low in the field.
+    lineHeight: undefined,
     textAlign: 'right',
     color: color.ink,
     backgroundColor: color.surface,

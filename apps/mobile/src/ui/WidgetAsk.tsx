@@ -169,7 +169,7 @@ export function WidgetAsk({ ask, staysIn, open, onGroup, onNewGroup, onClose, on
               accessibilityRole="button"
               style={({ pressed }) => [s.row, (i > 0 || open) && s.rowBorder, pressed && { backgroundColor: color.surfaceSunken }]}
             >
-              <GroupTile name={group.name} size={36} />
+              <GroupTile name={group.name} size={40} />
               <View style={{ flex: 1 }}>
                 <Text style={s.name} numberOfLines={1}>
                   {group.name}
@@ -190,8 +190,8 @@ const useStyles = makeStyles((color) => ({
   body: { ...type.body, color: color.inkMuted },
   // To the card's own edges, so a row pressed is a band across it.
   list: { marginHorizontal: -space.xl, marginTop: space.xs },
-  row: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 60, paddingHorizontal: space.xl, paddingVertical: space.sm },
+  row: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 64, paddingHorizontal: space.xl, paddingVertical: space.sm },
   rowBorder: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.line },
   name: { ...type.body, fontWeight: '500', color: color.ink },
-  people: { ...type.caption, color: color.inkMuted, marginTop: 1 },
+  people: { ...type.caption, color: color.inkMuted },
 }));

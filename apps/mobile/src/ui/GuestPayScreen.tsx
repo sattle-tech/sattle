@@ -51,7 +51,8 @@ import { useScreenView } from '../analytics/useScreenView';
 import { useActionKeys, useAsync, useClient } from '../react/SattleProvider';
 import { CopyInvoice } from './InvoicePanel';
 import { openAppLink } from './openLink';
-import { BreakdownRow, Button, ErrorState, Logo, QuoteBreakdown, SatLine } from './primitives';
+import { Hero, HERO_INSET, heroInk, useHeroSize } from './Hero';
+import { BreakdownRow, Button, ErrorState, Logo, QuoteBreakdown } from './primitives';
 import { QrCode } from './QrCode';
 import { makeStyles, radius, shadow, space, type, useColors } from './theme';
 import { copyToPayLine, UpiPanel } from './UpiPanel';
@@ -147,11 +148,7 @@ function GuestPay({ token, part }: { token: string; part: boolean }) {
     </>
   );
 
-  const owed = (
-    <View style={s.amountBlock}>
-      <Text style={s.amount}>{formatAmount(view.amount, view.currency)}</Text>
-    </View>
-  );
+  const owed = <AmountBlock amount={view.amount} currency={view.currency} />;
 
   if (settlement?.status === 'confirmed' || settlement?.status === 'manually_confirmed') {
     return <Paid payeeName={view.payeeName} settlement={settlement} saidHere={saidHere} />;
@@ -221,7 +218,7 @@ function GuestPay({ token, part }: { token: string; part: boolean }) {
       return (
         <Page>
           {header}
-          <AmountBlock settlement={settlement} />
+          <AmountBlock amount={settlement.amount} currency={settlement.currency} quote={settlement.quote} />
           <Notice
             title="That payment didn’t go through"
             body={`${settlement.failureReason ?? 'The payment failed.'} Nothing was taken — try again.`}
@@ -249,7 +246,7 @@ function GuestPay({ token, part }: { token: string; part: boolean }) {
       return (
         <Page>
           {header}
-          <AmountBlock settlement={settlement} />
+          <AmountBlock amount={settlement.amount} currency={settlement.currency} quote={settlement.quote} />
           <Text style={s.reason}>{view.reason}</Text>
           <View style={s.waiting}>
             <ActivityIndicator color={color.accent} />
@@ -308,7 +305,7 @@ function Invoice({
   return (
     <Page>
       {header}
-      <AmountBlock settlement={settlement} />
+      <AmountBlock amount={settlement.amount} currency={settlement.currency} quote={settlement.quote} />
       {quote && <QuoteBreakdown quote={quote} />}
       <Text style={s.reason}>{reason}</Text>
 
@@ -434,9 +431,7 @@ function UpiPay({
   return (
     <Page>
       {header}
-      <View style={s.amountBlock}>
-        <Text style={s.amount}>{amount}</Text>
-      </View>
+      <AmountBlock amount={view.amount} currency={view.currency} />
       <Text style={s.reason}>{view.reason}</Text>
       {loading ? (
         <ActivityIndicator color={color.accent} />
@@ -675,15 +670,18 @@ function Page({ children }: { children: React.ReactNode }) {
   );
 }
 
-function AmountBlock({ settlement }: { settlement: GuestSettlement }) {
+/** What there is to pay: the page's hero. */
+function AmountBlock({ amount, currency, quote }: { amount: number; currency: string; quote?: GuestSettlement['quote'] }) {
   const s = useStyles();
-  const { quote } = settlement;
+  const said = formatAmount(amount, currency);
+  // The card it's on has an edge and padding of its own.
+  const sizeOf = useHeroSize(HERO_INSET + 2 * space.xl);
   return (
-    <View style={s.amountBlock}>
-      <Text style={s.amount}>{formatAmount(settlement.amount, settlement.currency)}</Text>
+    <Hero style={s.amountBlock}>
+      <Text style={[s.amount, { fontSize: sizeOf(said) }]}>{said}</Text>
       {/* Under a rupee amount, what it comes to. A sats amount says it already. */}
-      {quote && !isBitcoin(settlement.currency) && <SatLine sats={quote.amountSat} />}
-    </View>
+      {quote && !isBitcoin(currency) && <Text style={s.sats}>{formatSats(quote.amountSat)}</Text>}
+    </Hero>
   );
 }
 
@@ -745,8 +743,9 @@ const useStyles = makeStyles((color) => ({
     ...shadow,
   },
   title: { ...type.title, color: color.ink },
-  amountBlock: { gap: 2, marginVertical: space.sm },
-  amount: { ...type.amountLg, color: color.ink },
+  amountBlock: { gap: space.xs },
+  amount: { ...type.amountLg, color: heroInk.ink },
+  sats: { ...type.amountSm, color: heroInk.muted },
   reason: { ...type.body, color: color.inkMuted },
   hint: { ...type.caption, color: color.inkFaint, textAlign: 'center' },
 
@@ -784,7 +783,7 @@ const useStyles = makeStyles((color) => ({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  tickMark: { color: '#fff', fontSize: 22, fontWeight: '700' },
+  tickMark: { color: '#fff', ...type.title, fontWeight: '700' },
   receipt: {
     backgroundColor: color.surfaceSunken,
     borderRadius: radius.md,
@@ -792,7 +791,6 @@ const useStyles = makeStyles((color) => ({
     paddingVertical: space.sm,
   },
   proof: {
-    gap: 2,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: color.line,
     paddingTop: space.sm,
@@ -805,7 +803,7 @@ const useStyles = makeStyles((color) => ({
     padding: space.md,
     gap: space.sm,
   },
-  proofHelp: { ...type.caption, color: color.inkMuted, lineHeight: 18 },
+  proofHelp: { ...type.caption, color: color.inkMuted },
   proofInput: {
     minHeight: 64,
     borderWidth: StyleSheet.hairlineWidth,
