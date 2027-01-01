@@ -1245,13 +1245,11 @@ export class MockClient implements SattleClient {
       }
       if (new Set(all.map((x) => x.g.currency)).size > 1) throw new SattleError('invalid_input', 'Settle one currency at a time.');
       if (!paid && !this.friends().some((members) => all.every((x) => members.some((m) => m.id === x.other)))) throw oneFriend();
-      for (const { debt, g } of all) {
+      for (const { debt, g } of paid ? [] : all) {
         const owed = this.debtsOf(g.id).find((d) => d.fromMemberId === debt.fromMemberId && d.toMemberId === debt.toMemberId);
-        if (!paid) {
-          if (all.length > 1 && !(owed && debt.amount <= owed.amount)) throw changed();
-          if (!owed) throw new SattleError('conflict', 'Nothing is owed here any more.');
-          if (debt.amount > owed.amount) throw new SattleError('conflict', 'That’s more than is owed. Refresh and try again.');
-        }
+        if (all.length > 1 && !(owed && debt.amount <= owed.amount)) throw changed();
+        if (!owed) throw new SattleError('conflict', 'Nothing is owed here any more.');
+        if (debt.amount > owed.amount) throw new SattleError('conflict', 'That’s more than is owed. Refresh and try again.');
         this.checkNoPaymentUnderWay(g.id, debt);
       }
       if (upi) {

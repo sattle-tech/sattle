@@ -273,7 +273,8 @@ export function upiRoutes({ db, repo, wallets }: Ctx) {
    *   owed or nothing owed                             → as for any payment
    *   the group isn't in rupees                        → 400 invalid_input
    *   without `seen`, the payee hasn't given a UPI ID  → 409 member_cannot_receive
-   *   a Lightning payment for it is under way          → 409 conflict
+   *   without `seen`, a Lightning payment for it is
+   *   under way                                        → 409 conflict
    */
   r.post('/groups/:id/upi-payments', once, async (c) => {
     const user = c.get('user');
@@ -290,7 +291,8 @@ export function upiRoutes({ db, repo, wallets }: Ctx) {
       // They had one when it was paid: it can have gone since, or been the account's of someone who has left the name.
       if (!seen) upiIdOf(payee);
       if (left.amount === 0) return { settlement: left.already.at(-1)!, made: false };
-      if (inProgressFor(repo, g, body)) {
+      // Both can be paid, and then what's over is owed back. Refused, this one would be owed still, and paid again.
+      if (!seen && inProgressFor(repo, g, body)) {
         throw new SattleError('conflict', 'A payment for this is already in progress. Wait for it to finish.');
       }
       const settlement = repo.insertSettlement({

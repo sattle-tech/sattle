@@ -57,6 +57,12 @@
  * (leftToRecord in core). Telling the payer to try again would have them pay
  * twice.
  *
+ * Before it goes, the payer can still be told. What's owed is asked for again
+ * as the sheet opens, and if it has come back different by the time they tap
+ * Pay by UPI, the sheet says so and nothing is paid. So something marked
+ * settled before the sheet opened isn't taken for the payment they're about
+ * to make.
+ *
  * Who to pay by UPI, and the phone's UPI apps, are read ahead: by the group's
  * screen, for the debts the user can pay there, and again as this sheet
  * opens. So Pay by UPI opens on them at once instead of waiting with a
@@ -75,6 +81,7 @@ import * as Clipboard from 'expo-clipboard';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
+  groupDebts,
   groupLinkPath,
   liveInvoiceFor,
   parseLightningAddress,
@@ -250,6 +257,26 @@ export function useSettleFlow(
     });
     return ids.every((x) => x !== undefined) ? ids.flat() : undefined;
   });
+  /** What's owed of each of these debts as far as the app knows, and what has been marked settled of it. */
+  const known = () =>
+    JSON.stringify(
+      (together ?? [debt]).map(({ groupId, fromMemberId, toMemberId }) => {
+        const g = appData.getView()?.groups.find((x) => x.group.id === groupId);
+        const isIt = (x: Pick<Debt, 'fromMemberId' | 'toMemberId'>) => x.fromMemberId === fromMemberId && x.toMemberId === toMemberId;
+        return (
+          g && {
+            owed: groupDebts(g.group, g.expenses, g.settlements).find(isIt)?.amount,
+            marked: g.settlements.filter((x) => isIt(x) && x.status === 'manually_confirmed').map((x) => x.id).sort(),
+          }
+        );
+      })
+    );
+  const [knownThen] = useState(known);
+  // The app can be a few seconds behind, and money sent by UPI can't be called back: asked for again at once.
+  useEffect(() => {
+    void appData.sync((together ?? [debt]).map((d) => d.groupId));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [error, setError] = useState<Error | null>(null);
   const [busy, setBusy] = useState(false);
   const [upi, setUpi] = useState<UpiSession | null>(null);
@@ -398,6 +425,7 @@ export function useSettleFlow(
       setAmount(paid);
       const part: Debt = { ...debt, amount: paid };
       if (rail === 'upi') {
+        if (known() !== knownThen) throw new Error('What you owe has changed. Close this and try again.');
         // Read ahead, and not long ago: the step opens on it at once (upi/ahead.ts).
         const opening = upiOpening({
           payee: recent(appData, payeeRead, UPI_HEAD_MS),

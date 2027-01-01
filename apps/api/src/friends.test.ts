@@ -954,6 +954,23 @@ describe('POST /settlements/together', () => {
       expect(await t.all()).toEqual([]);
     });
 
+    it('is kept though a Lightning invoice for one of them is out, which is a payment of its own if it’s paid', async () => {
+      const t = await paying();
+      const now = new Date().toISOString();
+      t.db
+        .prepare(
+          `INSERT INTO settlements (id, group_id, from_member_id, to_member_id, amount, currency, rail, status, created_at, updated_at)
+           VALUES ('s-open', ?, ?, ?, 20000, 'INR', 'invoice', 'created', ?, ?)`
+        )
+        .run(t.goa.id, t.goaDebt.fromMemberId, t.goaDebt.toMemberId, now, now);
+      const done = await t.pay();
+      expect(done.status).toBe(201);
+      expect(done.body.map((s) => [s.rail, s.amount, s.batchOf])).toEqual([['upi', 20000, 3], ['manual', 5000, 3], ['upi', 3000, 3]]);
+      expect(await t.all()).toEqual([]);
+      t.db.prepare(`UPDATE settlements SET status = 'confirmed' WHERE id = 's-open'`).run();
+      expect(await t.all()).toMatchObject([{ groupId: t.goa.id, fromMemberId: t.goa.of.Om, toMemberId: t.goa.of.Aman, amount: 20000 }]);
+    });
+
     it('doesn’t take what the friend paid by UPI meanwhile for part of it', async () => {
       const t = await paying();
       await t.call('PUT', '/me/upi', t.aman, { upiId: 'aman@okaxis' });

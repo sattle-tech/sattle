@@ -18,6 +18,7 @@ import {
   breakdownRow,
   button,
   clipboard,
+  closeSheet,
   expenseForm,
   fillExpense,
   goToGroup,
@@ -484,6 +485,29 @@ test.describe('just the two of you', () => {
     await openFriend(page, 'Zoya');
     await button(page, 'Add expense').click();
     await expect(page.getByText('Rupees ₹', { exact: true })).toBeVisible();
+  });
+
+  test('the currency it’s kept in can be changed on the form, and the amount is in that one', async ({ person }) => {
+    const yash = await person('Yash');
+    const { page } = yash;
+    const start = async () => {
+      await tab(page, 'Friends');
+      await addButton(page).click();
+      await page.getByPlaceholder('Name', { exact: true }).fill('Zoya');
+      await sheet(page).getByText('Add “Zoya”', { exact: true }).click();
+      await expect(page.getByText('Rupees ₹', { exact: true })).toBeVisible();
+    };
+    const chip = page.getByRole('button', { name: /^In .*\. Change$/ });
+    await start();
+    await fillExpense(page, { description: 'Coffee', amount: '12' });
+    await chip.click();
+    await expect(page.getByText('Dollars $', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('Amount in dollars')).toHaveValue('12');
+    await saveExpense(page);
+    await expect(expenseForm.description(page)).toBeHidden();
+    const [pair] = await pairsOf(yash);
+    expect(pair!.currency).toBe('USD');
+    expect((await yash.api.expenses(pair!.id)).map((e) => [e.amount, e.original])).toEqual([[1200, undefined]]);
   });
 
   test('with a friend of the user’s own name, the form says which of the two is the user', async ({ person }) => {
@@ -1117,6 +1141,27 @@ test.describe('settling up', () => {
     await expect(sheet(page).getByText('₹50 to Yash is settled. Yash has nothing to confirm.')).toBeVisible();
     await button(sheet(page), 'Done').click();
     await expect(page.getByText('Owes you ₹50', { exact: true })).toBeVisible();
+  });
+
+  test('what’s owed having changed before they pay by UPI, it says so and no money goes', async ({ person }) => {
+    const { yash, aman, goa } = await twoGroups(person);
+    await yash.api.setUpiId('yash@okaxis');
+    const { page } = aman;
+    await page.reload();
+    await openFriend(page, 'Yash');
+    // Aman gave Yash ₹120 in cash, and this phone hasn't heard that Yash put it in.
+    await yash.api.markSettled({ groupId: goa.group.id, fromMemberId: goa.idOf('Aman'), toMemberId: goa.idOf('Yash'), amount: 12_000 });
+    await button(page, 'Settle up').click();
+    await expect(breakdownRow(sheet(page), 'In all')).toContainText('₹200');
+    await expect(page.getByText('You owe ₹80', { exact: true })).toBeVisible(SOON);
+    await button(sheet(page), 'Pay by UPI').click();
+    await expect(sheet(page).getByText('What you owe has changed. Close this and try again.')).toBeVisible();
+    await expect(sheet(page).getByText('yash@okaxis')).toHaveCount(0);
+    await closeSheet(page);
+    await button(page, 'Settle up').click();
+    await button(sheet(page), 'Pay by UPI').click();
+    await expect(sheet(page).getByText('yash@okaxis')).toBeVisible();
+    await expect(sheet(page).getByText('₹80', { exact: true })).toBeVisible();
   });
 
   test('with one debt it’s as its group settles it, part of it too', async ({ person }) => {

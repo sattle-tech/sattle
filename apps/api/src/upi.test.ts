@@ -427,6 +427,9 @@ describe('POST /groups/:id/upi-payments', () => {
       )
       .run(t.group.id, t.mKabir, t.mRiya, now, now);
     expect((await report(t, { txnId: 'AXI8f2c9d' })).status).toBe(409);
+    // Unless the money has gone: refused, it would be owed still, and paid again.
+    expect(await report(t, { txnId: 'AXI8f2c9d', seen: [] })).toMatchObject({ status: 201, body: { rail: 'upi', amount: 1000 } });
+    expect(await t.kabirOwes()).toBe(0);
   });
 });
 

@@ -32,7 +32,7 @@ import {
   tokenOf,
   waitingToJoin,
 } from '../src/actions';
-import { WEB_URL } from '../src/env';
+import { API_PORT, WEB_URL } from '../src/env';
 import { expect, test } from '../src/fixtures';
 import {
   JOIN_CODE,
@@ -593,6 +593,36 @@ test.describe('Joining through the link on a brand-new device', () => {
     expect(await key()).toBe(made);
     expect((await api.as(made).get<{ displayName: string }>('/me')).displayName).toBe('Yash Rao');
     expect((await yash.memberNamed(group.id, 'Priya')).claimedByUserId).toBeTruthy();
+  });
+
+  test('going back while Join is on its way makes no second account', async ({ api, device }) => {
+    const yash = api.as((await api.account('Yash')).token);
+    const { group } = await yash.seedGroup({ name: 'Goa trip', people: ['Priya'] });
+    const token = await groupLinkToken(yash, group.id);
+    const { page } = await device();
+    let made = 0;
+    let go = () => {};
+    const told = new Promise<void>((done) => (go = done));
+    await page.route(
+      (url) => url.port === String(API_PORT) && url.pathname === '/accounts',
+      async (route) => {
+        if (route.request().method() === 'POST') made++;
+        await told;
+        await route.continue();
+      }
+    );
+    await page.goto(`/join/${token}`);
+    await sayName(page, 'Priya');
+    await who(page, 'Priya').click();
+    await button(page, 'Join as Priya').click();
+    await expect.poll(() => made).toBe(1);
+    await back(page);
+    await page.waitForTimeout(300);
+    await expect(page.getByText('Who are you?', { exact: true })).toBeVisible();
+    go();
+    await expect(page.getByText('2 people', { exact: true })).toBeVisible();
+    expect(made).toBe(1);
+    expect(await yash.memberNamed(group.id, 'Priya')).not.toHaveProperty('alsoHeldBy');
   });
 
   test('a dead link on the join page says so and offers a way on', async ({ device }) => {

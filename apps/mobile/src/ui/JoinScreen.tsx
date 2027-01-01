@@ -209,10 +209,15 @@ export function JoinAsNewScreen({
     <WhoAreYou
       // Another link starts its answers over. This screen stays, and with it the account in `made`.
       key={token}
-      frame={() => ({
+      // Not back while Join is on its way: another try would make another account.
+      frame={(_view, joining) => ({
         title: 'Sattle',
         subtitle: 'Split bills with friends. Only one of you needs the app.',
-        onBack: named ? () => setNamed(false) : undefined,
+        onBack: named
+          ? () => {
+              if (!joining) setNamed(false);
+            }
+          : undefined,
       })}
       token={token}
       aboutAccount="No email, phone or password: your account lives on this device. Save your sign-in key from Account to use it anywhere else."
@@ -348,8 +353,8 @@ function WhoAreYou({
   join,
   otherwise,
 }: {
-  /** By what the link is for: not known until it has been read. */
-  frame: (view?: JoinView) => Frame;
+  /** By what the link is for, not known until it has been read, and whether Join is on its way. */
+  frame: (view?: JoinView, joining?: boolean) => Frame;
   token: string;
   /** Said under the list: for someone whose account this tap makes. */
   aboutAccount?: string;
@@ -376,7 +381,7 @@ function WhoAreYou({
   const [typed, setTyped] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  const head = frame(data);
+  const head = frame(data, busy);
 
   if (loading) {
     return (

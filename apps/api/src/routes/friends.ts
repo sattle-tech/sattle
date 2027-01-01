@@ -243,14 +243,16 @@ export function friendRoutes(ctx: Ctx) {
    * paid, and it's recorded all the same (leftToRecord in core), so nobody
    * pays twice for having been told to try again. In each group it's all of
    * the debt, what's over being owed back, less what was marked settled there
-   * meanwhile. Nor does it matter who the friend is by now, or whether they
-   * still have a UPI ID. A debt that left nothing to record is answered with the
+   * meanwhile. Nor does it matter who the friend is by now, whether they still
+   * have a UPI ID, or that a Lightning invoice for one is out: if that's paid
+   * too, it's owed back. A debt that left nothing to record is answered with the
    * Settlement that has it already, and one whose group is gone, or one of
    * the two from it, isn't in the answer: nobody leaves owing anything.
    *
    *   a debt that's gone, or for less than this, or one of
    *   several in a group the user isn't in any more        → 409 conflict
-   *   a Lightning payment for one is under way             → 409 conflict
+   *   without `seen`, a Lightning payment for one is
+   *   under way                                            → 409 conflict
    *   not all between the user and one other person
    *   (without `seen`, or with someone who isn't the user),
    *   or in one currency, or two in one group              → 400 invalid_input
@@ -294,9 +296,9 @@ export function friendRoutes(ctx: Ctx) {
         throw oneFriend();
       }
 
-      for (const { debt, g } of all) {
+      for (const { debt, g } of paid ? [] : all) {
         try {
-          if (!paid) checkSettlement(repo, g, debt);
+          checkSettlement(repo, g, debt);
         } catch (e) {
           throw all.length > 1 && e instanceof SattleError && e.code === 'conflict' ? changed() : e;
         }

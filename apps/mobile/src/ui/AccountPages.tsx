@@ -686,10 +686,6 @@ function TrustPage() {
   return <TrustModel ways={ways} />;
 }
 
-/**
- * Ending the account. It can't be taken back and it reaches into every
- * group, so the page says what goes and what stays before the second tap.
- */
 /** What the account is called. The name they have in a group is the group's, and isn't changed by this. */
 function YourName({ onSaved }: { onSaved: () => void }) {
   const color = useColors();
@@ -747,6 +743,10 @@ function YourName({ onSaved }: { onSaved: () => void }) {
   );
 }
 
+/**
+ * Ending the account. It can't be taken back and it reaches into every
+ * group, so the page says what goes and what stays before the second tap.
+ */
 function DeleteAccount({ onDeleted }: { onDeleted: () => void }) {
   const s = useStyles();
   const client = useClient();

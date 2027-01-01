@@ -1127,7 +1127,6 @@ function FaqOnItsOwn({ onBack }: { onBack: () => void }) {
 }
 
 /**
-/**
  * Has the phone list the app when a photo or a PDF is shared from another one, for as long as there's a group a bill
  * can go in. On its own, so the rest isn't drawn again with every change to the groups.
  */
