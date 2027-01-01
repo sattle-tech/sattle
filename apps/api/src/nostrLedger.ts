@@ -21,6 +21,10 @@
  * no route has to remember to call them, and a relay outage or a restart
  * only delays publishing.
  *
+ * What two friends share outside every group (Group.pair) is left out. The app
+ * has nowhere to show them its key, so nobody could read it back, and what is
+ * published stays published.
+ *
  * What it doesn't fix: the server still signs, so the record proves what the
  * server said, not what each member agreed to. And while relays can't read an
  * entry, they can see the server's pubkey, a per-group tag, and when each
@@ -41,6 +45,7 @@ import { LEDGER_KIND, backupUri, groupTag, type LedgerEntry } from '@sattle/core
 import { transaction, type Db } from './db';
 import { relayTransport, type NostrTransport } from './nwc';
 import { createRepo } from './repo';
+import { onItsOwn } from './settlementRules';
 
 // The reading half lives in core, where the app's restore screen can use it too.
 export {
@@ -150,8 +155,8 @@ export class NostrLedger {
 
   /**
    * Signs an entry for every expense, change to an expense, confirmed
-   * settlement and undoing of one that doesn't have one, oldest first.
-   * Returns how many it made.
+   * settlement and undoing of one that doesn't have one, oldest first,
+   * but for what's between just two friends. Returns how many it made.
    *
    * A change is filed as an 'expense' entry whose ref is the change, not the
    * expense, and an undoing as a 'settlement' entry whose ref is 'undo-' and
@@ -164,19 +169,22 @@ export class NostrLedger {
   sync(): number {
     const due = this.db
       .prepare(
-        `SELECT 'expense' AS kind, id, group_id, created_at AS at, 0 AS ord FROM expenses e
-           WHERE NOT EXISTS (SELECT 1 FROM ledger_entries l WHERE l.kind = 'expense' AND l.ref_id = e.id)
-         UNION ALL
-         SELECT 'change', 'change-' || id, group_id, created_at, id FROM expense_changes c
-           WHERE NOT EXISTS (SELECT 1 FROM ledger_entries l WHERE l.kind = 'expense' AND l.ref_id = 'change-' || c.id)
-         UNION ALL
-         SELECT 'settlement', id, group_id, updated_at, 0 FROM settlements s
-           WHERE status IN (${[...LEDGER_STATUSES, 'undone'].map((st) => `'${st}'`).join(', ')})
-             AND NOT EXISTS (SELECT 1 FROM ledger_entries l WHERE l.kind = 'settlement' AND l.ref_id = s.id)
-         UNION ALL
-         SELECT 'undo', 'undo-' || id, group_id, undone_at, 1 FROM settlements s
-           WHERE status = 'undone'
-             AND NOT EXISTS (SELECT 1 FROM ledger_entries l WHERE l.kind = 'settlement' AND l.ref_id = 'undo-' || s.id)
+        `SELECT * FROM (
+           SELECT 'expense' AS kind, id, group_id, created_at AS at, 0 AS ord FROM expenses e
+             WHERE NOT EXISTS (SELECT 1 FROM ledger_entries l WHERE l.kind = 'expense' AND l.ref_id = e.id)
+           UNION ALL
+           SELECT 'change', 'change-' || id, group_id, created_at, id FROM expense_changes c
+             WHERE NOT EXISTS (SELECT 1 FROM ledger_entries l WHERE l.kind = 'expense' AND l.ref_id = 'change-' || c.id)
+           UNION ALL
+           SELECT 'settlement', id, group_id, updated_at, 0 FROM settlements s
+             WHERE status IN (${[...LEDGER_STATUSES, 'undone'].map((st) => `'${st}'`).join(', ')})
+               AND NOT EXISTS (SELECT 1 FROM ledger_entries l WHERE l.kind = 'settlement' AND l.ref_id = s.id)
+           UNION ALL
+           SELECT 'undo', 'undo-' || id, group_id, undone_at, 1 FROM settlements s
+             WHERE status = 'undone'
+               AND NOT EXISTS (SELECT 1 FROM ledger_entries l WHERE l.kind = 'settlement' AND l.ref_id = 'undo-' || s.id)
+         )
+         WHERE group_id NOT IN (SELECT id FROM expense_groups WHERE pair = 1)
          ORDER BY at, ord, id`
       )
       .all() as { kind: 'expense' | 'change' | 'settlement' | 'undo'; id: string; group_id: string; at: string; ord: number }[];
@@ -194,8 +202,8 @@ export class NostrLedger {
     /** What the entry is about: the expense, how it now reads, that it's gone, the settlement, or its undoing. */
     const subject = (d: (typeof due)[number]): Pick<LedgerEntry, 'expense' | 'removed' | 'settlement' | 'undone'> => {
       if (d.kind === 'settlement') {
-        // As it was settled. If it has been undone since, that is an entry of its own, after this.
-        const { undone, ...settled } = this.repo.settlement(d.id)!;
+        // As it was settled, in this group. If it has been undone since, that is an entry of its own, after this.
+        const { undone, ...settled } = onItsOwn(this.repo.settlement(d.id)!);
         return { settlement: undone ? { ...settled, status: 'manually_confirmed' } : settled };
       }
       if (d.kind === 'undo') {

@@ -6,9 +6,9 @@
 
 import type { Page } from '@playwright/test';
 
-import { button, expectDisabled, expenseForm, groupHeader, groupTab, openGroup } from '../src/actions';
+import { button, expectDisabled, expenseForm, groupHeader, groupTab, openGroup, openManage, sheet, tab } from '../src/actions';
 import { expect, test, type Person } from '../src/fixtures';
-import { looks, share, takePhoto, taken } from '../src/scanner';
+import { looks, offered, share, takePhoto, taken } from '../src/scanner';
 import { startFromWidget, tapWidget, widgetsSeen, withWidgets, type Phone } from '../src/widgets';
 
 const BILL = `
@@ -143,7 +143,7 @@ test.describe('With something else up', () => {
     await tapWidget(page, 'Scan bill');
     await page.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Goa trip', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Back to groups', exact: true }).click();
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
 
     await openGroup(page, 'Office lunch');
     await button(page, 'Add expense').click();
@@ -174,7 +174,7 @@ test.describe('With something else up', () => {
     await page.getByRole('alert').getByText('Add an expense', { exact: true }).click();
     await expect(expenseForm.description(page)).toHaveValue('');
     await page.getByRole('button', { name: 'Close without saving', exact: true }).click();
-    await page.getByRole('button', { name: 'Back to groups', exact: true }).click();
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
 
     await button(page, 'New group').click();
     await page.getByPlaceholder('Name your group').fill('Coorg weekend');
@@ -257,6 +257,145 @@ test.describe('With something else up', () => {
     await expect(expenseForm.amount(page)).toBeVisible();
     // The app has put the address away, so opening it afresh isn't a second visit to the link.
     await expect.poll(() => new URL(page.url()).pathname).not.toContain('/join/');
+  });
+});
+
+/** What two friends share is kept as a group, and is never shown as one. */
+test.describe('With friends', () => {
+  /** What Yash shares with a friend outside every group, with a spend in it. */
+  const withRiya = async (api: Person['api']) => {
+    const { group, members } = (await api.openPair({ currency: 'INR', name: 'Riya' })).pair;
+    await api.addExpense({
+      groupId: group.id,
+      description: 'Movie',
+      amount: 50_000,
+      paidByMemberId: members[0]!.id,
+      splitMode: 'equal',
+      parts: members.map((m) => ({ memberId: m.id })),
+    });
+    return group.id;
+  };
+  /** Someone on the Friends tab, and then their page. */
+  const openFriend = async (page: Page, name: string) => {
+    await tab(page, 'Friends');
+    await button(page, name).first().click();
+    await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+  };
+
+  test('what’s between two of them isn’t a group to pick, nor one a bill can be shared to', async ({ person }) => {
+    const { page, api } = await person('Yash', { scanner, seed: async (api) => void (await withRiya(api)) });
+    await expect.poll(() => offered(page)).toBe(false);
+    await tapWidget(page, 'Scan bill');
+    await expect(page.getByRole('alert').filter({ hasText: 'No groups yet' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await api.seedGroup({ name: 'Goa trip', people: ['Bob'] });
+    await page.reload();
+    await expect.poll(() => offered(page)).toBe(true);
+    // The one group there is, with nothing to ask.
+    await tapWidget(page, 'Add expense');
+    await expect(page.getByRole('heading', { name: 'Goa trip', exact: true })).toBeVisible();
+    await expect(expenseForm.amount(page)).toBeVisible();
+  });
+
+  test('leaves a spend with a friend that’s being typed as it is', async ({ person }) => {
+    const { page } = await person('Yash', { seed: async (api) => void (await api.seedGroup({ name: 'Goa trip', people: ['Bob'] })) });
+    await openFriend(page, 'Bob');
+    await button(page, 'Add expense').click();
+    await expenseForm.amount(page).fill('640');
+    await tapWidget(page, 'Add expense');
+    await page.waitForTimeout(300);
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect(page.getByText('Add expense with', { exact: true })).toBeVisible();
+    await expect(expenseForm.amount(page)).toHaveValue('640');
+  });
+
+  for (const groups of [0, 1]) {
+    test(`puts a bill on the spend with a friend that’s open, what’s typed there and all, with ${groups} groups`, async ({ person }) => {
+      let pair = '';
+      const { page, api } = await person('Yash', {
+        scanner,
+        seed: async (api) => {
+          pair = await withRiya(api);
+          if (groups) await api.seedGroup({ name: 'Goa trip', people: ['Bob'] });
+        },
+      });
+      await openFriend(page, 'Riya');
+      await button(page, 'Movie').click();
+      await expenseForm.description(page).fill('Snacks at the movie');
+      await share(page, { bill: BILL });
+      const question = page.getByRole('alert').filter({ hasText: 'What is the bill for?' });
+      await expect(question).toContainText('What you’ve typed here isn’t saved, and won’t be kept if it’s for a new one.');
+      await expect(question.getByRole('button', { name: /A new expense$/ })).toHaveCount(groups);
+      await question.getByRole('button', { name: /The expense you have open$/ }).click();
+      await expect(page.getByText('Snacks at the movie · tap who had what', { exact: true })).toBeVisible();
+      await page.getByRole('checkbox', { name: 'Riya had Masala Dosa', exact: true }).click();
+      await button(page, 'Save ₹80').click();
+      // Back where it was opened from.
+      await expect(page.getByRole('heading', { name: 'Riya', exact: true })).toBeVisible();
+      await expect
+        .poll(async () => (await api.expenses(pair)).map((e) => [e.description, e.amount]))
+        .toEqual([['Snacks at the movie', 8_000]]);
+    });
+  }
+
+  test('closes a friend’s sheet, the picker and “Not you?”, which what comes up would be under', async ({ person }) => {
+    const bob = await person('Bob');
+    const trek = await bob.api.seedGroup({ name: 'Trek', people: ['Yash', 'Carl'] });
+    const { page, api } = await person('Yash', {
+      seed: async (api) => {
+        const { token } = await bob.api.createGroupLink(trek.group.id);
+        const { members } = await api.joinView(token);
+        await api.join(token, { ref: members.find((m) => m.name === 'Yash')!.ref });
+        await api.seedGroup({ name: 'Goa trip', people: ['Dev'] });
+        await withRiya(api);
+      },
+    });
+    expect(await api.groups()).toHaveLength(3);
+    const which = page.getByRole('alert').filter({ hasText: 'Which group is it for?' });
+    const asks = async () => {
+      await expect(sheet(page)).toBeVisible();
+      await tapWidget(page, 'Add expense');
+      await expect(which).toBeVisible();
+      await expect(page.locator('[aria-modal="true"]')).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await expect(which).toHaveCount(0);
+    };
+
+    await tab(page, 'Friends');
+    await page.getByRole('button', { name: 'Add expense', exact: true }).click();
+    await asks();
+
+    await openFriend(page, 'Riya');
+    await page.getByRole('button', { name: 'More', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Share link', exact: true }).click();
+    await asks();
+
+    await tab(page, 'Groups');
+    await openGroup(page, 'Trek');
+    await openManage(page);
+    await button(page, 'Not you?').click();
+    await asks();
+  });
+
+  test('comes up in place of the tour of friends, which is there at the next launch', async ({ person }) => {
+    const { page } = await person('Yash', {
+      tips: ['splitTour'],
+      seed: async (api) => {
+        await api.seedGroup({ name: 'Goa trip', people: ['Bob'] });
+        await api.seedGroup({ name: 'Flat 4B', people: ['Bob'] });
+      },
+    });
+    const tour = page.getByRole('dialog', { name: 'Friends', exact: true });
+    const which = page.getByRole('alert').filter({ hasText: 'Which group is it for?' });
+    await expect(tour).toBeVisible();
+    await tapWidget(page, 'Add expense');
+    await expect(which).toBeVisible();
+    await expect(tour).toHaveCount(0);
+    await which.getByText('Not now', { exact: true }).click();
+    await page.waitForTimeout(1_200);
+    await expect(tour).toHaveCount(0);
+    await page.reload();
+    await expect(tour).toBeVisible();
   });
 });
 

@@ -1,6 +1,7 @@
 /**
  * Rules shared by every route that creates a settlement — direct pay,
- * manual, and pay links. The client is never trusted on amounts.
+ * manual, and pay links. The client is never trusted on amounts, but for a
+ * UPI payment that has already gone through (leftToRecord).
  */
 
 import {
@@ -8,7 +9,9 @@ import {
   groupDebts,
   isHeldBy,
   isInProgress,
+  leftToRecord,
   type Group,
+  type Member,
   type Settlement,
 } from '@sattle/core';
 
@@ -46,6 +49,26 @@ export function checkSettlement(repo: Repo, g: Group, body: Pair) {
   return repo.member(body.toMemberId)!;
 }
 
+/**
+ * What's left to record of a debt the payer says they've already paid by UPI,
+ * which can be more than is owed by now, or nothing (leftToRecord in core).
+ * `already` is what it was marked settled with since, for when that's all of
+ * it. Both members have to be in the group still. `payer` is whichever of
+ * them paid, when that isn't the one who owes this.
+ */
+export function paidAlready(repo: Repo, g: Group, body: Pair, seen: readonly string[], payer = body.fromMemberId) {
+  if (!g.memberIds.includes(body.fromMemberId) || !g.memberIds.includes(body.toMemberId)) {
+    throw new SattleError('not_found', 'That member isn’t in this group.');
+  }
+  if (body.fromMemberId === body.toMemberId) {
+    throw new SattleError('invalid_input', 'Someone can’t settle with themselves.');
+  }
+  const here = repo.settlements(g.id);
+  const batches = new Set(here.flatMap((s) => (s.batchId && !seen.includes(s.id) ? [s.batchId] : [])));
+  const elsewhere = [...batches].flatMap((id) => repo.settlementsInBatch(id)).filter((s) => s.groupId !== g.id);
+  return leftToRecord([...here, ...elsewhere], body, seen, payer);
+}
+
 /** Only the payer starts a payment, on any of their devices. Call after checkSettlement. */
 export function checkPayer(repo: Repo, body: Pair, userId: string) {
   const payer = repo.member(body.fromMemberId)!;
@@ -60,6 +83,10 @@ export function inProgressFor(repo: Repo, g: Group, body: Pair) {
     .settlements(g.id)
     .find((s) => isInProgress(s) && s.fromMemberId === body.fromMemberId && s.toMemberId === body.toMemberId);
 }
+
+/** Whether a payment to or from them is under way in their group. */
+export const isPaying = (repo: Repo, m: Member) =>
+  repo.settlements(m.groupId).some((s) => isInProgress(s) && (s.fromMemberId === m.id || s.toMemberId === m.id));
 
 /**
  * For settling a debt outside Lightning (Mark as settled, a UPI payment, a
@@ -77,6 +104,19 @@ export function checkNoPaymentUnderWay(repo: Repo, g: Group, body: Pair) {
 
 /** Non-terminal, and not an awaiting_payment whose quote has lapsed. Shared with the app, so it lives in @sattle/core. */
 export { isInProgress };
+
+/** A payment, without what says which others it was settled together with (Settlement.batchId). */
+export const onItsOwn = ({ batchId, batchOf, ...s }: Settlement): Settlement => s;
+
+/**
+ * A payment as this member is shown it: on its own, unless it's theirs. From
+ * the same batchId in two groups, anyone else in both could tell that one of
+ * the two takes a name in each for one person, and nobody is told that
+ * (FriendPrefs). They can still guess it, from two payments at one moment or
+ * with one UPI reference, which a group is shown so anyone can check it.
+ */
+export const shownTo = (m: Member, s: Settlement): Settlement =>
+  s.fromMemberId === m.id || s.toMemberId === m.id ? s : onItsOwn(s);
 
 export function newSettlement(
   g: Group,

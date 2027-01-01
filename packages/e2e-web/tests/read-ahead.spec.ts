@@ -14,7 +14,7 @@
 
 import type { Page, Request, Route } from '@playwright/test';
 
-import { button, debtCard, groupHeader, openGroup, tab } from '../src/actions';
+import { button, debtCard, groupHeader, openGroup, sayName, tab } from '../src/actions';
 import { API_PORT, WEB_URL } from '../src/env';
 import { expect, test } from '../src/fixtures';
 import { groupLinkToken, groupWhereGhostOwesMe, openGroupPage, who } from '../src/links.helpers';
@@ -80,6 +80,7 @@ test.describe('joining, from the group’s page', () => {
     const release = await hold(guest.page);
     await guest.page.locator(`a[href="/join/${token}"]`).click();
     await expect(guest.page).toHaveURL(`/join/${token}`);
+    await sayName(guest.page, 'Priya');
     await expect(guest.page.getByText('You’re joining', { exact: true })).toBeVisible();
     await expect(guest.page.getByText('Goa trip', { exact: true })).toBeVisible();
     await expect(who(guest.page, 'Priya')).toBeVisible();
@@ -106,6 +107,7 @@ test.describe('joining, from the group’s page', () => {
     await yash.addMember(group.id, 'Aman');
 
     await guest.page.locator(`a[href="/join/${token}"]`).click();
+    await sayName(guest.page, 'Aman');
     await expect(who(guest.page, 'Priya')).toBeVisible();
     await expect(who(guest.page, 'Aman')).toBeVisible();
   });

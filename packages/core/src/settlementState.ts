@@ -62,3 +62,45 @@ export function canUndo(
     return m ? isHeldBy(m, userId) : false;
   });
 }
+
+type Paid = Pick<Debt, 'fromMemberId' | 'toMemberId' | 'amount'>;
+
+const between = (s: Settlement, debt: Pick<Debt, 'fromMemberId' | 'toMemberId'>) =>
+  s.fromMemberId === debt.fromMemberId && s.toMemberId === debt.toMemberId;
+
+/** The payments for a debt that are known of as someone sets out to pay it by UPI, by id (ReportUpiPaymentInput.seen). */
+export const paymentsFor = (settlements: readonly Settlement[], debt: Pick<Debt, 'fromMemberId' | 'toMemberId'>): string[] =>
+  settlements.filter((s) => between(s, debt)).map((s) => s.id);
+
+/**
+ * What's left to record of a debt that was paid by UPI, however much of it is
+ * still owed. The money has gone, so if an expense was changed or removed
+ * while it was being paid, all of it is recorded, and what's over is owed
+ * back.
+ *
+ * Unless somebody marked it settled in that time, which `seen` doesn't have:
+ * the person owed as the money arrived, or the payer on another device.
+ * That's this same payment, so only what it didn't cover is left. A payment
+ * by Lightning is never the same one: that money moved too. Nor is one the
+ * other of the two made by UPI in that time, or what was taken off it.
+ *
+ * `payer` is who paid by UPI, which for a debt taken off what was paid is the
+ * one it's owed to. What's in `settlements` from other groups is only for
+ * knowing how a payment that settled several was made (Settlement.batchId).
+ */
+export function leftToRecord(
+  settlements: readonly Settlement[],
+  paid: Paid,
+  seen: readonly string[],
+  payer: string = paid.fromMemberId
+): { amount: number; already: Settlement[] } {
+  const byTheOther = (s: Settlement) =>
+    s.rail === 'upi'
+      ? s.fromMemberId !== payer
+      : // Whoever recorded one of those is who paid it.
+        s.batchId !== undefined && s.recordedByMemberId !== payer && settlements.some((x) => x.batchId === s.batchId && x.rail === 'upi');
+  const already = settlements.filter(
+    (s) => s.status === 'manually_confirmed' && between(s, paid) && !seen.includes(s.id) && !byTheOther(s)
+  );
+  return { amount: Math.max(0, already.reduce((left, s) => left - s.amount, paid.amount)), already };
+}

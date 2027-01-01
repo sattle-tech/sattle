@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { Expense, Group, GroupLink, HistoryEntry, JoinRequest, JoinView, Member, SyncAnswer, SyncView, User } from '@sattle/core';
+import type { Expense, Group, GroupLink, HistoryEntry, JoinRequest, JoinView, Member, OpenedPair, SyncAnswer, SyncView, User } from '@sattle/core';
 
 import { createApp } from './app';
 import { openDb } from './db';
@@ -106,6 +106,9 @@ describe('GET /sync', () => {
     await t.call('PUT', t.base, { approveJoins: true }, t.riya.token);
     const dev = await t.signUp('Dev');
     expect((await t.call('POST', '/join-requests', { token: t.link.token, ref: await t.refOf('Aman') }, dev.token)).status).toBe(201);
+    // Riya has put away what she shares with Aman alone.
+    const { pair } = (await t.call<OpenedPair>('POST', '/pairs', { memberId: t.aman, currency: 'INR' }, t.riya.token)).body;
+    await t.call('PUT', `/groups/${pair.group.id}/hidden`, { hidden: true }, t.riya.token);
 
     for (const who of [t.riya, t.om, dev]) {
       const answer = await t.sync(who.token);
@@ -116,6 +119,7 @@ describe('GET /sync', () => {
       expect(JSON.stringify(view.upiProfile)).toBe(await get('/me/upi'));
       expect(JSON.stringify({ groupId: view.defaultGroupId })).toBe(await get('/me/default-group'));
       expect(JSON.stringify(view.joinRequests)).toBe(await get('/me/join-requests'));
+      expect(JSON.stringify(view.friends)).toBe(await get('/me/friends'));
       expect(JSON.stringify(view.groups.map((g) => g.group))).toBe(await get('/groups'));
       for (const g of view.groups) {
         const at = `/groups/${g.group.id}`;
@@ -133,7 +137,8 @@ describe('GET /sync', () => {
 
     // What there was to see, so the comparisons above weren't of empty lists.
     const riyas = await t.sync(t.riya.token);
-    const manali = riyas.groups[0]!;
+    const manali = riyas.groups.find((g) => !g.group.pair)!;
+    expect(riyas.friends).toEqual({ people: [], kept: [[t.aman, pair.group.memberIds[1]]], hidden: [pair.group.id] });
     expect(manali.expenses.map((e) => e.description)).toEqual(['Dinner', 'Cab']);
     expect(manali.settlements).toHaveLength(2);
     expect(manali.pendingJoins.map((p) => p.name)).toEqual(['Aman']);

@@ -50,27 +50,48 @@
  * it, the invoice is for it, and it is what's reported. Whatever is left
  * stays owed. The server takes any amount up to what's owed, and no more.
  *
+ * But for a UPI payment that has gone through. By the time it's reported an
+ * expense can have been changed, or the person owed can have marked it settled
+ * as the money came in. It says which payments were known of as the sheet
+ * opened (`seen`), and the server keeps it all the same, once
+ * (leftToRecord in core). Telling the payer to try again would have them pay
+ * twice.
+ *
+ * Before it goes, the payer can still be told. What's owed is asked for again
+ * as the sheet opens, and if it has come back different by the time they tap
+ * Pay by UPI, the sheet says so and nothing is paid. So something marked
+ * settled before the sheet opened isn't taken for the payment they're about
+ * to make.
+ *
  * Who to pay by UPI, and the phone's UPI apps, are read ahead: by the group's
  * screen, for the debts the user can pay there, and again as this sheet
  * opens. So Pay by UPI opens on them at once instead of waiting with a
  * spinning button, when they were read within the last minute (upi/ahead.ts).
  * Nothing is asked again behind that: a UPI ID changed in that minute can be
  * the one shown. Saying it was paid still goes to the server, which refuses a
- * debt that's gone or a payee with no UPI ID.
+ * payee with no UPI ID.
+ *
+ * From a friend's page it can be everything the two of them owe each other
+ * (`together`): then `debt` is the difference, paid to the friend as they are
+ * in one of those groups, and it settles every debt in it or none. There's no
+ * part of that, and no invoice for it, since an invoice is for one debt.
  */
 
 import * as Clipboard from 'expo-clipboard';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
+  groupDebts,
   groupLinkPath,
   liveInvoiceFor,
   parseLightningAddress,
   parseUpiReference,
+  paymentsFor,
   resolveSettlementOptions,
   TERMINAL_STATUSES,
   upiPayUri,
   type Debt,
+  type DebtToSettle,
   type ForeignAmount,
   type Member,
   type PayWays,
@@ -79,6 +100,7 @@ import {
   type SettlementOptions,
   type UpiOutcome,
   type UpiPayee,
+  type UpiReceipt,
 } from '@sattle/core';
 import { analytics } from '../analytics/analytics';
 import type { SattleClient } from '../client/SattleClient';
@@ -92,6 +114,7 @@ import type { UpiApp } from '../upi/upiApps';
 import { warmUpiApps } from '../upi/warmUpiApps';
 import { useActionKeys, useClient, usePaymentModeAnswer, useWallet } from './SattleProvider';
 import { useBackFromUpi } from './useBackFromUpi';
+import { useSettleTogether } from './useSettleTogether';
 
 export type SettleStep = 'choosing' | 'entering_address' | 'paying' | 'done' | 'upi' | 'upi_copied' | 'upi_ask';
 
@@ -130,7 +153,7 @@ export interface SettleFlow {
   savePayoutAddress: (raw: string) => Promise<void>;
   clearError: () => void;
   /** The group's link, worded to invite the recipient. Throws if it can't; nothing else in the flow changes. */
-  createInvite: (groupName: string) => Promise<{ url: string; message: string; sentNote: string }>;
+  createInvite: () => Promise<{ url: string; message: string; sentNote: string }>;
   /** Set on the `upi` step. */
   upi: UpiSession | null;
   /**
@@ -201,13 +224,21 @@ export function groupLinkUrl(link: { token: string }): string {
   return `${APP_URL}${groupLinkPath(link.token)}`;
 }
 
-export function useSettleFlow(debt: Debt, members: Member[], groupName: string, currency: string): SettleFlow {
+/** `groupName` is absent for what's in no group: between two friends (Group.pair), or in several groups at once. */
+export function useSettleFlow(
+  debt: Debt,
+  members: Member[],
+  groupName: string | undefined,
+  currency: string,
+  together?: readonly DebtToSettle[]
+): SettleFlow {
   const client = useClient();
   const appData = useAppData();
   const wallet = useWallet();
   // A retry after a network error reuses the attempt's key, so a payment
   // whose response was lost isn't started twice.
   const keys = useActionKeys();
+  const settleTogether = useSettleTogether();
   const { mode, pending } = usePaymentModeAnswer();
   const ways = usePayWays(currency);
 
@@ -217,6 +248,35 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
   // What is being paid. Everything that pays or reports reads it, so it is set before any of them runs.
   const [amount, setAmount] = useState(debt.amount);
   const paying: Debt = { ...debt, amount };
+  // The payments for these debts that there were as the sheet opened. Undefined if a group isn't known, which leaves it to the server.
+  const [seen] = useState(() => {
+    const groups = appData.getView()?.groups ?? [];
+    const ids = (together ?? [debt]).map((d) => {
+      const g = groups.find((x) => x.group.id === d.groupId);
+      return g && paymentsFor(g.settlements, d);
+    });
+    return ids.every((x) => x !== undefined) ? ids.flat() : undefined;
+  });
+  /** What's owed of each of these debts as far as the app knows, and what has been marked settled of it. */
+  const known = () =>
+    JSON.stringify(
+      (together ?? [debt]).map(({ groupId, fromMemberId, toMemberId }) => {
+        const g = appData.getView()?.groups.find((x) => x.group.id === groupId);
+        const isIt = (x: Pick<Debt, 'fromMemberId' | 'toMemberId'>) => x.fromMemberId === fromMemberId && x.toMemberId === toMemberId;
+        return (
+          g && {
+            owed: groupDebts(g.group, g.expenses, g.settlements).find(isIt)?.amount,
+            marked: g.settlements.filter((x) => isIt(x) && x.status === 'manually_confirmed').map((x) => x.id).sort(),
+          }
+        );
+      })
+    );
+  const [knownThen] = useState(known);
+  // The app can be a few seconds behind, and money sent by UPI can't be called back: asked for again at once.
+  useEffect(() => {
+    void appData.sync((together ?? [debt]).map((d) => d.groupId));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [error, setError] = useState<Error | null>(null);
   const [busy, setBusy] = useState(false);
   const [upi, setUpi] = useState<UpiSession | null>(null);
@@ -242,13 +302,14 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [upiApp.back]);
 
-  const options = useMemo(
-    () =>
-      recipient
-        ? resolveSettlementOptions({ recipient, walletAvailable: wallet.isAvailable, mode, currency, ways })
-        : null,
-    [recipient, wallet.isAvailable, mode, currency, ways]
-  );
+  const allAtOnce = together !== undefined;
+  const options = useMemo(() => {
+    if (!recipient) return null;
+    const ask = { recipient, walletAvailable: wallet.isAvailable, mode, currency };
+    if (!allAtOnce) return resolveSettlementOptions({ ...ask, ways });
+    // With no way to pay them here it can still be marked, which is all there would be to do about it.
+    return { rails: resolveSettlementOptions({ ...ask, ways: { ...ways, lightning: false } }).rails };
+  }, [recipient, wallet.isAvailable, mode, currency, ways, allAtOnce]);
 
   // The step Pay by UPI opens, read ahead while the options are being read: who to pay, and the
   // phone's apps. The group's screen asked too, but may have been up a while since.
@@ -262,7 +323,7 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
 
   const sessionFor = (payee: UpiPayee, apps: UpiApp[] | null, paid: number): UpiSession => ({
     payee,
-    uri: upiPayUri({ upiId: payee.upiId, name: payee.name, amount: paid, note: `Sattle ${groupName}` }),
+    uri: upiPayUri({ upiId: payee.upiId, name: payee.name, amount: paid, note: groupName ? `Sattle ${groupName}` : 'Sattle' }),
     apps,
     outcome: null,
   });
@@ -293,6 +354,19 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
         )
       );
     }
+  };
+
+  /** Tells the server it was paid by UPI, for all of it when it's several debts. Nothing else in the sheet differs. */
+  const reportPaid = async (receipt: UpiReceipt) => {
+    if (together) return onUpdate(await settleAll(receipt));
+    const input = { ...pick(paying), ...receipt, ...(seen && { seen }) };
+    onUpdate(await keys.run('upi-paid', input, (k) => client.reportUpiPayment(input, k)));
+  };
+
+  /** Settles every debt of `together`. Answers with one of them: the one with the receipt, when there is one. */
+  const settleAll = async (receipt?: UpiReceipt) => {
+    const settled = await settleTogether(together!, receipt, seen);
+    return settled.find((s) => s.upi) ?? settled[0]!;
   };
 
   /**
@@ -338,22 +412,20 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
    * app handed back goes with it, so the payment can be found in a statement. Asking again with
    * the same answer, after the server couldn't be reached, is one request and not a second payment.
    */
-  const settleByUpi = async ({ txnId, approvalRef, txnRef, paidWith }: UpiOutcome) => {
-    const input = {
-      ...pick(paying),
+  const settleByUpi = ({ txnId, approvalRef, txnRef, paidWith }: UpiOutcome) =>
+    reportPaid({
       ...(txnId && { txnId }),
       ...(approvalRef && { approvalRef }),
       ...(txnRef && { txnRef }),
       ...(paidWith && { paidWith }),
-    };
-    onUpdate(await keys.run('upi-paid', input, (k) => client.reportUpiPayment(input, k)));
-  };
+    });
 
   const choose = (rail: Rail, paid = debt.amount, original?: ForeignAmount) =>
     run(async () => {
       setAmount(paid);
       const part: Debt = { ...debt, amount: paid };
       if (rail === 'upi') {
+        if (known() !== knownThen) throw new Error('What you owe has changed. Close this and try again.');
         // Read ahead, and not long ago: the step opens on it at once (upi/ahead.ts).
         const opening = upiOpening({
           payee: recent(appData, payeeRead, UPI_HEAD_MS),
@@ -378,6 +450,7 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
         return;
       }
       if (rail === 'manual') {
+        if (together) return onUpdate(await settleAll());
         const input = { ...pick(part), note: 'Settled outside the app', ...(original && { original }) };
         onUpdate(await keys.run('settle-manual', input, (k) => client.markSettledManually(input, k)));
         return;
@@ -400,15 +473,12 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
     });
 
   // The app's name only when they were sent to one: "I've paid" out of nowhere names none.
-  const report = async (reference?: string) => {
-    const input = {
-      ...pick(paying),
-      byPayer: true as const,
+  const report = (reference?: string) =>
+    reportPaid({
+      byPayer: true,
       ...(reference && { reference }),
       ...(paidByHand && copiedFor && { paidWith: copiedFor.name }),
-    };
-    onUpdate(await keys.run('upi-paid', input, (k) => client.reportUpiPayment(input, k)));
-  };
+    });
 
   return {
     step,
@@ -501,13 +571,14 @@ export function useSettleFlow(debt: Debt, members: Member[], groupName: string, 
 
     clearError: () => setError(null),
 
-    createInvite: async (groupName) => {
+    createInvite: async () => {
       if (!recipient) throw new Error('There’s nobody to invite.');
       const { url, sentNote } = await groupLinkToShare(client, debt.groupId);
       return {
         url,
-        message: `${recipient.displayName}, join "${groupName}" on Sattle so I can pay you back. Open this and tap Join: ${url}`,
-        sentNote,
+        message: `${recipient.displayName}, join ${groupName ? `"${groupName}"` : 'me'} on Sattle so I can pay you back. Open this and tap Join: ${url}`,
+        // Between two friends, nobody else can.
+        sentNote: groupName ? sentNote : 'Sent. It works until one of you turns it off.',
       };
     },
   };

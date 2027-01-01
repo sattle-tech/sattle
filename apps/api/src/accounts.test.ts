@@ -72,6 +72,22 @@ describe('POST /accounts', () => {
     expect((await call('POST', '/accounts', body)).status).toBe(400);
   });
 
+  it('can be called something else, which is its own name and no group’s', async () => {
+    const { call, signUp } = setup();
+    const { user, token } = await signUp('Riya');
+    const names = async (id: string) =>
+      (await call<{ displayName: string }[]>('GET', `/groups/${id}/members`, undefined, token)).body.map((m) => m.displayName);
+    const before = (await call<Group>('POST', '/groups', { name: 'Manali', memberNames: ['Kabir'] }, token)).body;
+
+    expect(await call<User>('PUT', '/me', { displayName: '  Riya S ' }, token)).toEqual({ status: 200, body: { ...user, displayName: 'Riya S' } });
+    expect((await call<User>('GET', '/me', undefined, token)).body.displayName).toBe('Riya S');
+    expect(await names(before.id)).toEqual(['Riya', 'Kabir']);
+    const after = (await call<Group>('POST', '/groups', { name: 'Goa', memberNames: [] }, token)).body;
+    expect(await names(after.id)).toEqual(['Riya S']);
+
+    for (const displayName of [' ', 'x'.repeat(41)]) expect((await call('PUT', '/me', { displayName }, token)).status).toBe(400);
+  });
+
   it('refuses everything else without a token when there is no demo user', async () => {
     const { call } = setup();
     expect((await call('GET', '/me')).status).toBe(401);

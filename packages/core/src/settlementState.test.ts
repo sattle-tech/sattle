@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { canUndo, isInProgress, liveInvoiceFor } from './settlementState';
+import { canUndo, isInProgress, leftToRecord, liveInvoiceFor, paymentsFor } from './settlementState';
 import type { Member, Quote, Settlement, SettlementStatus } from './types';
 
 const quote = (expiresInMs: number): Quote => ({
@@ -94,5 +94,72 @@ describe('canUndo', () => {
     for (const status of ['confirmed', 'created', 'awaiting_payment', 'in_flight', 'failed', 'expired', 'undone'] as const) {
       expect([status, canUndo({ ...marked, status }, members, 'u-payee')]).toEqual([status, false]);
     }
+  });
+});
+
+describe('leftToRecord', () => {
+  const paid = { fromMemberId: 'm-om', toMemberId: 'm-aman', amount: 500 };
+  let n = 0;
+  const made = (over: Partial<Settlement> = {}): Settlement => ({
+    id: `s-${++n}`,
+    groupId: 'g',
+    fromMemberId: 'm-om',
+    toMemberId: 'm-aman',
+    amount: 500,
+    currency: 'INR',
+    rail: 'manual',
+    status: 'manually_confirmed',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    ...over,
+  });
+
+  it('is all of it, whatever was paid before', () => {
+    const before = [made(), made({ status: 'undone' })];
+    expect(leftToRecord(before, paid, paymentsFor(before, paid))).toEqual({ amount: 500, already: [] });
+  });
+
+  it('is what’s left once it has been marked settled meanwhile, and never less than nothing', () => {
+    const before = made();
+    const seen = paymentsFor([before], paid);
+    const part = made({ amount: 200 });
+    expect(leftToRecord([before, part], paid, seen)).toEqual({ amount: 300, already: [part] });
+    const more = made({ amount: 900 });
+    expect(leftToRecord([before, more], paid, seen)).toEqual({ amount: 0, already: [more] });
+  });
+
+  it('isn’t changed by what never counted, went another way, or was money of its own', () => {
+    const others = [
+      made({ status: 'undone' }),
+      made({ status: 'expired', rail: 'invoice' }),
+      made({ fromMemberId: 'm-aman', toMemberId: 'm-om' }),
+      made({ toMemberId: 'm-bob' }),
+      // By Lightning it reached them: they've been paid twice.
+      made({ status: 'confirmed', rail: 'invoice' }),
+    ];
+    expect(leftToRecord(others, paid, [])).toEqual({ amount: 500, already: [] });
+  });
+
+  it('takes what the other one paid by UPI for a payment of its own, with what was taken off it', () => {
+    // Om is paying, and this is what Aman owes him, taken off that.
+    const back = { fromMemberId: 'm-aman', toMemberId: 'm-om', amount: 300 };
+    const went = { fromMemberId: 'm-aman', toMemberId: 'm-om', amount: 300 };
+    const amans = made({ ...went, rail: 'upi', recordedByMemberId: 'm-aman' });
+    expect(leftToRecord([amans], back, [], 'm-om')).toEqual({ amount: 300, already: [] });
+    // Marked, by either of them, it's this payment.
+    const marked = made({ ...went, recordedByMemberId: 'm-aman' });
+    expect(leftToRecord([marked], back, [], 'm-om')).toEqual({ amount: 0, already: [marked] });
+
+    // What Om owes, which Aman took off a payment of his own in another group.
+    const off = made({ batchId: 'b', recordedByMemberId: 'm-aman' });
+    const inAnother = (over: Partial<Settlement>) => made({ groupId: 'g2', fromMemberId: 'm2-aman', toMemberId: 'm2-om', batchId: 'b', ...over });
+    expect(leftToRecord([off, inAnother({ rail: 'upi' })], paid, [])).toEqual({ amount: 500, already: [] });
+    // Aman marking everything settled, having had the money, is this payment.
+    expect(leftToRecord([off, inAnother({ rail: 'manual' })], paid, [])).toEqual({ amount: 0, already: [off] });
+    // And so is the same one said from another device of Om's, with what was taken off it.
+    const taken = made({ ...went, batchId: 'c', recordedByMemberId: 'm-om' });
+    const said = made({ batchId: 'c', rail: 'upi', recordedByMemberId: 'm-om' });
+    expect(leftToRecord([taken, said], back, [], 'm-om')).toEqual({ amount: 0, already: [taken] });
+    expect(leftToRecord([taken, said], paid, [])).toEqual({ amount: 0, already: [said] });
   });
 });

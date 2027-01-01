@@ -60,7 +60,8 @@ const SAY: { say: string; does: string }[] = [
 export function DefaultGroupPage() {
   const s = useStyles();
   const color = useColors();
-  const groups = useViewPart((v) => v?.groups) ?? [];
+  // What's between the user and a friend is found by the friend's name, so it's never the one meant by saying nothing.
+  const groups = (useViewPart((v) => v?.groups) ?? []).filter((g) => !g.group.pair);
   const { groupId, choose, busy, error } = useDefaultGroup();
   const options = [
     ...groups.map((g) => ({ id: g.group.id as string | null, name: g.group.name })),

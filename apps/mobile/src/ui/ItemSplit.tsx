@@ -54,7 +54,7 @@ import {
 import { useBillScan, type ScanAsk, type ScanEnd } from '../bill/useBillScan';
 import { checkLine, initialsOf, labelOf, leftLine, slipName, whoLine } from '../bill/words';
 import { useBack } from './backNavigation';
-import { Glyph, KeyboardBar, Pill, keepSelectedOnWeb, useFieldInView, useKeyboardUp } from './primitives';
+import { ErrorState, Glyph, KeyboardBar, Pill, keepSelectedOnWeb, useFieldInView, useKeyboardUp } from './primitives';
 import { faceFor, layout, makeStyles, radius, shadow, space, type, useColorMode, useColors } from './theme';
 
 /** What each person had, once every line has someone on it. */
@@ -95,6 +95,8 @@ export interface ItemSplitProps {
   paidBy: string;
   currency: string;
   busy: boolean;
+  /** Why it didn't save, for a spend that waits for the server (AddExpenseScreen's onAdd). */
+  error: string | null;
   /** There's something typed on the form already. */
   started: boolean;
   /** A bill to be scanned, or one that was shared with the app to be read. */
@@ -104,7 +106,7 @@ export interface ItemSplitProps {
   onSave: (split: ItemisedSplit) => void;
 }
 
-export function ItemSplit({ bill, setBill, name, onName, members, ticked, meId, paidBy, currency, busy, started, scan: asked, onScanned, onBack, onSave }: ItemSplitProps) {
+export function ItemSplit({ bill, setBill, name, onName, members, ticked, meId, paidBy, currency, busy, error, started, scan: asked, onScanned, onBack, onSave }: ItemSplitProps) {
   const color = useColors();
   const s = useStyles();
   const insets = useSafeAreaInsets();
@@ -495,6 +497,7 @@ export function ItemSplit({ bill, setBill, name, onName, members, ticked, meId, 
               </Pressable>
             </View>
           )}
+          {error && <ErrorState message={error} />}
           <Text style={[s.note, left.tone === 'wrong' && { color: color.danger }]} accessibilityLiveRegion={undo ? 'none' : 'polite'}>
             {left.text}
           </Text>

@@ -207,7 +207,7 @@ test.describe('the UPI step', () => {
 
     await expect(page.getByText(UPI_STEP)).toBeVisible();
     await expect(page.getByText('Add your UPI ID.', { exact: true })).toBeVisible();
-    await expect(page.getByText('Shown to people who owe you, and on your group links.')).toBeVisible();
+    await expect(page.getByText('Shown to people who owe you, and on shared links.')).toBeVisible();
     await expect(pressable(page, 'Save')).toHaveCSS('opacity', '0.4');
 
     await button(page, 'Skip').click();

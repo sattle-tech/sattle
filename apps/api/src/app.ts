@@ -7,7 +7,8 @@
  *   routes/groups.ts       groups, members, expenses, debts
  *   routes/settlements.ts  direct and manual settlement
  *   routes/payLinks.ts     the public /s/:token: a pay link for one debt, handed out by the group's page
- *   routes/joining.ts      joining with the group link: the public /join/:token, /links/:token/group, POST /join, join requests
+ *   routes/joining.ts      joining with the group link: the public /join/:token, /links/:token/group, POST /join, join requests; and PUT /groups/:id/me, for someone who joined as the wrong person
+ *   routes/friends.ts      who the user says is who, what two friends share outside every group, and settling with one of them everywhere at once
  *   routes/groupLinks.ts   /groups/:id/link and the public /g/:token
  *   routes/wallet.ts       the payee's NWC connection
  *   routes/events.ts       server-sent events for payment status
@@ -43,6 +44,7 @@ import { assistantRoutes } from './routes/assistant';
 import type { LnurlClient } from './lnurl';
 import { eventRoutes, type EventOptions } from './routes/events';
 import { feedbackRoutes, type PictureBytes } from './routes/feedback';
+import { friendRoutes } from './routes/friends';
 import { groupRoutes } from './routes/groups';
 import { groupLinkRoutes } from './routes/groupLinks';
 import { historyRoutes } from './routes/history';
@@ -163,6 +165,7 @@ export function createApp(deps: AppDeps) {
   app.route('/', settlementRoutes(ctx));
   app.route('/', payLinkRoutes(ctx));
   app.route('/', joinRoutes(ctx));
+  app.route('/', friendRoutes(ctx));
   app.route('/', groupLinkRoutes(ctx));
   app.route('/', walletRoutes(ctx));
   app.route('/', eventRoutes(ctx, deps.events));

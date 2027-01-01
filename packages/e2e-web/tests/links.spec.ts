@@ -24,6 +24,7 @@ import {
   openGroup,
   openManage,
   openPeople,
+  sayName,
   section,
   seeAll,
   skipTour,
@@ -31,7 +32,7 @@ import {
   tokenOf,
   waitingToJoin,
 } from '../src/actions';
-import { WEB_URL } from '../src/env';
+import { API_PORT, WEB_URL } from '../src/env';
 import { expect, test } from '../src/fixtures';
 import {
   JOIN_CODE,
@@ -370,6 +371,10 @@ test.describe('Joining through the link on a brand-new device', () => {
     await guest.page.locator(`a[href="/join/${token}"]`).click();
     await expect(guest.page).toHaveURL(`/join/${token}`);
 
+    // Their own name first, and nothing else: who they are in the group comes after it.
+    await expect(guest.page.getByText('Who are you?')).toHaveCount(0);
+    await expect(ancestor(button(guest.page, 'Continue'), 1)).toHaveCSS('opacity', '0.4');
+    await sayName(guest.page, 'Kabir Rao');
     await expect(guest.page.getByText('Split bills with friends. Only one of you needs the app.')).toBeVisible();
     await expect(guest.page.getByText('Split bills without the maths')).toHaveCount(0);
     await expect(guest.page.getByText('You’re joining', { exact: true })).toBeVisible();
@@ -403,16 +408,24 @@ test.describe('Joining through the link on a brand-new device', () => {
     await expect(button(guest.page, 'Join as Priya')).toBeVisible();
 
     await guest.page.getByText('I’m not on this list').click();
-    await expect(guest.page.getByPlaceholder('Your name')).toBeVisible();
+    // The name they gave is offered, and the group can have another for them.
+    await expect(guest.page.getByPlaceholder('Your name')).toHaveValue('Kabir Rao');
+    await expect(button(guest.page, 'Join as Kabir Rao')).toBeVisible();
     await expect(
       guest.page.getByText('You’ll be added to the group as a new member, with nothing owed either way.')
     ).toBeVisible();
-    // No name typed yet: the button has none and does nothing.
+    // With none, the button has none either, and does nothing.
+    await guest.page.getByPlaceholder('Your name').fill('');
     const join = button(guest.page, 'Join');
     await expect(join).toBeVisible();
     await expect(ancestor(join, 1)).toHaveCSS('opacity', '0.4');
     await guest.page.getByPlaceholder('Your name').fill('Kabir');
     await expect(button(guest.page, 'Join as Kabir')).toBeVisible();
+
+    // Back is to the name, to put it right.
+    await back(guest.page);
+    await expect(guest.page.getByPlaceholder('Your name')).toHaveValue('Kabir Rao');
+    expect(await guest.page.evaluate(() => localStorage.getItem('sattle.token'))).toBeNull();
   });
 
   test('with a long list, Join stays on screen once a name is picked', async ({ api, device }) => {
@@ -422,6 +435,7 @@ test.describe('Joining through the link on a brand-new device', () => {
     const token = await groupLinkToken(yash, group.id);
     const guest = await device();
     await guest.page.goto(`/join/${token}`);
+    await sayName(guest.page, 'Om');
     // The list runs past the bottom of a phone's screen.
     await expect(who(guest.page, 'Kabir')).not.toBeInViewport();
 
@@ -440,6 +454,7 @@ test.describe('Joining through the link on a brand-new device', () => {
 
     const guest = await device();
     await guest.page.goto(`/join/${token}`);
+    await sayName(guest.page, 'Priya Sharma');
     await who(guest.page, 'Priya').click();
     await button(guest.page, 'Join as Priya').click();
 
@@ -453,7 +468,8 @@ test.describe('Joining through the link on a brand-new device', () => {
     await closePeople(guest.page);
     await tab(guest.page, 'Account');
     await expect(guest.page.getByText('Signed in on this device')).toBeVisible();
-    await expect(guest.page.getByText('Priya', { exact: true })).toBeVisible();
+    // Their own name is as they gave it, whoever they are in the group.
+    await expect(guest.page.getByText('Priya Sharma', { exact: true })).toBeVisible();
 
     await expect(memberRow(yash.page, 'Priya').getByText('Joined', { exact: true })).toBeVisible({ timeout: 15_000 });
     const members = await yash.api.members(group.id);
@@ -466,8 +482,8 @@ test.describe('Joining through the link on a brand-new device', () => {
     const token = await groupLinkToken(yash, group.id);
     const guest = await device();
     await guest.page.goto(`/join/${token}`);
+    await sayName(guest.page, 'Kabir');
     await guest.page.getByText('I’m not on this list').click();
-    await guest.page.getByPlaceholder('Your name').fill('Kabir');
     await button(guest.page, 'Join as Kabir').click();
     await expect(guest.page.getByText('Goa trip', { exact: true })).toBeVisible();
     await expect(guest.page.getByText('3 people', { exact: true })).toBeVisible();
@@ -482,10 +498,10 @@ test.describe('Joining through the link on a brand-new device', () => {
     const token = await groupLinkToken(yash, group.id);
     const guest = await device({ toured: false });
     await guest.page.goto(`/join/${token}`);
+    await sayName(guest.page, 'Kabir');
     // Nothing about currencies on the way in: the group's is theirs.
     await expect(guest.page.getByRole('checkbox')).toHaveCount(0);
     await guest.page.getByText('I’m not on this list').click();
-    await guest.page.getByPlaceholder('Your name').fill('Kabir');
     await button(guest.page, 'Join as Kabir').click();
 
     await skipTour(guest.page);
@@ -508,6 +524,7 @@ test.describe('Joining through the link on a brand-new device', () => {
     const token = await groupLinkToken(yash, group.id);
     const guest = await device();
     await guest.page.goto(`/join/${token}`);
+    await sayName(guest.page, 'Kabir');
     await guest.page.getByText('I’m not on this list').click();
     const name = guest.page.getByPlaceholder('Your name');
     await name.fill('priya');
@@ -534,7 +551,9 @@ test.describe('Joining through the link on a brand-new device', () => {
     const first = await device();
     const second = await device();
     await first.page.goto(`/join/${token}`);
+    await sayName(first.page, 'Priya');
     await second.page.goto(`/join/${token}`);
+    await sayName(second.page, 'Priya');
     await who(first.page, 'Priya').click();
     await who(second.page, 'Priya').click();
     await button(first.page, 'Join as Priya').click();
@@ -550,6 +569,60 @@ test.describe('Joining through the link on a brand-new device', () => {
     expect(priyas).toHaveLength(1);
     expect(priyas[0].claimedByUserId).toEqual(expect.any(String));
     expect(priyas[0].alsoHeldBy).toHaveLength(1);
+  });
+
+  test('a name the group turns down is put right with the same account, called what they said', async ({ api, device }) => {
+    const yash = api.as((await api.account('Yash')).token);
+    const { group } = await yash.seedGroup({ name: 'Goa trip', people: ['Priya'] });
+    const token = await groupLinkToken(yash, group.id);
+    const { page } = await device();
+    await page.goto(`/join/${token}`);
+    await sayName(page, 'Yash');
+    await page.getByText('I’m not on this list').click();
+    await button(page, 'Join as Yash').click();
+    await expect(page.getByText(/^Yash has already joined\./)).toBeVisible();
+    const key = () => page.evaluate(() => localStorage.getItem('sattle.token'));
+    const made = await key();
+    expect(made).toBeTruthy();
+
+    await back(page);
+    await sayName(page, 'Yash Rao');
+    await who(page, 'Priya').click();
+    await button(page, 'Join as Priya').click();
+    await expect(page.getByText('2 people', { exact: true })).toBeVisible();
+    expect(await key()).toBe(made);
+    expect((await api.as(made).get<{ displayName: string }>('/me')).displayName).toBe('Yash Rao');
+    expect((await yash.memberNamed(group.id, 'Priya')).claimedByUserId).toBeTruthy();
+  });
+
+  test('going back while Join is on its way makes no second account', async ({ api, device }) => {
+    const yash = api.as((await api.account('Yash')).token);
+    const { group } = await yash.seedGroup({ name: 'Goa trip', people: ['Priya'] });
+    const token = await groupLinkToken(yash, group.id);
+    const { page } = await device();
+    let made = 0;
+    let go = () => {};
+    const told = new Promise<void>((done) => (go = done));
+    await page.route(
+      (url) => url.port === String(API_PORT) && url.pathname === '/accounts',
+      async (route) => {
+        if (route.request().method() === 'POST') made++;
+        await told;
+        await route.continue();
+      }
+    );
+    await page.goto(`/join/${token}`);
+    await sayName(page, 'Priya');
+    await who(page, 'Priya').click();
+    await button(page, 'Join as Priya').click();
+    await expect.poll(() => made).toBe(1);
+    await back(page);
+    await page.waitForTimeout(300);
+    await expect(page.getByText('Who are you?', { exact: true })).toBeVisible();
+    go();
+    await expect(page.getByText('2 people', { exact: true })).toBeVisible();
+    expect(made).toBe(1);
+    expect(await yash.memberNamed(group.id, 'Priya')).not.toHaveProperty('alsoHeldBy');
   });
 
   test('a dead link on the join page says so and offers a way on', async ({ device }) => {
@@ -649,6 +722,7 @@ test.describe('A group that approves joins', () => {
 
     const guest = await device();
     await guest.page.goto(`/join/${token}`);
+    await sayName(guest.page, 'Priya');
     await expect(guest.page.getByText('You’re asking to join', { exact: true })).toBeVisible();
     await expect(
       guest.page.getByText(/^Someone in the group lets you in\. Then you can see everything in it and add to it\./)
@@ -692,8 +766,8 @@ test.describe('A group that approves joins', () => {
 
     const guest = await device();
     await guest.page.goto(`/join/${token}`);
+    await sayName(guest.page, 'Kabir');
     await guest.page.getByText('I’m not on this list').click();
-    await guest.page.getByPlaceholder('Your name').fill('Kabir');
     await button(guest.page, 'Ask to join as Kabir').click();
     await expect(guest.page.getByText('as Kabir')).toBeVisible();
 
@@ -725,6 +799,7 @@ test.describe('A group that approves joins', () => {
 
     const guest = await device();
     await guest.page.goto(`/join/${token}`);
+    await sayName(guest.page, 'Priya');
     await expect(guest.page.getByText('You’re asking to join', { exact: true })).toBeVisible();
     await yash.api.setApproveJoins(group.id, false);
 
@@ -747,6 +822,7 @@ test.describe('A group that approves joins', () => {
 
     const guest = await device();
     await guest.page.goto(`/join/${token}`);
+    await sayName(guest.page, 'Priya');
     await who(guest.page, 'Priya').click();
     await button(guest.page, 'Ask to join as Priya').click();
     await expect(guest.page.getByText('as Priya')).toBeVisible();
@@ -789,6 +865,7 @@ test.describe('A group that approves joins', () => {
     const second = await device();
     for (const guest of [first, second]) {
       await guest.page.goto(`/join/${token}`);
+      await sayName(guest.page, 'Priya');
       await who(guest.page, 'Priya').click();
       await button(guest.page, 'Ask to join as Priya').click();
       await expect(guest.page.getByText('as Priya')).toBeVisible();
@@ -829,12 +906,14 @@ test.describe('Joining from another device', () => {
 
     const phone = await device();
     await phone.page.goto(`/join/${token}`);
+    await sayName(phone.page, 'Priya');
     await who(phone.page, 'Priya').click();
     await button(phone.page, 'Join as Priya').click();
     await expect(phone.page.getByText('Goa trip', { exact: true })).toBeVisible();
 
     const laptop = await device();
     await laptop.page.goto(`/join/${token}`);
+    await sayName(laptop.page, 'Priya');
     await who(laptop.page, 'Priya').click();
     await expect(
       laptop.page.getByText(
@@ -865,6 +944,7 @@ test.describe('Joining from another device', () => {
 
     const phone = await device();
     await phone.page.goto(`/join/${token}`);
+    await sayName(phone.page, 'Priya');
     await who(phone.page, 'Priya').click();
     await button(phone.page, 'Join as Priya').click();
     await openGroup(phone.page, 'Goa trip');
@@ -872,6 +952,7 @@ test.describe('Joining from another device', () => {
 
     const laptop = await device();
     await laptop.page.goto(`/join/${token}`);
+    await sayName(laptop.page, 'Priya');
     await who(laptop.page, 'Priya').click();
     await button(laptop.page, 'Ask to join as Priya').click();
     await expect(laptop.page.getByText('as Priya')).toBeVisible();
@@ -974,7 +1055,7 @@ test.describe('Paying from the group page by UPI', () => {
     await accountPage(yash.page, 'UPI ID');
     const upi = yash.page;
     await button(upi, 'Turn off for shared links').click();
-    await expect(upi.getByText('Off. Paying from a group link can’t use UPI.')).toBeVisible();
+    await expect(upi.getByText('Off. Paying from a shared link can’t use UPI.')).toBeVisible();
     await expect(button(guest.page, 'Pay by UPI')).toBeHidden({ timeout: 15_000 });
     await expect(button(guest.page, 'Pay with Lightning')).toBeVisible();
     const refused = await api.raw<{ code: string }>('GET', `/g/${token}/debts/${ref}/upi`, undefined, { token: null });

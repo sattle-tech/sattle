@@ -2,9 +2,13 @@
  * What Siri can pick from: the account's groups, and the people in them by
  * name (app-intents/SattleEntities.swift reads both). Built from what the app
  * already has (SyncView), so publishing them costs nothing to ask for.
+ *
+ * What's between the user and one friend (Group.pair) is never a group here
+ * either: Siri knows it by the friend's name.
  */
 
 import { groupDebts, isHeldBy, type Debt, type GroupSnapshot, type SyncView } from '@sattle/core';
+import { JUST_YOU_TWO, ordinaryGroups, shownGroups } from '../data/friends';
 
 /** One record of a catalog, as expo-app-intents takes it. */
 export interface CatalogEntry {
@@ -36,7 +40,7 @@ const othersIn = (g: GroupSnapshot, userId: string) => g.members.filter((m) => !
 
 export function catalogsOf(view: SyncView): { groups: CatalogEntry[]; people: CatalogEntry[] } {
   const userId = view.user.id;
-  const groups = view.groups.map((g): CatalogEntry => {
+  const groups = ordinaryGroups(view).map((g): CatalogEntry => {
     const others = othersIn(g, userId);
     const withWhom = others.length ? `With ${namesOf(others.map((m) => m.displayName))}` : 'Only you';
     return {
@@ -48,12 +52,12 @@ export function catalogsOf(view: SyncView): { groups: CatalogEntry[]; people: Ca
 
   // Priya in two groups is one Priya to the person speaking, and to the server, which finds her by name.
   const people = new Map<string, { title: string; groups: string[] }>();
-  for (const g of view.groups) {
+  for (const g of shownGroups(view)) {
     for (const m of othersIn(g, userId)) {
       const id = fold(m.displayName);
       if (!id) continue;
       const p = people.get(id) ?? { title: m.displayName.trim(), groups: [] };
-      if (!p.groups.includes(g.group.name)) p.groups.push(g.group.name);
+      if (!g.group.pair && !p.groups.includes(g.group.name)) p.groups.push(g.group.name);
       people.set(id, p);
     }
   }
@@ -64,7 +68,8 @@ export function catalogsOf(view: SyncView): { groups: CatalogEntry[]; people: Ca
       return {
         id,
         title: p.title,
-        subtitle: `In ${namesOf(p.groups)}`,
+        // Someone in no group with the user is one they only share spends with.
+        subtitle: p.groups.length > 0 ? `In ${namesOf(p.groups)}` : JUST_YOU_TWO,
         ...(first !== p.title ? { synonyms: [first] } : {}),
       };
     }),
@@ -76,7 +81,7 @@ export function debtToPay(view: SyncView, name: string): { snapshot: GroupSnapsh
   const said = fold(name);
   const userId = view.user.id;
   let best: { snapshot: GroupSnapshot; debt: Debt } | undefined;
-  for (const snapshot of view.groups) {
+  for (const snapshot of shownGroups(view)) {
     const me = snapshot.members.find((m) => isHeldBy(m, userId));
     if (!me) continue;
     for (const debt of groupDebts(snapshot.group, snapshot.expenses, snapshot.settlements)) {

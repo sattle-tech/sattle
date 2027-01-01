@@ -1,5 +1,5 @@
 /**
- * Where to be paid, asked once at launch: a sheet over the groups list for
+ * Where to be paid, asked once at launch: a sheet over the list the app opens on, for
  * someone with no Lightning address, UPI ID or wallet yet, that takes a
  * Lightning address for bitcoin and a UPI ID for rupees, either or both, or
  * is skipped. Whatever they do with it, the device doesn't ask again, and an
@@ -15,7 +15,7 @@
 
 import type { Page } from '@playwright/test';
 
-import { back, button, closeSheet, makeAccount, pressable, sheet, tab } from '../src/actions';
+import { back, button, closeSheet, makeAccount, pressable, sayName, sheet, tab } from '../src/actions';
 import type { Api } from '../src/api';
 import { API_URL } from '../src/env';
 import { expect, test } from '../src/fixtures';
@@ -80,7 +80,7 @@ test.describe('asked where to be paid', () => {
     await expect(ask.getByPlaceholder(UPI)).toBeVisible();
     await expect(ask.getByText('Wallet of Satoshi, Blink and most other wallets give you one. It looks like an email.')).toBeVisible();
     // The UPI ID's reach is said before it's saved, since shared links show it from the start.
-    await expect(ask.getByText(/so does anyone holding one of your groups’ shared links/)).toBeVisible();
+    await expect(ask.getByText(/so does anyone holding a shared link/)).toBeVisible();
     // Only those two: connecting a wallet is left to Wallet.
     await expect(ask.getByText(/connect|nostr/i)).toHaveCount(0);
     await expect(ask.getByText('You won’t be asked again. You can add or change these under Account.')).toBeVisible();
@@ -262,7 +262,7 @@ test.describe('asked where to be paid', () => {
     await expect(
       ask.getByText('People who owe you see it. A group’s shared link shows it only if you turned that on for the group.')
     ).toBeVisible();
-    await expect(ask.getByText(/anyone holding one of your groups’ shared links/)).toHaveCount(0);
+    await expect(ask.getByText(/anyone holding a shared link/)).toHaveCount(0);
     await ask.getByPlaceholder(UPI).fill('yash@okhdfcbank');
     await button(ask, 'Save').click();
     await expect(page.getByText(TITLE)).toHaveCount(0);
@@ -296,8 +296,8 @@ test.describe('asked where to be paid', () => {
     const link = await riyasGroup(api);
     const { page } = await device({ getPaidDone: false });
     await page.goto(`/join/${link}`);
+    await sayName(page, 'Asha');
     await page.getByText('I’m not on this list').click();
-    await page.getByPlaceholder('Your name').fill('Asha');
     await button(page, 'Join as Asha').click();
 
     await expect(page.getByText('Goa trip', { exact: true })).toBeVisible();

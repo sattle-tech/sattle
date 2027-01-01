@@ -2,6 +2,8 @@
  * The tips the app shows once on a device, the first time someone reaches
  * what they explain, and which of them this device has seen.
  *
+ *   friendsTour  as the app opens, once there's a friend to show: the
+ *                Friends tab, and adding a spend with one of them.
  *   splitTour    on Add expense: who paid, leaving someone out, and the
  *                other ways to split, in turn.
  *   scanCamera   on a group kept in rupees, on a phone that can scan: that the
@@ -42,13 +44,14 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 
 import { readTips, writeTips } from './tipsStore';
 
-export type Tip = 'splitTour' | 'scanCamera' | 'scanBill' | 'statsButton' | 'statsTour' | 'reportBug' | 'contactUs' | 'donate';
+export type Tip = 'friendsTour' | 'splitTour' | 'scanCamera' | 'scanBill' | 'statsButton' | 'statsTour' | 'reportBug' | 'contactUs' | 'donate';
 
 /**
  * Every tip the app has. A new one goes here, and in the browser tests' "seen" (packages/e2e-web/src/fixtures.ts)
  * if it shows in a browser by itself. The two about scanning don't: a browser has no scanner.
  */
 export const TIPS: readonly Tip[] = [
+  'friendsTour',
   'splitTour',
   'scanCamera',
   'scanBill',

@@ -146,6 +146,12 @@ describe('LightningPayments', () => {
     expect(row).toEqual({ payment_hash: HASH });
   });
 
+  it('names no group in the wallet for what’s only between two people', async () => {
+    db.prepare(`UPDATE expense_groups SET pair = 1, name = 'Om & Yash' WHERE id = 'g-flat'`).run();
+    await settled((await omPaysYash()).body.id);
+    expect(minted[0]).toMatchObject({ description: 'Sattle: Yash, settle up' });
+  });
+
   it('asks for a group kept in bitcoin in its own sats, with no rate looked up', async () => {
     db.prepare(`UPDATE expense_groups SET currency = 'BTC' WHERE id = 'g-flat'`).run();
 

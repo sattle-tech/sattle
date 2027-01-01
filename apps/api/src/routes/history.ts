@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { buildHistory } from '@sattle/core';
 
 import type { AppEnv, Ctx } from '../context';
+import { shownTo } from '../settlementRules';
 
 export function historyRoutes({ repo }: Ctx) {
   const r = new Hono<AppEnv>();
@@ -16,7 +17,9 @@ export function historyRoutes({ repo }: Ctx) {
    */
   r.get('/groups/:id/history', (c) => {
     const g = repo.groupForUser(c.req.param('id'), c.get('user').id);
-    return c.json(buildHistory(repo.expenses(g.id), repo.expenseChanges(g.id), repo.settlements(g.id), repo.groupLog(g.id)));
+    const me = repo.memberForUser(g.id, c.get('user').id)!;
+    const settlements = repo.settlements(g.id).map((s) => shownTo(me, s));
+    return c.json(buildHistory(repo.expenses(g.id), repo.expenseChanges(g.id), settlements, repo.groupLog(g.id)));
   });
 
   /**

@@ -53,6 +53,18 @@ export function usePaidIn(groupCurrency: string, start?: ForeignAmount, offered?
       () => mine === asked.current && setRate('failed')
     );
   };
+  // What it's kept in can change while the form is up (FriendExpense). What was paid in that goes along with it, and
+  // anything else needs another rate.
+  const keptIn = useRef(groupCurrency);
+  useEffect(() => {
+    const was = keptIn.current;
+    if (was === groupCurrency) return;
+    keptIn.current = groupCurrency;
+    const now = currency === was ? groupCurrency : currency;
+    setCurrency(now);
+    ask(now);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groupCurrency]);
   return {
     currency,
     options: [groupCurrency, ...foreignCurrenciesFor(groupCurrency).filter((c) => (offered ?? uses).includes(c) || c === currency)],

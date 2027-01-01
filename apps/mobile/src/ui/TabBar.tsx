@@ -1,5 +1,5 @@
 /**
- * The bar at the bottom of Groups, Activity and Account: an icon and a label for
+ * The bar at the bottom of Friends, Groups, Activity and Account: an icon and a label for
  * each tab. Deeper screens (a group, the expense form, a page under Account)
  * don't have it; back takes them out.
  *
@@ -20,25 +20,28 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
-import { GlassView, isGlassEffectAPIAvailable, isLiquidGlassAvailable } from 'expo-glass-effect';
+import { GlassView } from 'expo-glass-effect';
 
 import { analytics } from '../analytics/analytics';
 import { useReducedMotion } from './Coachmarks';
+import { GLASS, IOS } from './glass';
 import { makeStyles, radius, space, useColorMode, useColors } from './theme';
 
-const IOS = Platform.OS === 'ios';
 const MOVES = Platform.OS !== 'web';
-/** Apple's Liquid Glass, where this iPhone has it. It doesn't change while the app runs. */
-const GLASS = IOS && isLiquidGlassAvailable() && isGlassEffectAPIAvailable();
 
 const BAR_HEIGHT = 64;
 /** Between the bar's edge and the highlight. */
 const INSET = 5;
+/** How far a label follows the phone's text size. The systems' own bars barely do: four of them share the width. */
+const LABEL_GROWS = 1.2;
 
 /** Stroked paths on a 24 by 24 grid, as primitives' Glyph draws them. */
 const ICONS = {
-  // Two people, one in front of the other.
+  // Three people, one in front.
   groups:
+    'M12 11.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM6 20.5V20a6 6 0 0 1 12 0v.5M5.8 11.6a2.8 2.8 0 0 1 0-5.2M1.8 19v-.4a4.8 4.8 0 0 1 2.6-4.3M18.2 11.6a2.8 2.8 0 0 0 0-5.2M22.2 19v-.4a4.8 4.8 0 0 0-2.6-4.3',
+  // Two people, one in front of the other.
+  friends:
     'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2.5 21v-.5A6.5 6.5 0 0 1 9 14a6.5 6.5 0 0 1 6.5 6.5v.5M16 3.3a4 4 0 0 1 0 7.4M21.5 21v-.5a6.5 6.5 0 0 0-3.5-5.8',
   // A pulse.
   activity: 'M2.5 12h4l3-7.5 5 15 3-7.5h4',
@@ -54,6 +57,8 @@ export interface TabItem<K extends string> {
   key: K;
   label: string;
   icon: TabIcon;
+  /** Set to the tab's button, for a tip to point at. */
+  target?: React.Ref<React.ComponentRef<typeof View>>;
 }
 
 /** How far the bar sits above the bottom edge: just over the home indicator, or a gap where there's none. */
@@ -186,6 +191,8 @@ function IosTabButton<K extends string>({
   const ink = selected ? color.accent : color.ink;
   return (
     <Pressable
+      ref={item.target}
+      collapsable={false}
       onPress={onPress}
       onPressIn={() => press(0.9)}
       onPressOut={() => press(1)}
@@ -201,7 +208,7 @@ function IosTabButton<K extends string>({
           <Path d={ICONS[item.icon]} stroke={ink} strokeWidth={selected ? 2.2 : 1.8} strokeLinecap="round" strokeLinejoin="round" />
         </Svg>
       </Animated.View>
-      <Text style={[s.label, { color: ink }, selected && s.labelOn]} numberOfLines={1}>
+      <Text style={[s.label, { color: ink }, selected && s.labelOn]} numberOfLines={1} maxFontSizeMultiplier={LABEL_GROWS}>
         {item.label}
       </Text>
     </Pressable>
@@ -262,6 +269,8 @@ function DockedTabButton<K extends string>({
 
   return (
     <Pressable
+      ref={item.target}
+      collapsable={false}
       onPress={onPress}
       style={s.dockedTab}
       accessibilityRole="tab"
@@ -279,7 +288,7 @@ function DockedTabButton<K extends string>({
           strokeLinejoin="round"
         />
       </Svg>
-      <Text style={[s.dockedLabel, { color: ink }, selected && s.dockedLabelOn]} numberOfLines={1}>
+      <Text style={[s.dockedLabel, { color: ink }, selected && s.dockedLabelOn]} numberOfLines={1} maxFontSizeMultiplier={LABEL_GROWS}>
         {item.label}
       </Text>
     </Pressable>

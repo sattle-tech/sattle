@@ -37,6 +37,24 @@ test.describe('Account', () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`sattle-signin:${token}`);
   });
 
+  test('your name is your own: changed there, and no group’s', async ({ person }) => {
+    const { page, api } = await person('Yash', { seed: async (api) => void (await api.seedGroup({ name: 'Goa trip', people: ['Priya'] })) });
+    await tab(page, 'Account');
+    await page.getByRole('button', { name: 'Your name, Yash', exact: true }).click();
+    const name = page.getByPlaceholder('Your name');
+    await expect(name).toHaveValue('Yash');
+    await expect(ancestor(button(page, 'Save'), 1)).toHaveCSS('opacity', '0.4');
+    await name.fill('Yash Rao');
+    await button(page, 'Save').click();
+    await expect(page.getByRole('button', { name: 'Your name, Yash Rao', exact: true })).toBeVisible();
+    expect((await api.me()).displayName).toBe('Yash Rao');
+    await page.reload();
+    await tab(page, 'Account');
+    await expect(page.getByText('Yash Rao', { exact: true })).toBeVisible();
+    const [goa] = await api.groups();
+    expect((await api.members(goa!.id)).map((m) => m.displayName)).toEqual(['Yash', 'Priya']);
+  });
+
   test('replacing the key signs every other device out and keeps this one in', async ({ person, device, api }) => {
     const { page, token: old } = await person('Yash');
     const other = await device({ token: old });
@@ -296,7 +314,7 @@ test.describe('Getting paid, and what you are trusting', () => {
   test('a UPI ID is checked, warned about, kept, shown on links or not, changed and removed', async ({ person, api }) => {
     const { page, token } = await person('Yash');
     await accountPage(page, 'UPI ID');
-    await expect(page.getByText('Shown to people who owe you, and on your group links.')).toBeVisible();
+    await expect(page.getByText('Shown to people who owe you, and on shared links.')).toBeVisible();
     await expect(pressable(page, 'Save')).toHaveCSS('opacity', '0.4');
     const field = page.getByPlaceholder('name@okhdfcbank');
 
@@ -320,12 +338,12 @@ test.describe('Getting paid, and what you are trusting', () => {
     await button(page, 'Save').click();
     await expect(page.getByText('You’re paid at')).toBeVisible();
     await expect(page.getByText('yash@okhdfcbank', { exact: true })).toBeVisible();
-    await expect(page.getByText('On shared group links')).toBeVisible();
-    await expect(page.getByText(/^On\. Anyone with one of your group links can pay you by UPI/)).toBeVisible();
+    await expect(page.getByText('On shared links', { exact: true })).toBeVisible();
+    await expect(page.getByText(/^On\. Anyone with a shared link can pay you by UPI/)).toBeVisible();
     expect(await api.as(token).get('/me/upi')).toEqual({ upiId: 'yash@okhdfcbank', onGroupLinks: true });
 
     await button(page, 'Turn off for shared links').click();
-    await expect(page.getByText('Off. Paying from a group link can’t use UPI.')).toBeVisible();
+    await expect(page.getByText('Off. Paying from a shared link can’t use UPI.')).toBeVisible();
     await expect(button(page, 'Let shared links show it')).toBeVisible();
     expect(await api.as(token).get('/me/upi')).toEqual({ upiId: 'yash@okhdfcbank', onGroupLinks: false });
     await button(page, 'Let shared links show it').click();
@@ -345,7 +363,7 @@ test.describe('Getting paid, and what you are trusting', () => {
 
     await button(page, 'Remove it').click();
     await expect(page.getByText('You’re paid at')).toHaveCount(0);
-    await expect(page.getByText('Shown to people who owe you, and on your group links.')).toBeVisible();
+    await expect(page.getByText('Shown to people who owe you, and on shared links.')).toBeVisible();
     expect(await api.as(token).get('/me/upi')).toEqual({ upiId: null, onGroupLinks: true });
   });
 

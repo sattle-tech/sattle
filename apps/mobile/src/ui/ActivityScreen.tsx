@@ -11,7 +11,8 @@
  * it, and the undoing is a line of its own, titled as the payment is, saying
  * who undid it, with "undone" in the colour of money owed: it means a debt is
  * back. A change to a group ("Om turned on Simplify debts") has no amount.
- * Tapping one opens its group.
+ * Tapping one opens its group, or the friend, for what's between just the two
+ * of them and for a payment that settled several groups at once.
  *
  * It's drawn from what the app already has, so it opens at once and follows
  * the groups as they change.
@@ -28,7 +29,14 @@ import { activityOf, type ActivityItem } from '../data/views';
 import { Avatar, Card, Divider, EmptyState, ErrorState, Loading, Screen, SectionLabel } from './primitives';
 import { makeStyles, space, type, useColors } from './theme';
 
-export function ActivityScreen({ onOpenGroup }: { onOpenGroup: (groupId: string) => void }) {
+export function ActivityScreen({
+  onOpenGroup,
+  onOpenFriend,
+}: {
+  onOpenGroup: (groupId: string) => void;
+  /** By one of the members they are. */
+  onOpenFriend: (id: string) => void;
+}) {
   useScreenView('Activity');
   const view = useView();
   const first = useFirstLoad();
@@ -46,7 +54,7 @@ export function ActivityScreen({ onOpenGroup }: { onOpenGroup: (groupId: string)
             {day.items.map((item, i) => (
               <View key={item.id}>
                 {i > 0 && <Divider />}
-                <Row item={item} onPress={() => onOpenGroup(item.groupId)} />
+                <Row item={item} onPress={() => (item.friendId ? onOpenFriend(item.friendId) : onOpenGroup(item.groupId))} />
               </View>
             ))}
           </Card>
@@ -87,16 +95,16 @@ function Row({ item, onPress }: { item: ActivityItem; onPress: () => void }) {
       ) : item.kind === 'undone' ? (
         // The undoing: what it took back, and that the debt is owed again.
         <View style={s.mine}>
-          <Text style={s.quiet}>{formatAmount(item.amount, item.currency)}</Text>
+          {item.amount > 0 && <Text style={s.quiet}>{formatAmount(item.amount, item.currency)}</Text>}
           <Text style={[s.effect, { color: color.owe }]}>undone</Text>
         </View>
       ) : item.undone ? (
         // The payment as it was made, no longer counting: struck through, as History shows it.
         <View style={s.mine}>
-          <Text style={[s.quiet, s.gone]}>{formatAmount(item.amount, item.currency)}</Text>
+          {item.amount > 0 && <Text style={[s.quiet, s.gone]}>{formatAmount(item.amount, item.currency)}</Text>}
           <Text style={s.effect}>undone</Text>
         </View>
-      ) : mine === null ? (
+      ) : item.kind === 'payment' && item.amount === 0 ? null : mine === null ? (
         <Text style={s.quiet}>{formatAmount(item.amount, item.currency)}</Text>
       ) : mine === 0 ? (
         // Theirs alone: nothing lent or borrowed, so it says what it cost, in plain ink.

@@ -73,10 +73,12 @@ export function buildHistory(
  * A change to the group, as a line that says who did it: "Om turned on
  * Simplify debts", "You renamed the group to “Goa 2026”". `by` is their name
  * as the reader should see it ("You" for the reader), or nothing if it isn't
- * known.
+ * known. `pair` for what's between two friends (Group.pair), which isn't
+ * called a group.
  */
-export function describeGroupChange(change: GroupChange, by: string | undefined): string {
+export function describeGroupChange(change: GroupChange, by: string | undefined, pair = false): string {
   const who = by ?? 'Someone';
+  const link = pair ? 'link' : 'group link';
   switch (change.kind) {
     case 'simplify_debts':
       return `${who} turned ${change.on ? 'on' : 'off'} Simplify debts`;
@@ -95,11 +97,11 @@ export function describeGroupChange(change: GroupChange, by: string | undefined)
     case 'left':
       return `${by ?? change.name} left`;
     case 'link_made':
-      return `${who} made the group link`;
+      return `${who} made the ${link}`;
     case 'link_replaced':
-      return `${who} replaced the group link`;
+      return `${who} replaced the ${link}`;
     case 'link_off':
-      return `${who} turned off the group link`;
+      return `${who} turned off the ${link}`;
   }
 }
 

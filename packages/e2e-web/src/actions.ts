@@ -51,11 +51,11 @@ export const debtCard = (page: Page, line: string) => ancestor(page.getByText(li
 export const memberRow = (page: Page, nameAsShown: string) => ancestor(page.getByText(nameAsShown, { exact: true }), 2);
 
 /**
- * One of Groups, Activity and Account, from the bar at the bottom. The bar is
- * only on those three, so from anything opened from them (a group, a page
- * under Account) this backs out until it shows.
+ * One of Groups, Friends, Activity and Account, from the bar at the bottom.
+ * The bar is only on those four, so from anything opened from them (a group,
+ * a friend, a page under Account) this backs out until it shows.
  */
-export async function tab(page: Page, name: 'Groups' | 'Activity' | 'Account') {
+export async function tab(page: Page, name: 'Groups' | 'Friends' | 'Activity' | 'Account') {
   // Not a group's own two tabs.
   const bar = page.getByRole('tablist').filter({ has: page.getByRole('tab', { name: 'Account', exact: true }) });
   for (let tries = 0; tries < 5; tries++) {
@@ -230,6 +230,17 @@ export async function makeAccount(
     await button(page, 'Skip').click();
   }
   await expect(page.getByText(toured ? 'What are you splitting?' : 'Split bills without the maths')).toBeVisible();
+}
+
+/**
+ * What someone with no account is asked first when they come to join by a
+ * group's link: their own name. Resolves on who they are in the group.
+ */
+export async function sayName(page: Page, name: string) {
+  await expect(page.getByText('What should we call you?')).toBeVisible();
+  await page.getByPlaceholder('Your name').fill(name);
+  await button(page, `Continue as ${name}`).click();
+  await expect(page.getByText('Who are you?')).toBeVisible();
 }
 
 /**

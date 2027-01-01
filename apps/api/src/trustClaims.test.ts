@@ -248,7 +248,7 @@ describe('UPI on shared links', () => {
     return { ...t, page, debt, id };
   }
 
-  it('"So is anyone holding one of your groups\' shared links, when they choose to pay you": from the start, and the ID only for the debt they pick', async () => {
+  it('"So does anyone holding a shared link, when they choose to pay you": from the start, and the ID only for the debt they pick', async () => {
     const { page, debt, id } = await owed();
     expect((await debt()).upi).toBe(true);
     expect(JSON.stringify(await page())).not.toContain('yash@ybl');

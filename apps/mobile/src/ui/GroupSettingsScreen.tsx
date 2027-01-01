@@ -1,7 +1,8 @@
 /**
  * Managing a group: its name, whether it simplifies its debts, its link, who
- * gets in by it, its backup, leaving it, deleting it.
- * Who is in it is on the group screen, under Add people. The backup is on
+ * gets in by it, its backup, who the user is in it (NotYou), leaving it,
+ * deleting it.
+ * Who else is in it is on the group screen, under Add people. The backup is on
  * Nostr, so it's only shown to someone who uses bitcoin (showsNostr); it is
  * made all the same.
  *
@@ -32,7 +33,7 @@ import { useScreenView } from '../analytics/useScreenView';
 import type { AppData } from '../data/AppData';
 import { reads } from '../data/reads';
 import { KEEP_CURRENT_MS, useAppData, useFirstLoad, useKeepCurrent, useView } from '../data/useAppData';
-import { snapshotOf, withGroup } from '../data/views';
+import { snapshotOf, withGroup, withoutGroup } from '../data/views';
 import { useShowsNostr } from '../prefs/useCurrencyPrefs';
 import { useActionKeys, useClient, useRead } from '../react/SattleProvider';
 import { APP_URL } from '../react/useSettleFlow';
@@ -50,12 +51,15 @@ import {
 } from './primitives';
 import { siriAvailable } from '../siri/siri';
 import { DefaultGroupSwitch } from './DefaultGroup';
+import { NotYou } from './NotYou';
 import { SimplifyDebtsSwitch } from './SimplifyDebts';
 import { makeStyles, radius, space, type, useColors } from './theme';
 import { useUnsaved } from './unsaved';
 
 export interface GroupSettingsScreenProps {
   groupId: string;
+  /** Something the app was opened for is being asked, over the page. A sheet of the page's own would hide it. */
+  asked?: boolean;
   onBack: () => void;
   /** The user left the group, or it was deleted: there's nothing to go back to. */
   onGone: () => void;
@@ -65,6 +69,8 @@ export interface GroupSettingsScreenProps {
 
 interface Settings {
   name: string;
+  /** Who the user is in it. */
+  memberId: string | undefined;
   simplifyDebts: boolean;
   /** People with an account, the user included. */
   accounts: number;
@@ -89,7 +95,7 @@ interface Settings {
   linkUpi: UpiOnGroupLink | null;
 }
 
-export function GroupSettingsScreen({ groupId, onBack, onGone, onReadBack }: GroupSettingsScreenProps) {
+export function GroupSettingsScreen({ groupId, asked, onBack, onGone, onReadBack }: GroupSettingsScreenProps) {
   useScreenView('Manage group', { groupId });
   const s = useStyles();
   const client = useClient();
@@ -117,6 +123,7 @@ export function GroupSettingsScreen({ groupId, onBack, onGone, onReadBack }: Gro
     const me = members.find((m) => isHeldBy(m, userId));
     return {
       name: group.name,
+      memberId: me?.id,
       simplifyDebts: group.simplifyDebts,
       // One account for each device anyone has joined from.
       accounts: members.reduce((n, m) => n + accountsOf(m).length, 0),
@@ -131,6 +138,15 @@ export function GroupSettingsScreen({ groupId, onBack, onGone, onReadBack }: Gro
     };
   }, [snap, view?.user.id]);
   const upiShown = Boolean(snap && view?.upiProfile.upiId);
+  // Whether their UPI ID shows on the link is the choice of who they are in the group, so once that's
+  // somebody else (NotYou) it's read again.
+  const memberId = data?.memberId;
+  const readAs = useRef(memberId);
+  const { reload: readUpiAgain } = linkUpiRead;
+  useEffect(() => {
+    if (readAs.current && memberId && memberId !== readAs.current) readUpiAgain();
+    readAs.current = memberId;
+  }, [memberId, readUpiAgain]);
   const refresh = () => void appData.sync();
 
   if (!data) {
@@ -163,8 +179,11 @@ export function GroupSettingsScreen({ groupId, onBack, onGone, onReadBack }: Gro
       {linkReady ? (
         <GroupLinkSection
           groupId={groupId}
+          memberId={memberId}
           link={linkRead.data ?? null}
-          upi={upiShown ? (linkUpiRead.data ?? null) : null}
+          // Reading it again once they were somebody else (above) may have failed. What's here is then
+          // still the old name's choice, and not what the link does now.
+          upi={upiShown && !linkUpiRead.error ? (linkUpiRead.data ?? null) : null}
         />
       ) : linkRead.error ? (
         <View>
@@ -181,6 +200,8 @@ export function GroupSettingsScreen({ groupId, onBack, onGone, onReadBack }: Gro
       <Joining groupId={groupId} approveJoins={data.approveJoins} />
 
       {nostr && <LedgerBackupSection groupId={groupId} onReadBack={onReadBack} />}
+
+      <NotYou groupId={groupId} asked={asked} />
 
       <View>
         <SectionLabel>Leave</SectionLabel>
@@ -327,10 +348,13 @@ function SettlingUp({
  */
 function GroupLinkSection({
   groupId,
+  memberId,
   link: loaded,
   upi: loadedUpi,
 }: {
   groupId: string;
+  /** Who the user is in the group. What they choose about their UPI ID here is that member's. */
+  memberId: string | undefined;
   link: GroupLink | null;
   upi: UpiOnGroupLink | null;
 }) {
@@ -345,6 +369,11 @@ function GroupLinkSection({
   const [upi, setUpiHere] = useState(loadedUpi);
   // Once it's been changed here, that's newer than any read still on its way.
   const changedHere = useRef({ link: false, upi: false });
+  // Until they turn out to be somebody else (NotYou): the choice made here was the other name's, and
+  // still showing it could say their UPI ID is off the link when it's on it.
+  useEffect(() => {
+    changedHere.current.upi = false;
+  }, [memberId]);
   useEffect(() => {
     if (!changedHere.current.link) setLinkHere(loaded);
   }, [loaded]);
@@ -684,7 +713,7 @@ const useStyles = makeStyles((color) => ({
   },
 }));
 
-/** A group just left or deleted goes from the list at once: the server already has it gone. */
+/** A group just left or deleted goes from the list at once. */
 function forgetGroup(appData: AppData, groupId: string) {
-  appData.known((v) => ({ ...v, groups: v.groups.filter((g) => g.group.id !== groupId) }), groupId);
+  appData.known((v) => withoutGroup(v, groupId), groupId);
 }

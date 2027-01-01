@@ -1,7 +1,7 @@
 /**
- * Account: who you're signed in as, and every setting, as short rows in
- * groups the way a phone's Settings are. Each row shows where it stands and
- * opens a page with the rest (AccountPages):
+ * Account: who you're signed in as, which opens your name to change, and
+ * every setting, as short rows in groups the way a phone's Settings are. Each
+ * row shows where it stands and opens a page with the rest (AccountPages):
  *
  *   Get paid      UPI ID, Lightning wallet, Lightning address (and the demo's
  *                 in-app wallet), only the ones that go with what they use,
@@ -65,6 +65,7 @@ type Pointed = Extract<Tip, 'donate' | 'reportBug' | 'contactUs'>;
 
 export function AccountScreen({ onOpen, onOpenFaq, errand = false }: AccountScreenProps) {
   useScreenView('Account');
+  const color = useColors();
   const s = useStyles();
   const prefs = useCurrencyPrefs();
   const wallet = useWallet();
@@ -146,7 +147,15 @@ export function AccountScreen({ onOpen, onOpenFaq, errand = false }: AccountScre
       {first.error && !user && <ErrorState message={first.error.message} error={first.error} onRetry={first.retry} />}
 
       {user && (
-        <View style={s.me}>
+        <Pressable
+          onPress={() => {
+            analytics.tap(PAGE_TITLES.name, { control: 'row' });
+            onOpen('name');
+          }}
+          accessibilityRole="button"
+          accessibilityLabel={`${PAGE_TITLES.name}, ${user.displayName}`}
+          style={({ pressed }) => [s.me, pressed && { opacity: 0.6 }]}
+        >
           <Avatar name={user.displayName} me size={56} />
           <View style={{ flex: 1 }}>
             <Text style={s.name} numberOfLines={1}>
@@ -154,7 +163,8 @@ export function AccountScreen({ onOpen, onOpenFaq, errand = false }: AccountScre
             </Text>
             <Text style={s.meta}>Signed in on this device</Text>
           </View>
-        </View>
+          <Glyph name="chevronRight" ink={color.inkFaint} size={16} weight={2.2} />
+        </Pressable>
       )}
 
       <Group label="Get paid">{getPaid}</Group>

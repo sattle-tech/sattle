@@ -15,6 +15,12 @@ import { snapshotOf } from './views';
 /** How often a screen that shows balances checks for someone else's changes, as the screens did before. */
 export const KEEP_CURRENT_MS = 4000;
 
+/**
+ * How often one that shows them all does, or a friend's page. Asking for every
+ * group costs the server most of the work of answering even when nothing changed.
+ */
+export const ALL_CURRENT_MS = 15_000;
+
 export function useAppData(): AppData {
   return useAppDataContext();
 }
@@ -82,6 +88,22 @@ export function useKeepCurrent(ms = KEEP_CURRENT_MS, groupId?: string) {
     if (!data.isFresh(2000, groupId)) void data.sync(groupId ? [groupId] : undefined);
     return data.keepCurrent(ms, groupId);
   }, [data, ms, groupId]);
+}
+
+/**
+ * The same for a friend's page: the groups the two of them share as often as
+ * a group's own page asks for its own, and everything as it opens and now and
+ * then after, since the friend may start something new with them while it's up.
+ */
+export function useKeepGroupsCurrent(groupIds: readonly string[]) {
+  const data = useAppData();
+  useKeepCurrent(ALL_CURRENT_MS);
+  const key = groupIds.join(' ');
+  useEffect(() => {
+    if (!key) return;
+    const stops = key.split(' ').map((id) => data.keepCurrent(KEEP_CURRENT_MS, id));
+    return () => stops.forEach((stop) => stop());
+  }, [data, key]);
 }
 
 /**

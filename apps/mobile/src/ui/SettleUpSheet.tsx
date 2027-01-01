@@ -41,12 +41,26 @@
  *
  * From the UPI step on, the amount is the one chosen: the link asks for it,
  * and Settled says what's still owed when it was part.
+ *
+ * From a friend's page it's also where everything between the two is settled
+ * at once (`together`, SettleWithFriend). Then in place of how much it lists
+ * what the amount is made of, and someone who can't be paid here isn't a
+ * dead end to explain: marking it settled is what's left, and it's offered.
  */
 
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { currencyWord, formatAmount, isBitcoin, settledByMarking, type Debt, type Member, type PayWays } from '@sattle/core';
+import {
+  currencyWord,
+  formatAmount,
+  isBitcoin,
+  settledByMarking,
+  type Debt,
+  type DebtToSettle,
+  type Member,
+  type PayWays,
+} from '@sattle/core';
 import { useScreenView } from '../analytics/useScreenView';
 import { useSettleFlow } from '../react/useSettleFlow';
 import { InvoicePanel } from './InvoicePanel';
@@ -61,8 +75,13 @@ import { UpiReceiptRows } from './UpiReceiptRows';
 export interface SettleUpSheetProps {
   debt: Debt;
   members: Member[];
-  groupName: string;
+  /** Absent for what's between two friends, in no group. */
+  groupName?: string;
   currency?: string;
+  /** Every debt between the payer and one friend, settled as one: `debt` is then the difference. `lines` says what's in it. */
+  together?: { debts: readonly DebtToSettle[]; lines: React.ReactNode };
+  /** Over the title, until a way to pay is picked. */
+  above?: React.ReactNode;
   onClose: () => void;
 }
 
@@ -71,11 +90,13 @@ export function SettleUpSheet({
   members,
   groupName,
   currency = 'INR',
+  together,
+  above,
   onClose,
 }: SettleUpSheetProps) {
   const color = useColors();
   const s = useStyles();
-  const flow = useSettleFlow(debt, members, groupName, currency);
+  const flow = useSettleFlow(debt, members, groupName, currency, together?.debts);
   // Each step of paying is its own showing, so where people stop is in the record.
   useScreenView('Settle up', { groupId: debt.groupId, step: flow.step });
   const [draft, setDraft] = useState('');
@@ -97,7 +118,7 @@ export function SettleUpSheet({
   const sendInvite = async () => {
     setInvite({ kind: 'busy' });
     try {
-      const { url, message, sentNote } = await flow.createInvite(groupName);
+      const { url, message, sentNote } = await flow.createInvite();
       setInvite({ kind: 'sent', url, note: await share(message, sentNote) });
     } catch (e) {
       setInvite({ kind: 'failed', message: e instanceof Error ? e.message : 'Couldn’t make the link. Try again.' });
@@ -114,7 +135,7 @@ export function SettleUpSheet({
 
   const sendReminder = async () => {
     if (!recipient) return;
-    const message = `${recipient.displayName}, I want to pay you ${owed} for ${groupName} on Sattle. ${howToGetPaid(flow.ways)}`;
+    const message = `${recipient.displayName}, I want to pay you ${owed}${groupName ? ` for ${groupName}` : ''} on Sattle. ${howToGetPaid(flow.ways)}`;
     setReminder(await share(message, 'Sent.'));
   };
 
@@ -420,6 +441,7 @@ export function SettleUpSheet({
     }
     return (
       <View style={s.sheet}>
+        {above}
         <Text style={s.title}>You owe {recipient.displayName} {owed}</Text>
         <Text style={s.body}>{message}</Text>
 
@@ -478,14 +500,15 @@ export function SettleUpSheet({
   const elsewhere = byMarking && paidIn.currency !== currency;
   return (
     <View style={s.sheet}>
+      {above}
       <Text style={s.title}>Pay {recipient.displayName}</Text>
-      {byMarking && rails.length === 1 && (
+      {byMarking && rails.length === 1 && !together && (
         <Text style={s.body}>
           Pay {recipient.displayName} however you like: cash, a bank transfer, any app. Sattle doesn’t move{' '}
           {currencyWord(currency)}, so once you’ve paid, mark it settled.
         </Text>
       )}
-      <SettleAmount choice={choice} />
+      {together ? together.lines : <SettleAmount choice={choice} />}
 
       {rails.filter((option) => !elsewhere || option.rail === 'manual').map((option) => (
         <Button
@@ -517,7 +540,7 @@ function howToGetPaid(ways: PayWays): string {
 }
 
 const useStyles = makeStyles((color) => ({
-  sheet: { padding: space.xl, gap: space.sm, backgroundColor: color.surface },
+  sheet: { padding: space.xl, gap: space.sm },
   title: { ...type.title, color: color.ink, marginBottom: space.xs },
   body: { ...type.body, color: color.inkMuted, marginBottom: space.md },
   input: {

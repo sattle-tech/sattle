@@ -2,11 +2,8 @@
  * Groups list. First screen, and the one that has to make the app feel
  * familiar within a second — this is deliberately Splitwise-shaped.
  *
- * The headline number is the user's net position across every group, which
- * is the one thing people open this kind of app to check, on the accent wash
- * so it's the first thing seen. Rupees and sats don't add up to one number, so
- * someone with groups in both gets one each, side by side. What's owed each way
- * is on the groups' own rows below.
+ * The headline number is the user's net position across every group
+ * (BalanceCard). What's owed each way is on the groups' own rows below.
  *
  * Each group's tile is its cover colour (coverFor) with its first letter, the
  * same colour its own screen opens on. With no groups yet, the list is
@@ -21,20 +18,19 @@ import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
-import { formatAmount, SUPPORTED_CURRENCIES, type JoinRequest } from '@sattle/core';
+import { SUPPORTED_CURRENCIES, type JoinRequest } from '@sattle/core';
 import { analytics } from '../analytics/analytics';
 import { useScreenView } from '../analytics/useScreenView';
 import { reads } from '../data/reads';
-import { KEEP_CURRENT_MS, useAppData, useFirstLoad, useKeepCurrent, useReadAhead, useView } from '../data/useAppData';
+import { ALL_CURRENT_MS, KEEP_CURRENT_MS, useAppData, useFirstLoad, useKeepCurrent, useReadAhead, useView } from '../data/useAppData';
 import { groupRowsOf } from '../data/views';
 import { useActionKeys, useClient } from '../react/SattleProvider';
 import { siriAvailable } from '../siri/siri';
+import { BalanceCard, type Standing } from './BalanceCard';
 import { Amount, Avatar, Badge, Button, Card, ErrorState, Loading, Screen, SectionLabel } from './primitives';
 import { useCurrencyPrefs } from '../prefs/useCurrencyPrefs';
 import { coverFor, initialOf, makeStyles, radius, space, type, useColors } from './theme';
 
-/** How often the list checks for other people's changes while it's up and nothing is waiting. */
-const LIST_CURRENT_MS = 15_000;
 /** How long the list has been up before it reads ahead for the Account tab: its own first read, and the launch's, go first. */
 const ACCOUNT_AHEAD_MS = 1500;
 /** How they're set up to be paid is asked for again only once what was read is this old. */
@@ -69,7 +65,7 @@ export function GroupsListScreen({
   // them in. Otherwise every 15 s: the list asks for every group, which costs the server most of
   // the work of answering even when nothing changed, and each group's own screen keeps itself
   // current every 4 s. Coming back to the app, or to this screen, checks at once.
-  useKeepCurrent(asked?.some((r) => r.status === 'pending') ? KEEP_CURRENT_MS : LIST_CURRENT_MS);
+  useKeepCurrent(asked?.some((r) => r.status === 'pending') ? KEEP_CURRENT_MS : ALL_CURRENT_MS);
 
   // A group opens from what's already here. The Account tab, a tap away, shows how they're set up
   // to be paid, which the sync doesn't carry: read ahead, a moment after this is up, so its rows
@@ -86,41 +82,20 @@ export function GroupsListScreen({
     ACCOUNT_AHEAD_MS
   );
 
-  // Net position per currency, over the groups where something has been spent. In the order
-  // the app lists currencies everywhere else, not the order the groups happen to come in.
-  const totals = new Map<string, number>();
+  // Net position per currency, over the groups where something has been spent, or is still owed: an
+  // expense can be deleted after part of it was paid back. In the order the app lists currencies
+  // everywhere else, not the order the groups happen to come in.
+  const standings: Standing[] = [];
   for (const currency of new Set([...SUPPORTED_CURRENCIES, ...(data ?? []).map((r) => r.group.currency)])) {
-    const spent = (data ?? []).filter((r) => r.group.currency === currency && r.expenseCount > 0);
+    const spent = (data ?? []).filter((r) => r.group.currency === currency && (r.expenseCount > 0 || r.net !== 0));
     if (spent.length === 0) continue;
-    totals.set(currency, spent.reduce((sum, r) => sum + r.net, 0));
+    standings.push({ currency, net: spent.reduce((sum, r) => sum + r.net, 0) });
   }
   const noGroups = data?.length === 0 && !asked?.length;
 
   return (
     <Screen title="Sattle" brand>
-      <View style={s.balance}>
-        <Text style={s.balanceLabel}>Across all groups</Text>
-        {first.waiting ? (
-          // Not "nothing to settle" before it's known that there isn't.
-          <Loading lines={1} />
-        ) : totals.size === 0 ? (
-          <>
-            <Text style={[s.big, { color: color.settled }]}>{formatAmount(0, prefs.newGroups)}</Text>
-            <Text style={[s.nothingYet, s.strong]}>Nothing to settle yet.</Text>
-          </>
-        ) : (
-          <View style={s.totals}>
-            {[...totals].map(([currency, net]) => (
-              <View key={currency} style={s.total}>
-                <Text style={[s.direction, { color: net > 0 ? color.owed : net < 0 ? color.owe : color.inkMuted }]}>
-                  {net > 0 ? 'You’re owed' : net < 0 ? 'You owe' : 'All square'}
-                </Text>
-                {net !== 0 && <Amount minor={net} currency={currency} size="lg" net />}
-              </View>
-            ))}
-          </View>
-        )}
-      </View>
+      <BalanceCard label="Across all groups" standings={standings} waiting={first.waiting} currency={prefs.newGroups} />
 
       {asked && asked.length > 0 && (
         <View>
@@ -178,7 +153,7 @@ export function GroupsListScreen({
                     {siriAvailable && row.group.id === view?.defaultGroupId ? ' · Default' : ''}
                   </Text>
                 </View>
-                {row.expenseCount === 0 ? (
+                {row.expenseCount === 0 && row.net === 0 ? (
                   <Text style={s.groupMeta}>No expenses yet</Text>
                 ) : row.net === 0 ? (
                   <View style={s.square}>
@@ -212,11 +187,13 @@ export function GroupTile({ name, size = 40 }: { name: string; size?: number }) 
   const s = useStyles();
   return (
     <View
-      style={[s.tile, { width: size, height: size, backgroundColor: coverFor(name).bg }]}
+      style={[s.tile, { width: size, height: size, borderRadius: size / 4, backgroundColor: coverFor(name).bg }]}
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
     >
-      <Text style={[s.tileLetter, { fontSize: Math.round(size * 0.45) }]}>{initialOf(name)}</Text>
+      <Text allowFontScaling={false} style={[s.tileLetter, { fontSize: Math.round(size * 0.45) }]}>
+        {initialOf(name)}
+      </Text>
     </View>
   );
 }
@@ -333,31 +310,13 @@ function WaitingToJoin({ request }: { request: JoinRequest }) {
 }
 
 const useStyles = makeStyles((color) => ({
-  // The one thing on Home that should stand out: the wash with a 2px accent edge.
-  balance: {
-    backgroundColor: color.accentWash,
-    borderWidth: 2,
-    borderColor: color.accent,
-    borderRadius: radius.lg + 2,
-    padding: space.lg + 2,
-    gap: space.xs,
-  },
-  balanceLabel: { ...type.label, color: color.inkMuted },
-  // Each as wide as its own amount: ones too long to share a line go under each other, and one
-  // too long for the card wraps inside it.
-  totals: { flexDirection: 'row', flexWrap: 'wrap', columnGap: space.xxl, rowGap: space.md },
-  total: { flexShrink: 1, gap: space.xs },
-  direction: { ...type.heading },
-  big: { ...type.amountLg },
-  nothingYet: { ...type.body, color: color.inkMuted },
-  strong: { fontWeight: '600', color: color.ink },
   groupsHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 },
   groupsTitle: { ...type.heading, color: color.ink },
   link: { minHeight: 44, justifyContent: 'center' },
   linkText: { ...type.body, fontWeight: '500', color: color.accent },
   netWord: { ...type.caption },
   square: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
-  tile: { borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
+  tile: { alignItems: 'center', justifyContent: 'center' },
   tileLetter: { fontWeight: '800', color: '#FFFFFF' },
   start: {
     backgroundColor: color.accentWash,

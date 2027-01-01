@@ -14,7 +14,7 @@ import { back, button, goToGroup, groupHeader, groupTab, openGroup, tab } from '
 import type { Api } from '../src/api';
 import { coach, expectPointingAt, tip } from '../src/coach.helpers';
 import { API_URL } from '../src/env';
-import { expect, test, tipsKept } from '../src/fixtures';
+import { expect, test, tipsSeen } from '../src/fixtures';
 import { dated } from '../src/stats.helpers';
 
 const statsTip = (page: Page) => page.getByRole('dialog', { name: 'Group stats', exact: true });
@@ -23,8 +23,8 @@ const accountTour = (page: Page) => page.getByRole('dialog', { name: 'Help and f
 const statsButton = (page: Page) => page.getByRole('button', { name: 'Stats', exact: true });
 const row = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 
-/** Someone who's had the app since before there were any but the tour of the split. */
-const before = ['splitTour'] as const;
+/** Someone who's had the app since before there were any but the tour of the split. Friends has one as the app opens, which is in friends.spec.ts. */
+const before = ['friendsTour', 'splitTour'] as const;
 const kept = (page: Page) => page.evaluate(() => localStorage.getItem('sattle.tips'));
 
 /** Longer than a tip takes to come up. */
@@ -70,7 +70,7 @@ test.describe('A group’s stats', () => {
     await tip.gotIt(page).click();
     await expect(statsTip(page)).toHaveCount(0);
     await expect(groupHeader(page)).toBeVisible();
-    expect(await kept(page)).toBe(tipsKept('splitTour', 'statsButton'));
+    expect(await kept(page)).toBe(tipsSeen('friendsTour', 'splitTour', 'statsButton'));
 
     await page.reload();
     await openGroup(page, 'Trip');
@@ -123,7 +123,7 @@ test.describe('A group’s stats', () => {
     await expect(statsTour(page)).toHaveCount(0);
     // And back to where it starts.
     await expect.poll(() => scrolledTo(page, 'Spent together')).toBe(0);
-    expect(await kept(page)).toBe(tipsKept('splitTour', 'statsButton', 'statsTour'));
+    expect(await kept(page)).toBe(tipsSeen('friendsTour', 'splitTour', 'statsButton', 'statsTour'));
 
     await back(page);
     await longEnough(page);
@@ -146,7 +146,7 @@ test.describe('A group’s stats', () => {
     await tip.skip(page).click();
     await expect(statsTour(page)).toHaveCount(0);
     await expect(page.getByText('Spent together')).toBeVisible();
-    expect(await kept(page)).toBe(tipsKept('splitTour', 'statsButton', 'statsTour'));
+    expect(await kept(page)).toBe(tipsSeen('friendsTour', 'splitTour', 'statsButton', 'statsTour'));
   });
 
   test('wait for the next visit when the camera has just been pointed out', async ({ person }) => {
@@ -170,7 +170,7 @@ test.describe('Report a bug and Contact us', () => {
   test('are pointed out in turn, once, over the tab bar as well', async ({ person }) => {
     const { page } = await person('Yash', { tips: before });
     await longEnough(page);
-    expect(await kept(page)).toBe(tipsKept('splitTour'));
+    expect(await kept(page)).toBe(tipsSeen('friendsTour', 'splitTour'));
     await tab(page, 'Account');
     await expect(accountTour(page).getByText('1 of 2', { exact: true })).toBeVisible();
     await expect(coach(page, 'spotlight')).toBeVisible();
@@ -184,7 +184,7 @@ test.describe('Report a bug and Contact us', () => {
     await expectPointingAt(page, row(page, 'Contact us'));
     await tip.gotIt(page).click();
     await expect(accountTour(page)).toHaveCount(0);
-    expect(await kept(page)).toBe(tipsKept('contactUs', 'reportBug', 'splitTour'));
+    expect(await kept(page)).toBe(tipsSeen('contactUs', 'friendsTour', 'reportBug', 'splitTour'));
     // Back to the top, where the page starts.
     await expect.poll(() => scrolledTo(page, 'Preferences')).toBe(0);
 
@@ -201,7 +201,7 @@ test.describe('Report a bug and Contact us', () => {
     await row(page, 'Report a bug').click();
     await expect(page.getByPlaceholder('What went wrong?')).toBeVisible();
     await expect(accountTour(page)).toHaveCount(0);
-    expect(await kept(page)).toBe(tipsKept('contactUs', 'reportBug', 'splitTour'));
+    expect(await kept(page)).toBe(tipsSeen('contactUs', 'friendsTour', 'reportBug', 'splitTour'));
     await back(page);
     await expect(page.getByText('Signed in on this device')).toBeVisible();
     await longEnough(page);
@@ -220,7 +220,7 @@ test.describe('Report a bug and Contact us', () => {
       await leave(page);
       await expect(accountTour(page)).toHaveCount(0);
       await expect(page.getByText('Signed in on this device')).toBeVisible();
-      expect(await kept(page)).toBe(tipsKept('contactUs', 'reportBug', 'splitTour'));
+      expect(await kept(page)).toBe(tipsSeen('contactUs', 'friendsTour', 'reportBug', 'splitTour'));
     }
   });
 
@@ -254,8 +254,8 @@ test.describe('Report a bug and Contact us', () => {
   });
 });
 
-/** What the app keeps for someone on the last version without these (v0.2.13), who's been shown all it had. */
-const UPDATED = ['scanBill', 'scanCamera', 'splitTour'] as const;
+/** What the app keeps for someone who's come from the last version without these (v0.2.13), was shown all it had, and has since had the tour of friends. */
+const UPDATED = ['friendsTour', 'scanBill', 'scanCamera', 'splitTour'] as const;
 
 test.describe('Someone who had the app already, and has just been given this one', () => {
   test('is shown each of them, one time', async ({ person }) => {
@@ -272,7 +272,7 @@ test.describe('Someone who had the app already, and has just been given this one
     await expect(accountTour(page).getByText('1 of 2', { exact: true })).toBeVisible();
     await expect(coach(page, 'spotlight')).toBeVisible();
     await tip.skip(page).click();
-    expect(await kept(page)).toBe(tipsKept(...UPDATED, 'contactUs', 'reportBug', 'statsButton', 'statsTour'));
+    expect(await kept(page)).toBe(tipsSeen(...UPDATED, 'contactUs', 'reportBug', 'statsButton', 'statsTour'));
   });
 
   test('isn’t shown one again after closing the app with it up', async ({ person }) => {
