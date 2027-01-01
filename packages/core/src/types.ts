@@ -757,8 +757,9 @@ export interface ReportUpiPaymentInput extends UpiReceipt {
    * to pay, by id. With it the payment is recorded even when less is owed by
    * now than was paid, since the money has gone: what's over is owed back.
    * One that was marked settled since, and so isn't among these, is taken to
-   * be this payment, and isn't counted twice (leftToRecord). Without it, more
-   * than is owed is refused, as any payment is.
+   * be this payment, and isn't counted twice, unless the other of the two paid
+   * it by UPI (leftToRecord). Without it, more than is owed is refused, as any
+   * payment is.
    */
   seen?: string[];
 }

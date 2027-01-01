@@ -81,13 +81,26 @@ export const paymentsFor = (settlements: readonly Settlement[], debt: Pick<Debt,
  * Unless somebody marked it settled in that time, which `seen` doesn't have:
  * the person owed as the money arrived, or the payer on another device.
  * That's this same payment, so only what it didn't cover is left. A payment
- * by Lightning is never the same one: that money moved too.
+ * by Lightning is never the same one: that money moved too. Nor is one the
+ * other of the two made by UPI in that time, or what was taken off it.
+ *
+ * `payer` is who paid by UPI, which for a debt taken off what was paid is the
+ * one it's owed to. What's in `settlements` from other groups is only for
+ * knowing how a payment that settled several was made (Settlement.batchId).
  */
 export function leftToRecord(
   settlements: readonly Settlement[],
   paid: Paid,
-  seen: readonly string[]
+  seen: readonly string[],
+  payer: string = paid.fromMemberId
 ): { amount: number; already: Settlement[] } {
-  const already = settlements.filter((s) => s.status === 'manually_confirmed' && between(s, paid) && !seen.includes(s.id));
+  const byTheOther = (s: Settlement) =>
+    s.rail === 'upi'
+      ? s.fromMemberId !== payer
+      : // Whoever recorded one of those is who paid it.
+        s.batchId !== undefined && s.recordedByMemberId !== payer && settlements.some((x) => x.batchId === s.batchId && x.rail === 'upi');
+  const already = settlements.filter(
+    (s) => s.status === 'manually_confirmed' && between(s, paid) && !seen.includes(s.id) && !byTheOther(s)
+  );
   return { amount: Math.max(0, already.reduce((left, s) => left - s.amount, paid.amount)), already };
 }

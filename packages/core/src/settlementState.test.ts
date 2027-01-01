@@ -139,4 +139,27 @@ describe('leftToRecord', () => {
     ];
     expect(leftToRecord(others, paid, [])).toEqual({ amount: 500, already: [] });
   });
+
+  it('takes what the other one paid by UPI for a payment of its own, with what was taken off it', () => {
+    // Om is paying, and this is what Aman owes him, taken off that.
+    const back = { fromMemberId: 'm-aman', toMemberId: 'm-om', amount: 300 };
+    const went = { fromMemberId: 'm-aman', toMemberId: 'm-om', amount: 300 };
+    const amans = made({ ...went, rail: 'upi', recordedByMemberId: 'm-aman' });
+    expect(leftToRecord([amans], back, [], 'm-om')).toEqual({ amount: 300, already: [] });
+    // Marked, by either of them, it's this payment.
+    const marked = made({ ...went, recordedByMemberId: 'm-aman' });
+    expect(leftToRecord([marked], back, [], 'm-om')).toEqual({ amount: 0, already: [marked] });
+
+    // What Om owes, which Aman took off a payment of his own in another group.
+    const off = made({ batchId: 'b', recordedByMemberId: 'm-aman' });
+    const inAnother = (over: Partial<Settlement>) => made({ groupId: 'g2', fromMemberId: 'm2-aman', toMemberId: 'm2-om', batchId: 'b', ...over });
+    expect(leftToRecord([off, inAnother({ rail: 'upi' })], paid, [])).toEqual({ amount: 500, already: [] });
+    // Aman marking everything settled, having had the money, is this payment.
+    expect(leftToRecord([off, inAnother({ rail: 'manual' })], paid, [])).toEqual({ amount: 0, already: [off] });
+    // And so is the same one said from another device of Om's, with what was taken off it.
+    const taken = made({ ...went, batchId: 'c', recordedByMemberId: 'm-om' });
+    const said = made({ batchId: 'c', rail: 'upi', recordedByMemberId: 'm-om' });
+    expect(leftToRecord([taken, said], back, [], 'm-om')).toEqual({ amount: 0, already: [taken] });
+    expect(leftToRecord([taken, said], paid, [])).toEqual({ amount: 0, already: [said] });
+  });
 });

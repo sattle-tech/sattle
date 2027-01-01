@@ -1244,7 +1244,7 @@ export class MockClient implements SattleClient {
         throw new SattleError('invalid_input', 'Two people owe each other one amount in a group, not two.');
       }
       if (new Set(all.map((x) => x.g.currency)).size > 1) throw new SattleError('invalid_input', 'Settle one currency at a time.');
-      if (!this.friends().some((members) => all.every((x) => members.some((m) => m.id === x.other)))) throw oneFriend();
+      if (!paid && !this.friends().some((members) => all.every((x) => members.some((m) => m.id === x.other)))) throw oneFriend();
       for (const { debt, g } of all) {
         const owed = this.debtsOf(g.id).find((d) => d.fromMemberId === debt.fromMemberId && d.toMemberId === debt.toMemberId);
         if (!paid) {
@@ -1260,14 +1260,14 @@ export class MockClient implements SattleClient {
           throw new SattleError('invalid_input', 'You don’t owe them anything overall, so there’s nothing to pay.');
         }
         const payees = all.filter((x) => x.paying).map((x) => this.members.find((m) => m.id === x.other)!);
-        if (payees.length > 0 && !payees.some((m) => this.takesUpi(m))) {
+        if (!paid && !payees.some((m) => this.takesUpi(m))) {
           throw new SattleError('member_cannot_receive', `${payees[0].displayName} hasn’t added a UPI ID.`);
         }
       }
       const batchId = this.id('b');
       const parts = all.map((x) => ({
         ...x,
-        ...(paid ? leftToRecord(this.settlements.filter((s) => s.groupId === x.g.id), x.debt, paid) : { amount: x.debt.amount, already: [] }),
+        ...(paid ? leftToRecord(this.settlements, x.debt, paid, x.me.id) : { amount: x.debt.amount, already: [] }),
       }));
       const made = parts.filter((x) => x.amount > 0).length;
       return parts.map(({ debt, g, me, paying, amount, already }) => {
@@ -1981,12 +1981,12 @@ export class MockClient implements SattleClient {
       }
       this.checkRupees(input.groupId);
       const payee = this.members.find((m) => m.id === input.toMemberId)!;
-      if (!this.takesUpi(payee)) {
+      if (!input.seen && !this.takesUpi(payee)) {
         throw new SattleError('member_cannot_receive', `${payee.displayName} hasn’t added a UPI ID.`);
       }
       // Checked before anything moves.
       const upi = this.readReceipt(input);
-      const { amount, already } = input.seen ? leftToRecord(this.settlements.filter((s) => s.groupId === g.id), input, input.seen) : { amount: input.amount, already: [] };
+      const { amount, already } = input.seen ? leftToRecord(this.settlements, input, input.seen) : { amount: input.amount, already: [] };
       if (amount === 0) return already.at(-1)!;
       const s: Settlement = {
         id: this.id('s'),

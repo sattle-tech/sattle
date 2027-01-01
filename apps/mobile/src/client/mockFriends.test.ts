@@ -218,6 +218,16 @@ describe('MockClient: settling with one friend at once', () => {
     expect(await c.getDebts(pairId)).toMatchObject([{ fromMemberId: chai.toMemberId, amount: 1 }]);
   });
 
+  it('and is kept though they’ve been told apart since, as two people to settle with', async () => {
+    const c = client();
+    const { debts, pairId } = await both(c);
+    const seen = (await c.getSettlements('g-goa')).map((s) => s.id);
+    await c.setFriends([['m-goa-om'], [debts[1]!.fromMemberId]]);
+    await expect(c.settleTogether({ debts, upi: { byPayer: true } })).rejects.toMatchObject({ code: 'invalid_input' });
+    expect((await c.settleTogether({ debts, upi: { byPayer: true }, seen })).map((s) => s.rail)).toEqual(['upi', 'manual']);
+    expect(await c.getDebts(pairId)).toEqual([]);
+  });
+
   it('settles none of them when one can’t be', async () => {
     const c = client();
     const { debts, pairId } = await both(c);

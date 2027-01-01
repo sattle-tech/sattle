@@ -954,6 +954,124 @@ describe('POST /settlements/together', () => {
       expect(await t.all()).toEqual([]);
     });
 
+    it('doesn’t take what the friend paid by UPI meanwhile for part of it', async () => {
+      const t = await paying();
+      await t.call('PUT', '/me/upi', t.aman, { upiId: 'aman@okaxis' });
+      // Om pays the ₹50 he owes in Flat, which Aman had taken off what he was paying.
+      const { groupId, ...debt } = t.body([t.flatDebt]).debts[0]!;
+      const oms = await t.call<Settlement>('POST', `/groups/${groupId}/upi-payments`, t.om, { ...debt, byPayer: true, seen: [] });
+      expect(oms).toMatchObject({ status: 201, body: { rail: 'upi', amount: 5000 } });
+      const done = await t.pay();
+      expect(done.status).toBe(201);
+      expect(done.body.map((s) => [s.rail, s.amount, s.batchOf])).toEqual([['upi', 20000, 3], ['manual', 5000, 3], ['upi', 3000, 3]]);
+      expect(done.body.map((s) => s.id)).not.toContain(oms.body.id);
+      // So he has had ₹50 off that Om went on to pay him.
+      expect(await t.all()).toMatchObject([{ groupId: t.flat.id, fromMemberId: t.flat.of.Aman, toMemberId: t.flat.of.Om, amount: 5000 }]);
+    });
+
+    /** Aman is paying, and with something new in Flat it's Om who owes, ₹220 in all. He pays that by UPI, for everything there is. */
+    async function bothPaying() {
+      const t = await paying();
+      await t.call('PUT', '/me/upi', t.aman, { upiId: 'aman@okaxis' });
+      await t.spend(t.flat.id, t.flat.of.Aman, [t.flat.of.Om], 40000, t.aman);
+      const oms = await t.settle({ ...t.body(await t.all()), upi: { byPayer: true }, seen: [] });
+      expect(oms.body.map((s) => [s.rail, s.amount])).toEqual([['manual', 20000], ['upi', 45000], ['manual', 3000]]);
+      expect(await t.all()).toEqual([]);
+      return t;
+    }
+
+    it('nor what was taken off a payment of theirs for everything', async () => {
+      const t = await bothPaying();
+      const done = await t.pay();
+      expect(done.status).toBe(201);
+      expect(done.body.map((s) => [s.rail, s.amount])).toEqual([['upi', 20000], ['manual', 5000], ['upi', 3000]]);
+      // They were square, and Aman’s ₹180 came on top: Om owes him that.
+      expect((await t.all()).map((d) => [d.groupId, d.fromMemberId, d.amount])).toEqual([
+        [t.goa.id, t.goa.of.Om, 20000],
+        [t.flat.id, t.flat.of.Aman, 5000],
+        [t.pair.id, t.pair.memberIds[0], 3000],
+      ]);
+      // Said again from another device, it's still the one payment.
+      expect((await t.pay()).body.map((s) => s.id)).toEqual(done.body.map((s) => s.id));
+    });
+
+    it('nor when it paid one debt alone', async () => {
+      const t = await bothPaying();
+      const { groupId, ...debt } = t.body([t.goaDebt]).debts[0]!;
+      const pay = () => t.call<Settlement>('POST', `/groups/${groupId}/upi-payments`, t.aman, { ...debt, byPayer: true, seen: [] });
+      const done = await pay();
+      expect(done).toMatchObject({ status: 201, body: { rail: 'upi', amount: 20000 } });
+      expect(await t.all()).toMatchObject([{ groupId: t.goa.id, fromMemberId: t.goa.of.Om, toMemberId: t.goa.of.Aman, amount: 20000 }]);
+      expect(await pay()).toMatchObject({ status: 200, body: { id: done.body.id } });
+    });
+
+    /** Om owes Aman in Goa and in Flat, and has gone to pay him both. `pay` is him coming back, `payOne` the same for Goa alone. */
+    async function payingAman() {
+      const t = await setup();
+      const aman = await t.signUp('Aman');
+      await t.call('PUT', '/me/upi', aman, { upiId: 'aman@okaxis' });
+      for (const g of [t.goa, t.flat]) {
+        await t.join(g.id, 'Aman', aman);
+        await t.spend(g.id, g.of.Aman, [g.of.Om], 10000, aman);
+      }
+      const owed = async () => [...(await t.debts(t.goa.id)), ...(await t.debts(t.flat.id))];
+      const debts = (await owed()).map(({ groupId, fromMemberId, toMemberId, amount }) => ({ groupId, fromMemberId, toMemberId, amount }));
+      const pay = (more: object = { seen: [] }) =>
+        t.call<Settlement[] & Failure>('POST', '/settlements/together', t.om, { debts, upi: { byPayer: true }, ...more });
+      const { groupId, ...goaDebt } = debts[0]!;
+      const payOne = (more: object = { seen: [] }) =>
+        t.call<Settlement & Failure>('POST', `/groups/${groupId}/upi-payments`, t.om, { ...goaDebt, byPayer: true, ...more });
+      const beSomeoneElse = async (group: string, who: object) =>
+        expect((await t.call('PUT', `/groups/${group}/me`, aman, who)).status).toBe(200);
+      return { ...t, aman, owed, pay, payOne, beSomeoneElse };
+    }
+
+    it('is kept though the friend has said one of the names was never theirs', async () => {
+      const t = await payingAman();
+      await t.beSomeoneElse(t.goa.id, { memberId: t.goa.of.Bob });
+      // Before anything is paid, those are two people to settle with.
+      expect(await t.pay({})).toMatchObject({ status: 400, body: { code: 'invalid_input' } });
+      const done = await t.pay();
+      expect(done.status).toBe(201);
+      expect(done.body.map((s) => [s.groupId, s.rail, s.amount])).toEqual([[t.goa.id, 'upi', 10000], [t.flat.id, 'upi', 10000]]);
+      expect(await t.owed()).toEqual([]);
+    });
+
+    it('and though neither was, which leaves nobody there with a UPI ID', async () => {
+      const t = await payingAman();
+      await t.beSomeoneElse(t.goa.id, { memberId: t.goa.of.Bob });
+      await t.beSomeoneElse(t.flat.id, { displayName: 'Ravi' });
+      const done = await t.pay();
+      expect(done.status).toBe(201);
+      expect(done.body.map((s) => s.rail)).toEqual(['upi', 'upi']);
+      expect(await t.owed()).toEqual([]);
+    });
+
+    it('and though the payer has told the two names apart on another device', async () => {
+      const t = await payingAman();
+      // Two people on those names, for the payer to have thought were one.
+      await t.beSomeoneElse(t.flat.id, { displayName: 'Ravi' });
+      expect((await t.call('PUT', '/me/friends', t.om, { people: [[t.goa.of.Aman], [t.flat.of.Aman]] })).status).toBe(200);
+      expect((await t.pay({})).status).toBe(400);
+      expect((await t.pay()).status).toBe(201);
+      expect(await t.owed()).toEqual([]);
+    });
+
+    it('and one debt’s is too, with the name left or the UPI ID gone', async () => {
+      const left = await payingAman();
+      await left.beSomeoneElse(left.goa.id, { memberId: left.goa.of.Bob });
+      expect(await left.payOne({})).toMatchObject({ status: 409, body: { code: 'member_cannot_receive' } });
+      expect(await left.payOne()).toMatchObject({ status: 201, body: { rail: 'upi', amount: 10000 } });
+      expect(await left.debts(left.goa.id)).toEqual([]);
+
+      const gone = await payingAman();
+      expect((await gone.call('DELETE', '/me/upi', gone.aman)).status).toBe(200);
+      expect(await gone.payOne({})).toMatchObject({ status: 409, body: { code: 'member_cannot_receive' } });
+      expect(await gone.pay({})).toMatchObject({ status: 409, body: { code: 'member_cannot_receive' } });
+      expect((await gone.pay()).status).toBe(201);
+      expect(await gone.owed()).toEqual([]);
+    });
+
     it('is kept where it can be when one of the groups has gone', async () => {
       const t = await setup();
       const aman = await t.signUp('Aman');

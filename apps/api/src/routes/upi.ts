@@ -264,14 +264,15 @@ export function upiRoutes({ db, repo, wallets }: Ctx) {
    * Nothing is asked of the person owed, who can undo it if it never arrived.
    *
    * With `seen`, it's recorded even when less is owed by now than was paid,
-   * and what's over is owed back. If it has been marked settled meanwhile,
-   * that's this payment: only what's left of it is recorded, and with nothing
-   * left the answer is the Settlement there is (200).
+   * or the payee has no UPI ID any more, and what's over is owed back. If it
+   * has been marked settled meanwhile, that's this payment: only what's left
+   * of it is recorded, and with nothing left the answer is the Settlement
+   * there is (200).
    *   a reference that couldn't be one                 → 400 invalid_input
    *   not the payer, or, without `seen`, more than is
    *   owed or nothing owed                             → as for any payment
    *   the group isn't in rupees                        → 400 invalid_input
-   *   the payee hasn't given a UPI ID                  → 409 member_cannot_receive
+   *   without `seen`, the payee hasn't given a UPI ID  → 409 member_cannot_receive
    *   a Lightning payment for it is under way          → 409 conflict
    */
   r.post('/groups/:id/upi-payments', once, async (c) => {
@@ -286,7 +287,8 @@ export function upiRoutes({ db, repo, wallets }: Ctx) {
       const payee = seen ? repo.member(toMemberId)! : checkSettlement(repo, g, body);
       checkPayer(repo, body, user.id);
       checkRupees(g);
-      upiIdOf(payee);
+      // They had one when it was paid: it can have gone since, or been the account's of someone who has left the name.
+      if (!seen) upiIdOf(payee);
       if (left.amount === 0) return { settlement: left.already.at(-1)!, made: false };
       if (inProgressFor(repo, g, body)) {
         throw new SattleError('conflict', 'A payment for this is already in progress. Wait for it to finish.');

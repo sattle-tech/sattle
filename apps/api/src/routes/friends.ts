@@ -243,18 +243,20 @@ export function friendRoutes(ctx: Ctx) {
    * paid, and it's recorded all the same (leftToRecord in core), so nobody
    * pays twice for having been told to try again. In each group it's all of
    * the debt, what's over being owed back, less what was marked settled there
-   * meanwhile. A debt that left nothing to record is answered with the
+   * meanwhile. Nor does it matter who the friend is by now, or whether they
+   * still have a UPI ID. A debt that left nothing to record is answered with the
    * Settlement that has it already, and one whose group is gone, or one of
    * the two from it, isn't in the answer: nobody leaves owing anything.
    *
    *   a debt that's gone, or for less than this, or one of
    *   several in a group the user isn't in any more        → 409 conflict
    *   a Lightning payment for one is under way             → 409 conflict
-   *   not all between the user and one other person,
+   *   not all between the user and one other person
+   *   (without `seen`, or with someone who isn't the user),
    *   or in one currency, or two in one group              → 400 invalid_input
    *   `upi` when the user has nothing to pay, or the group
    *   isn't in rupees                                      → 400 invalid_input
-   *   `upi` when the friend has no UPI ID                  → 409 member_cannot_receive
+   *   `upi` without `seen` when the friend has no UPI ID   → 409 member_cannot_receive
    */
   r.post('/settlements/together', once, async (c) => {
     const user = c.get('user');
@@ -287,8 +289,10 @@ export function friendRoutes(ctx: Ctx) {
       if (new Set(all.map((x) => x.g.currency)).size > 1) {
         throw new SattleError('invalid_input', 'Settle one currency at a time.');
       }
-      const { friends } = friendsOf(repo, user.id);
-      if (!friends.some((members) => all.every((x) => members.some((m) => m.id === x.other)))) throw oneFriend();
+      // They were one as the user set out to pay. A friend who has said since that a name wasn't theirs was paid all the same.
+      if (!paid && !friendsOf(repo, user.id).friends.some((members) => all.every((x) => members.some((m) => m.id === x.other)))) {
+        throw oneFriend();
+      }
 
       for (const { debt, g } of all) {
         try {
@@ -305,12 +309,12 @@ export function friendRoutes(ctx: Ctx) {
           throw new SattleError('invalid_input', 'You don’t owe them anything overall, so there’s nothing to pay.');
         }
         const payees = all.filter((x) => x.paying).map((x) => repo.member(x.other)!);
-        if (payees.length > 0 && !payees.some((m) => takesUpi(wallets, m))) {
+        if (!paid && !payees.some((m) => takesUpi(wallets, m))) {
           throw new SattleError('member_cannot_receive', `${payees[0].displayName} hasn’t added a UPI ID.`);
         }
       }
 
-      const parts = all.map((x) => ({ ...x, ...(paid ? paidAlready(repo, x.g, x.debt, paid) : { amount: x.debt.amount, already: [] }) }));
+      const parts = all.map((x) => ({ ...x, ...(paid ? paidAlready(repo, x.g, x.debt, paid, x.me.id) : { amount: x.debt.amount, already: [] }) }));
       const made = parts.filter((x) => x.amount > 0).length;
       return parts.map(({ debt, g, me, paying, amount, already }) => {
         if (amount === 0) return already.at(-1)!;

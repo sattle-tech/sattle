@@ -53,16 +53,20 @@ export function checkSettlement(repo: Repo, g: Group, body: Pair) {
  * What's left to record of a debt the payer says they've already paid by UPI,
  * which can be more than is owed by now, or nothing (leftToRecord in core).
  * `already` is what it was marked settled with since, for when that's all of
- * it. Both members have to be in the group still.
+ * it. Both members have to be in the group still. `payer` is whichever of
+ * them paid, when that isn't the one who owes this.
  */
-export function paidAlready(repo: Repo, g: Group, body: Pair, seen: readonly string[]) {
+export function paidAlready(repo: Repo, g: Group, body: Pair, seen: readonly string[], payer = body.fromMemberId) {
   if (!g.memberIds.includes(body.fromMemberId) || !g.memberIds.includes(body.toMemberId)) {
     throw new SattleError('not_found', 'That member isn’t in this group.');
   }
   if (body.fromMemberId === body.toMemberId) {
     throw new SattleError('invalid_input', 'Someone can’t settle with themselves.');
   }
-  return leftToRecord(repo.settlements(g.id), body, seen);
+  const here = repo.settlements(g.id);
+  const batches = new Set(here.flatMap((s) => (s.batchId && !seen.includes(s.id) ? [s.batchId] : [])));
+  const elsewhere = [...batches].flatMap((id) => repo.settlementsInBatch(id)).filter((s) => s.groupId !== g.id);
+  return leftToRecord([...here, ...elsewhere], body, seen, payer);
 }
 
 /** Only the payer starts a payment, on any of their devices. Call after checkSettlement. */
